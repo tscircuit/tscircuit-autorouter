@@ -75,6 +75,14 @@ export const doesSegmentCrossPolygonBoundary = ({
     return true
   }
 
+  const midpoint: PolygonPoint = {
+    x: (start.x + end.x) / 2,
+    y: (start.y + end.y) / 2,
+  }
+  if (!isPointInOrOnPolygon(midpoint, polygon)) {
+    return true
+  }
+
   for (let i = 0; i < polygon.length; i++) {
     const edgeStart = polygon[i]
     const edgeEnd = polygon[(i + 1) % polygon.length]
