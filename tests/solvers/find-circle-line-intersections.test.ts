@@ -47,4 +47,3 @@ test("findCircleLineIntersections handles short horizontal segments and near-tan
   expect(tangentPoints[0]?.x).toBeCloseTo(0, 8)
   expect(tangentPoints[0]?.y).toBeCloseTo(0.45, 8)
 })
-
