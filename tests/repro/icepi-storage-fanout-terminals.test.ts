@@ -12,7 +12,7 @@ test("routes the iCE/Pi SD and eMMC connections from their fanout exits", async 
     import.meta.url,
   )
   const input = JSON.parse(
-    gunzipSync(readFileSync(fixture)).toString(),
+    gunzipSync(new Uint8Array(readFileSync(fixture))).toString(),
   ) as SimpleRouteJson
   const solver = new AutoroutingPipelineSolver9_PreloadedTraceGraph(input, {
     cacheProvider: null,
