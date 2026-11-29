@@ -18,12 +18,15 @@ test("routes the iCE/Pi SD and eMMC connections from their fanout exits", async 
     cacheProvider: null,
   })
   solver.solve()
-  expect(solver.failed).toBeTrue()
-  expect(solver.error).toContain("No path found for source_net_159")
+  expect(solver.solved).toBeTrue()
+  const routed = solver.getOutputSimplifiedPcbTraces().filter(
+    (trace) => trace.__replaces_pcb_trace_id === undefined,
+  )
+  expect(new Set(routed.map((trace) => trace.connection_name))).toEqual(
+    new Set(input.connections.map((connection) => connection.name)),
+  )
 
-  const traces = solver.solved
-    ? solver.getOutputSimpleRouteJson().traces!
-    : input.traces!
+  const traces = solver.getOutputSimpleRouteJson().traces!
   const circuitJson = convertToCircuitJson(input, traces, {
     originalSrj: input,
     includeOriginalConnections: true,

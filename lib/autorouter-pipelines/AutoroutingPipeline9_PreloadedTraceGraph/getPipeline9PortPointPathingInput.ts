@@ -1,4 +1,5 @@
 import { buildHyperGraph } from "lib/solvers/PortPointPathingSolver/hgportpointpathingsolver"
+import { getPreloadedWireEndpoints } from "./getPreloadedWireEndpoints"
 import { reservePreloadedCopperPorts } from "./reservePreloadedCopperPorts"
 import { getExistingViaInPadByPcbPortId } from "lib/utils/getExistingViaInPadByPcbPortId"
 import type { AutoroutingPipelineSolver9_PreloadedTraceGraph } from "./AutoroutingPipelineSolver9_PreloadedTraceGraph"
@@ -30,6 +31,10 @@ export function getPipeline9PortPointPathingInput(
   })
 
   return {
+    preloadedWireEndpoints: getPreloadedWireEndpoints({
+      srj: pipeline.srj,
+      connMap: pipeline.connMap,
+    }),
     graph,
     connections,
     layerCount: pipeline.srj.layerCount,

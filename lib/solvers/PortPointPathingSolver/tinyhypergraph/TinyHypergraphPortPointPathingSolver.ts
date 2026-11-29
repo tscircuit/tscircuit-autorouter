@@ -1,3 +1,4 @@
+import { distance, type Point } from "@tscircuit/math-utils"
 import type { NetId as SrjNetId } from "lib/types"
 import type { SerializedHyperGraph } from "@tscircuit/hypergraph"
 import type { GraphicsObject } from "graphics-debug"
@@ -516,6 +517,10 @@ const buildSerializedTinyGraph = (
     }),
   )
 
+  const endpointsByNet = Map.groupBy(
+    params.preloadedWireEndpoints ?? [],
+    (endpoint) => endpoint.fixedNetId,
+  )
   const solvedRoutes: SerializedTinySolvedRoute[] = []
   for (const connection of params.connections) {
     const routeMetadata: RouteMetadata = {
@@ -542,6 +547,18 @@ const buildSerializedTinyGraph = (
       regionAvailableZ: connection.endRegion.d.availableZ,
       layerCount: params.layerCount,
     })
+
+    const endpoints = endpointsByNet.get(connection.mutuallyConnectedNetworkId)
+    const getTerminalAssignments = (
+      point: Point | undefined,
+      z: number,
+    ): PreloadedTracePortAssignment[] | undefined => {
+      if (!point) return undefined
+      return endpoints?.filter(
+        (endpoint) =>
+          endpoint.z === z && distance(endpoint.tracePoint, point) < 1e-6,
+      )
+    }
 
     const startTerminalRegionId = `tiny-terminal:start-region:${connection.connectionId}`
     const endTerminalRegionId = `tiny-terminal:end-region:${connection.connectionId}`
@@ -595,6 +612,7 @@ const buildSerializedTinyGraph = (
         x: startPoint?.x ?? connection.startRegion.d.center.x,
         y: startPoint?.y ?? connection.startRegion.d.center.y,
         z: startZ,
+        _preloadedTracePortAssignments: getTerminalAssignments(startPoint, startZ),
         distToCentermostPortOnZ: 0,
         _tinyTerminal: true,
         ...(params.preserveTerminalPcbPortIds && startPoint?.pcb_port_id
@@ -612,6 +630,7 @@ const buildSerializedTinyGraph = (
         x: endPoint?.x ?? connection.endRegion.d.center.x,
         y: endPoint?.y ?? connection.endRegion.d.center.y,
         z: endZ,
+        _preloadedTracePortAssignments: getTerminalAssignments(endPoint, endZ),
         distToCentermostPortOnZ: 0,
         _tinyTerminal: true,
         ...(params.preserveTerminalPcbPortIds && endPoint?.pcb_port_id

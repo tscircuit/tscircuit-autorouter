@@ -98,6 +98,7 @@ export interface HgPortPointPathingSolverParams {
   inputSolvedRoutes?: SolvedRoutesHg[]
   layerCount: number
   effort: number
+  preloadedWireEndpoints?: PreloadedTracePortAssignment[]
   preserveTerminalPcbPortIds?: boolean
   minViaPadDiameter?: number
   flags: {
