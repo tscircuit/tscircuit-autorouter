@@ -12,15 +12,15 @@ import type { SimplifiedPcbTrace } from "lib/types"
 import { checkBoardTraceClearance } from "lib/utils/autorouting-drc/checkBoardTraceClearance"
 import { checkTraceContinuity } from "lib/utils/autorouting-drc/checkTraceContinuity"
 
-interface PaperDdr3ViaOptimization {
+interface WholeRouteDdr3ViaOptimization {
   routing: EvaluateRelaxedDrcInput
   originalViaCount: number
   optimizedViaCount: number
 }
 
-export function optimizePaperDdr3Routing(
+export function optimizeWholeRouteDdr3Benchmark(
   input: EvaluateRelaxedDrcInput,
-): PaperDdr3ViaOptimization {
+): WholeRouteDdr3ViaOptimization {
   const reference = input.inputSrj
   const traces = combinePreloadedAndRoutedTraces(
     reference.traces ?? [],

@@ -14,14 +14,14 @@ import {
 import { getBugReportSnapshotSvg } from "lib/testing/getBugReportSnapshotSvg"
 import type { SimpleRouteJson, SimplifiedPcbTrace } from "lib/types"
 
-interface PaperDdr3Handoff {
+interface WholeRouteDdr3Handoff {
   case: string
   inputSrj: SimpleRouteJson
   preloadedConnections: SimpleRouteJson["connections"]
   bytePhases: Pick<BusLanesInput, "connections" | "buses">[]
 }
 
-export async function runPaperDdr3Routing(
+export async function runWholeRouteDdr3Benchmark(
   caseName: string,
   options: { optimizeVias?: boolean } = {},
 ): Promise<EvaluateRelaxedDrcInput> {
@@ -33,7 +33,7 @@ export async function runPaperDdr3Routing(
   )
   const { cases } = JSON.parse(
     new TextDecoder().decode(Bun.gunzipSync(await fixture.bytes())),
-  ) as { cases: PaperDdr3Handoff[] }
+  ) as { cases: WholeRouteDdr3Handoff[] }
   const handoff = cases.find((entry) => entry.case === caseName)
   if (!handoff) throw new Error(`Missing ${caseName} handoff`)
 
@@ -89,7 +89,7 @@ export async function runPaperDdr3Routing(
   }
 }
 
-export async function expectPaperDdr3RoutingSnapshot(
+export async function expectWholeRouteDdr3BenchmarkSnapshot(
   snapshotInput: EvaluateRelaxedDrcInput,
   testPath: string,
 ): Promise<void> {
