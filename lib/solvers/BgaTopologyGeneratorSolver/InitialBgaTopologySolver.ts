@@ -16,6 +16,7 @@ import { isPointInOrOnPolygon } from "lib/utils/polygonContainment"
 import { BgaGrid } from "./bga-grid"
 import type { BgaGap, MissingBgaSlot } from "./bga-grid"
 import { getObstacleTargetConnectionName } from "./getObstacleTargetConnectionName"
+import { getRoutableBgaAxisGapLayers } from "./getRoutableBgaAxisGapLayers"
 
 const BGA_MULTILAYER_REGION_VIA_DIAMETER_FACTOR = 1.2
 
@@ -94,8 +95,9 @@ function createMeshNodesFromBgaGap(input: {
   componentId: string
   bgaGap: BgaGap
   freeLayers: number[]
+  routableLayers?: number[]
   multiLayerThreshold: number
-  hasClearViaCenter: boolean
+  hasClearViaCenter?: boolean
 }): CapacityMeshNode[] {
   const { componentId, bgaGap, freeLayers, multiLayerThreshold } = input
   const isLargeEnoughForMultiLayer =
@@ -142,7 +144,7 @@ function createMeshNodesFromBgaGap(input: {
     ]
   }
 
-  return freeLayers.map((z) => ({
+  return (input.routableLayers ?? freeLayers).map((z) => ({
     center: bgaGap.center,
     width: bgaGap.width,
     height: bgaGap.height,
@@ -382,8 +384,14 @@ export class InitialBgaTopologySolver extends BaseSolver {
           componentId,
           bgaGap,
           freeLayers,
+          routableLayers: getRoutableBgaAxisGapLayers({
+            srj,
+            bgaGrid,
+            bgaGap,
+            freeLayers,
+            hasDiagonalGaps: diagonalGaps.length > 0,
+          }),
           multiLayerThreshold,
-          hasClearViaCenter: false,
         }),
       ),
       ...diagonalGaps.flatMap((bgaGap) =>
@@ -412,17 +420,9 @@ export class InitialBgaTopologySolver extends BaseSolver {
         }),
         createObstacleMeshNode(componentId, obstacle, srj),
       ]),
-      ...unmarkedComponentObstacles.flatMap((obstacle) => [
-        // skip for unmarked becase we already have free layers available
-        // this will cause overlaps srj18 013 is an good exmpale
-        // ...createFreeObstacleMeshNodes({
-        //   componentId,
-        //   obstacle,
-        //   freeLayers,
-        //   layerCount: srj.layerCount,
-        // }),
+      ...unmarkedComponentObstacles.map((obstacle) =>
         createObstacleMeshNode(componentId, obstacle, srj),
-      ]),
+      ),
     ]
     this.meshNodes = ensureUniqueMeshNodeIds(this.meshNodes)
 
