@@ -8,10 +8,12 @@ import type { SimpleRouteJson } from "lib/types"
 test("routes the OrangeCrab reference voltage after the DDR signals", async (): Promise<void> => {
   const srj: SimpleRouteJson = JSON.parse(
     gunzipSync(
-      readFileSync(
-        new URL(
-          "../fixtures/assets/orangecrab-vref-after-ddr.srj.json.gz",
-          import.meta.url,
+      new Uint8Array(
+        readFileSync(
+          new URL(
+            "../fixtures/assets/orangecrab-vref-after-ddr.srj.json.gz",
+            import.meta.url,
+          ),
         ),
       ),
     ).toString("utf8"),
