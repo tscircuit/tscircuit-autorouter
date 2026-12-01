@@ -23,13 +23,27 @@ test("routes the OrangeCrab reference voltage after the DDR signals", async (): 
   })
   solver.solve()
 
-  expect(solver.failed).toBeTrue()
-  expect(solver.error).toContain("No path found")
+  expect(solver.solved).toBeTrue()
+  const routedTraces = solver.getOutputSimplifiedPcbTraces()
+  const voltageReference = srj.connections[0]!
+  const routedEndpoints = routedTraces
+    .filter((trace) => trace.connection_name === voltageReference.name)
+    .map(({ route }) => [route[0], route.at(-1)])
+  for (const pair of solver.srjWithPointPairs!.connections) {
+    const terminals = pair.pointsToConnect.map(({ x, y, layer }) =>
+      expect.objectContaining({
+        x: expect.closeTo(x, 6),
+        y: expect.closeTo(y, 6),
+        layer,
+      }),
+    )
+    expect(routedEndpoints).toContainEqual(expect.arrayContaining(terminals))
+  }
   await expect(
     getBugReportSnapshotSvg({
       inputSrj: srj,
       srjWithPointPairs: solver.srjWithPointPairs!,
-      routedTraces: [],
+      routedTraces,
       drcOptions: { traceClearance: srj.minTraceToPadEdgeClearance },
     }),
   ).toMatchSvgSnapshot(import.meta.path)

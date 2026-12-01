@@ -26,12 +26,23 @@ test("passes overlapping cut terminals without a missing-via exception", async (
   expect(solver.failed).toBeTrue()
   expect(solver.error).not.toContain("Unrelated route terminals overlap")
   expect(solver.error).not.toContain("without an explicit via")
-  expect(solver.highDensityRouteSolver!.routes).toContainEqual(
-    expect.objectContaining({
-      regionId: "cmn_266",
-      connectionName: "source_net_138_mst1",
-    }),
+  const connectionName = "source_net_138_mst1"
+  const plannedNodes = solver
+    .portPointPathingSolver!.getOutput()
+    .nodesWithPortPoints.filter((node) =>
+      node.portPoints.some((port) => port.connectionName === connectionName),
+    )
+  const routedNodes = new Set(
+    solver
+      .highDensityRouteSolver!.routes.filter(
+        (route) => route.connectionName === connectionName,
+      )
+      .map((route) => route.regionId),
   )
+  expect(plannedNodes.length).toBeGreaterThan(0)
+  for (const { capacityMeshNodeId } of plannedNodes) {
+    expect(routedNodes.has(capacityMeshNodeId)).toBeTrue()
+  }
   await expect(
     getSvgFromGraphicsObject(convertSrjToGraphicsObject(input), {
       backgroundColor: "white",
