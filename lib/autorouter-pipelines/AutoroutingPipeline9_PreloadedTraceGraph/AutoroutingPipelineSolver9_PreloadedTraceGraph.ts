@@ -17,6 +17,12 @@ import type { TopologyMergingSolver } from "lib/solvers/TopologyMergingSolver/To
 import { ClearanceGapIndex } from "./ClearanceGapIndex"
 import { findConflictingGaps } from "./findConflictingGaps"
 import { cutNodesAlongFixedCopper } from "./cutNodesAlongFixedCopper"
+import { PIPELINE9_MAX_ITERATIONS_PER_EFFORT } from "./pipeline9IterationBudget"
+import {
+  type FailedNodeReplan,
+  replanAroundFailedNode,
+} from "./replanAroundFailedNode"
+import { reserveSingleViaNodes } from "./reserveSingleViaNodes"
 import { splitNodesWithoutThroughViaSite } from "./splitNodesWithoutThroughViaSite"
 import type { UniformPortDistributionSolver } from "lib/solvers/UniformPortDistributionSolver/UniformPortDistributionSolver"
 import { getColorMap } from "lib/solvers/colors"
@@ -90,13 +96,22 @@ interface CapacityMeshSolverOptions {
   captureSearchDebug?: boolean
   powerTraceExpansion?: PowerTraceExpanderOptions
   /**
-   * Plan with immutable copper enforced: the mesh is cut along it and cells
-   * keep the via capacity it leaves them. Off by default: boards without
-   * immutable traces gain nothing from it.
+   * Route with immutable copper enforced from planning on: the mesh is cut
+   * along it, cells keep exact via capacity and detailed routes are checked
+   * against it. Off by default: boards without immutable traces gain
+   * nothing from it.
    */
   strictFixedCopperClearance?: boolean
 }
 export type AutoroutingPipelineSolverOptions = CapacityMeshSolverOptions
+
+/**
+ * Each pass re-plans the board and reserves at least one more node, so the
+ * passes are finite, but on a large board they could run once per small
+ * node. This caps planning time: after the last pass the plan is used with
+ * the nodes reserved so far.
+ */
+const MAX_SINGLE_VIA_NODE_PASSES = 16
 
 export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   override getSolverName(): string {
@@ -157,6 +172,9 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   private readonly excludedGaps = new ClearanceGapIndex()
   /** Single-layer nodes that immutable copper closes to every other net. */
   nodeIdsBlockedByFixedCopper: ReadonlySet<CapacityMeshNodeId> = new Set()
+  private singleViaNodePassCount = 0
+  /** Re-plans around nodes that detailed routing proved impassable. */
+  readonly failedNodeReplans: FailedNodeReplan[] = []
   private hasRefinedFixedWireViaSites = false
   capacityNodes: CapacityMeshNode[] | null = null
   capacityEdges: CapacityMeshEdge[] | null = null
@@ -216,7 +234,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     const mutableOpts = this.opts
     this.effort = mutableOpts.effort ?? 1
     // scale with effort so the outer cap never decapitates inner solvers
-    this.MAX_ITERATIONS = 100e6 * this.effort
+    this.MAX_ITERATIONS = PIPELINE9_MAX_ITERATIONS_PER_EFFORT * this.effort
     this.maxNodeDimension = mutableOpts.maxNodeDimension ?? 15
     this.maxNodeRatio = mutableOpts.maxNodeRatio ?? 6
     this.minNodeArea = mutableOpts.minNodeArea ?? 0.1 ** 2
@@ -364,10 +382,17 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
 
   private refinePortPointPlan(): boolean {
     const { clearanceGapsByPortId } = this.preloadedTraceGraphSolver!
+    const reservesSingleViaNodes = this.opts.strictFixedCopperClearance === true
     const checkViaSites =
       !this.hasRefinedFixedWireViaSites &&
       this.originalSrj.traces?.some((trace) => trace.isFixed)
-    if (!checkViaSites && clearanceGapsByPortId.size < 2) return false
+    if (
+      !checkViaSites &&
+      !reservesSingleViaNodes &&
+      clearanceGapsByPortId.size < 2
+    ) {
+      return false
+    }
 
     const { nodesWithPortPoints } = this.portPointPathingSolver!.getOutput()
     if (checkViaSites && this.refineFixedWireViaSites(nodesWithPortPoints)) {
@@ -381,8 +406,13 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
         connMap: this.connMap,
         srj: this.srjWithPointPairs!,
       })
-      if (conflictingGaps.length === 0) return false
       for (const gap of conflictingGaps) this.excludedGaps.add(gap)
+      const hasReservedNodes =
+        reservesSingleViaNodes &&
+        this.singleViaNodePassCount < MAX_SINGLE_VIA_NODE_PASSES &&
+        reserveSingleViaNodes(this, { nodesWithPortPoints })
+      if (hasReservedNodes) this.singleViaNodePassCount++
+      if (conflictingGaps.length === 0 && !hasReservedNodes) return false
     }
     this.portPointPathingSolver = undefined
     return true
@@ -423,7 +453,18 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
         }
         this.currentPipelineStepIndex++
       } else if (this.activeSubSolver.failed) {
-        this.error = this.activeSubSolver?.error
+        if (pipelineStepDef.solverName === "highDensityRouteSolver") {
+          // Planning feedback with a hard bound, recorded in stats; not a
+          // fallback. See replanAroundFailedNode.
+          const replan = replanAroundFailedNode(this, {
+            failedNode: this.highDensityRouteSolver?.failedNode,
+            error: this.activeSubSolver.error,
+          })
+          if (replan.replanned) return
+          this.error = replan.error
+        } else {
+          this.error = this.activeSubSolver?.error
+        }
         this.failed = true
         this.activeSubSolver = null
       }
