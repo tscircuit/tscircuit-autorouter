@@ -2,6 +2,7 @@ import type { HighDensityRoute } from "lib/types/high-density-types"
 import { TraceSimplificationSolver } from "@tscircuit/trace-simplification-solver"
 import { TraceWidthSolver } from "../../solvers/TraceWidthSolver/TraceWidthSolver"
 import { getTerminalLayerIndicesByPcbPortId } from "./getTerminalLayerIndicesByPcbPortId"
+import type { AutoroutingPipelineSolver9_PreloadedTraceGraph } from "./AutoroutingPipelineSolver9_PreloadedTraceGraph"
 import { getPipeline9NetByConnectionName } from "./getPipeline9NetByConnectionName"
 import { canonicalizePipeline9HdRoutes } from "./canonicalizePipeline9HdRoutes"
 import { convertPreloadedTraceToHdRoutes } from "./convertPreloadedTraceToHdRoutes"
@@ -12,26 +13,32 @@ import {
   getPreloadedTraceUpdatesAfterHighDensity,
 } from "./pipeline9PreloadedTraceUpdates"
 
+/** Preloaded copper as it stands after high-density routing. */
+const getPreloadedHdRoutesAfterHighDensity = (
+  pipeline: AutoroutingPipelineSolver9_PreloadedTraceGraph,
+): HighDensityRoute[] =>
+  getPreloadedTraceUpdatesAfterHighDensity(
+    pipeline,
+  ).updatedPreloadedTraces.flatMap((trace, traceIndex) =>
+    convertPreloadedTraceToHdRoutes(
+      trace,
+      traceIndex,
+      pipeline.originalSrj.layerCount,
+      pipeline.viaDiameter,
+      pipeline.connMap,
+    ).map((route) => ({
+      ...route,
+      // Refinement resolves IDs through connMap, not net keys.
+      rootConnectionName: trace.connection_name,
+    })),
+  )
+
 export const pipeline9TraceRefinementSteps = [
   definePipeline9Step({
     solverName: "traceSimplificationSolver",
     solverClass: TraceSimplificationSolver,
     getConstructorParams: (pipeline) => {
-      const preloadedHdRoutes = getPreloadedTraceUpdatesAfterHighDensity(
-        pipeline,
-      ).updatedPreloadedTraces.flatMap((trace, traceIndex) =>
-        convertPreloadedTraceToHdRoutes(
-          trace,
-          traceIndex,
-          pipeline.originalSrj.layerCount,
-          pipeline.viaDiameter,
-          pipeline.connMap,
-        ).map((route) => ({
-          ...route,
-          // Simplification resolves IDs through connMap, not net keys.
-          rootConnectionName: trace.connection_name,
-        })),
-      )
+      const preloadedHdRoutes = getPreloadedHdRoutesAfterHighDensity(pipeline)
       const materializedConnectionNames = new Set<
         HighDensityRoute["connectionName"]
       >(
@@ -119,6 +126,8 @@ export const pipeline9TraceRefinementSteps = [
     getConstructorParams: (pipeline) => [
       {
         hdRoutes: pipeline.traceSimplificationSolver!.simplifiedHdRoutes,
+        // Widening must clear copper from earlier routing as well as pads.
+        otherHdRoutes: getPreloadedHdRoutesAfterHighDensity(pipeline),
         obstacles: pipeline.srj.obstacles,
         connMap: pipeline.connMap,
         colorMap: pipeline.colorMap,
