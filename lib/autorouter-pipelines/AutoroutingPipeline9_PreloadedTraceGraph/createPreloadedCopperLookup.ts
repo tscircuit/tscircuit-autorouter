@@ -143,7 +143,6 @@ function getClearCopperSpans(
   )
   const intervals: Array<[number, number]> = []
   for (const primitive of nearbyCopper) {
-    if (!primitive.route.isFixed) continue
     if (z < primitive.minZ || z > primitive.maxZ) continue
     const interval = getSegmentCapsuleInterval({
       start,
