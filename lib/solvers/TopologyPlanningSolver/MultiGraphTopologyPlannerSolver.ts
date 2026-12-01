@@ -32,6 +32,8 @@ export interface MultiGraphTopologyPlannerSolverParams {
   componentDetectionOutput?: DetectedComponent[]
   viaDiameter?: number
   obstacleMargin?: number
+  /** See `TopologyGeneratorSolverParams`. */
+  offerEveryClearBgaGapViaCenter?: boolean
   brokenSrj?: {
     componentsAsObstaclesSrj: SimpleRouteJson
     components: SerializedTopologyComponentInput[]
@@ -77,6 +79,8 @@ export class MultiGraphTopologyPlannerSolver extends BasePipelineSolver<MultiGra
           ),
           viaDiameter: instance.inputProblem.viaDiameter,
           obstacleMargin: instance.inputProblem.obstacleMargin,
+          offerEveryClearBgaGapViaCenter:
+            instance.inputProblem.offerEveryClearBgaGapViaCenter,
         },
       ],
     ),

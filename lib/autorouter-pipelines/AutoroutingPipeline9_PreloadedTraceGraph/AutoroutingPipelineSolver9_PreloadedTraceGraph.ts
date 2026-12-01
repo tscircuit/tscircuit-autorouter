@@ -16,12 +16,14 @@ import type { MultiGraphTopologyPlannerSolver } from "lib/solvers/TopologyPlanni
 import type { TopologyMergingSolver } from "lib/solvers/TopologyMergingSolver/TopologyMergingSolver"
 import { ClearanceGapIndex } from "./ClearanceGapIndex"
 import { findConflictingGaps } from "./findConflictingGaps"
+import { cutNodesAlongFixedCopper } from "./cutNodesAlongFixedCopper"
 import { splitNodesWithoutThroughViaSite } from "./splitNodesWithoutThroughViaSite"
 import type { UniformPortDistributionSolver } from "lib/solvers/UniformPortDistributionSolver/UniformPortDistributionSolver"
 import { getColorMap } from "lib/solvers/colors"
 import type {
   CapacityMeshEdge,
   CapacityMeshNode,
+  CapacityMeshNodeId,
   SimpleRouteJson,
   SimplifiedPcbTraces,
 } from "lib/types"
@@ -87,6 +89,12 @@ interface CapacityMeshSolverOptions {
   /** Retain low-level high-density search history for visualization. */
   captureSearchDebug?: boolean
   powerTraceExpansion?: PowerTraceExpanderOptions
+  /**
+   * Plan with immutable copper enforced: the mesh is cut along it and cells
+   * keep the via capacity it leaves them. Off by default: boards without
+   * immutable traces gain nothing from it.
+   */
+  strictFixedCopperClearance?: boolean
 }
 export type AutoroutingPipelineSolverOptions = CapacityMeshSolverOptions
 
@@ -147,6 +155,8 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   srjWithPointPairs?: SimpleRouteJson
   originalSrj: SimpleRouteJson
   private readonly excludedGaps = new ClearanceGapIndex()
+  /** Single-layer nodes that immutable copper closes to every other net. */
+  nodeIdsBlockedByFixedCopper: ReadonlySet<CapacityMeshNodeId> = new Set()
   private hasRefinedFixedWireViaSites = false
   capacityNodes: CapacityMeshNode[] | null = null
   capacityEdges: CapacityMeshEdge[] | null = null
@@ -175,10 +185,17 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
       solverName: "portPointPathingSolver",
       solverClass: TinyHypergraphPortPointPathingSolver,
       getConstructorParams: (pipeline) => {
-        const segmentPortPoints =
-          pipeline.preloadedTraceGraphSolver!.getRoutablePortPoints(
-            pipeline.excludedGaps,
+        const graphSolver = pipeline.preloadedTraceGraphSolver!
+        // A gap on the edge of a closed node leads nowhere another net can go.
+        for (const gap of graphSolver.clearanceGapsByPortId.values()) {
+          const isBlocked = gap.port.nodeIds.some((nodeId) =>
+            pipeline.nodeIdsBlockedByFixedCopper.has(nodeId),
           )
+          if (isBlocked) pipeline.excludedGaps.add(gap)
+        }
+        const segmentPortPoints = graphSolver.getRoutablePortPoints(
+          pipeline.excludedGaps,
+        )
         return [getPipeline9PortPointPathingInput(segmentPortPoints, pipeline)]
       },
     }),
@@ -329,7 +346,19 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     // The provisional plan uses a physically impossible via. Rebuild the edges,
     // shared ports and path on the constrained mesh before exposing the plan.
     this.hasRefinedFixedWireViaSites = true
-    this.capacityNodes = refined
+    if (!this.opts.strictFixedCopperClearance) {
+      this.capacityNodes = refined
+      return true
+    }
+    const cut = cutNodesAlongFixedCopper({
+      nodes: refined,
+      srj: this.srj,
+      connMap: this.connMap,
+      traceWidth: this.minTraceWidth,
+      viaDiameter: this.viaDiameter,
+    })
+    this.capacityNodes = cut.nodes
+    this.nodeIdsBlockedByFixedCopper = cut.blockedNodeIds
     return true
   }
 

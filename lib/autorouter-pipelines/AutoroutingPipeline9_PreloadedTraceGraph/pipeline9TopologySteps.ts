@@ -18,6 +18,7 @@ import { NetToPointPairsSolver2_OffBoardConnection } from "../../solvers/NetToPo
 import { PreloadedTraceGraphSolver } from "./PreloadedTraceGraphSolver"
 import { MergedComponentTopologyView } from "../AutoroutingPipeline7_MultiGraph/MergedComponentTopologyView"
 import { definePipeline9Step } from "./definePipeline9Step"
+import { cutNodesAlongFixedCopper } from "./cutNodesAlongFixedCopper"
 
 function getComponentCapacityMeshNodeIds(
   capacityMeshNodes: CapacityMeshNode[] | null,
@@ -115,6 +116,10 @@ export const pipeline9TopologySteps = [
           pipeline.componentDetectionSolver!.getOutput(),
         viaDiameter: pipeline.viaDiameter,
         obstacleMargin: pipeline.srj.defaultObstacleMargin ?? 0.15,
+        // Between immutable lanes a pad field's own gaps are often the only
+        // via sites left for its pads.
+        offerEveryClearBgaGapViaCenter:
+          pipeline.opts.strictFixedCopperClearance === true,
       },
     ],
     onSolved: (pipeline) => {
@@ -163,8 +168,20 @@ export const pipeline9TopologySteps = [
       pipeline.minNodeArea,
     ],
     onSolved: (pipeline) => {
-      pipeline.capacityNodes =
-        pipeline.nodeDimensionSubdivisionSolver!.outputNodes
+      const nodes = pipeline.nodeDimensionSubdivisionSolver!.outputNodes
+      if (!pipeline.opts.strictFixedCopperClearance) {
+        pipeline.capacityNodes = nodes
+        return
+      }
+      const cut = cutNodesAlongFixedCopper({
+        nodes,
+        srj: pipeline.srj,
+        connMap: pipeline.connMap,
+        traceWidth: pipeline.minTraceWidth,
+        viaDiameter: pipeline.viaDiameter,
+      })
+      pipeline.capacityNodes = cut.nodes
+      pipeline.nodeIdsBlockedByFixedCopper = cut.blockedNodeIds
     },
   }),
   definePipeline9Step({

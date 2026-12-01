@@ -40,6 +40,8 @@ export interface ComponentTopologyBatchSolverParams {
   componentKinds: ComponentKind[]
   viaDiameter?: number
   obstacleMargin?: number
+  /** See `TopologyGeneratorSolverParams`. */
+  offerEveryClearBgaGapViaCenter?: boolean
 }
 
 export interface ComponentTopologyBatchSolverOutput {
@@ -433,6 +435,8 @@ export class ComponentTopologyBatchSolver extends BaseSolver {
       },
       viaDiameter: this.inputProblem.viaDiameter,
       obstacleMargin: this.inputProblem.obstacleMargin,
+      offerEveryClearBgaGapViaCenter:
+        this.inputProblem.offerEveryClearBgaGapViaCenter,
     }
     this.activeSubSolver = TopologyGenerator.create(solverInput)
   }
