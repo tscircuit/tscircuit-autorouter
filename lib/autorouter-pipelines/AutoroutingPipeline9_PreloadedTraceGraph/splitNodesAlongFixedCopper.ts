@@ -19,7 +19,7 @@ type SampleRange = {
 
 type SampleCut = { pieces: SampleRange[]; impurity: number }
 
-type CutLimits = { minColumns: number; minRows: number }
+type CutLimits = { minColumns: number; minRows: number; allowBands: boolean }
 
 /** A range of a node's samples and the smallest piece a cut may leave. */
 type CutSearch = {
@@ -41,10 +41,13 @@ export function splitNodesAlongFixedCopper({
   nodes,
   sampleNode,
   minPieceSize,
+  allowBands = false,
 }: {
   nodes: CapacityMeshNode[]
   sampleNode: (node: CapacityMeshNode) => CopperSamples | undefined
   minPieceSize: number
+  /** Also cut out thin strips. Many thin nodes crowd the plan, so use it sparingly. */
+  allowBands?: boolean
 }): CapacityMeshNode[] {
   return nodes.flatMap((node): CapacityMeshNode[] => {
     const samples = sampleNode(node)
@@ -60,6 +63,7 @@ export function splitNodesAlongFixedCopper({
       limits: {
         minColumns: Math.ceil(minPieceSize / (node.width / samples.columns)),
         minRows: Math.ceil(minPieceSize / (node.height / samples.rows)),
+        allowBands,
       },
     })
     if (pieces.length === 1) return [node]
@@ -85,6 +89,7 @@ export function splitNodesAlongFixedCopper({
       nodes: pieceNodes,
       sampleNode,
       minPieceSize,
+      allowBands,
     })
   })
 }
@@ -108,11 +113,15 @@ function getImpurity(samples: CopperSamples, range: SampleRange): number {
   return (clearCount * (sampleCount - clearCount)) / sampleCount
 }
 
-/** The straight cut that leaves the pieces most uniform. */
+/**
+ * The straight cut that leaves the pieces most uniform. With `allowBands` it
+ * may also be two parallel cuts around a band: a thin strip between copper
+ * only shows up that way, since neither of its edges separates much alone.
+ */
 function getBestCut({
   samples,
   range,
-  limits: { minColumns, minRows },
+  limits: { minColumns, minRows, allowBands },
 }: CutSearch): SampleCut | undefined {
   const candidateCuts: SampleRange[][] = []
   for (
@@ -124,12 +133,34 @@ function getBestCut({
       { ...range, maxColumn: column },
       { ...range, minColumn: column },
     ])
+    for (
+      let bandEnd = allowBands ? column + minColumns : Infinity;
+      bandEnd <= range.maxColumn - minColumns;
+      bandEnd++
+    ) {
+      candidateCuts.push([
+        { ...range, maxColumn: column },
+        { ...range, minColumn: column, maxColumn: bandEnd },
+        { ...range, minColumn: bandEnd },
+      ])
+    }
   }
   for (let row = range.minRow + minRows; row <= range.maxRow - minRows; row++) {
     candidateCuts.push([
       { ...range, maxRow: row },
       { ...range, minRow: row },
     ])
+    for (
+      let bandEnd = allowBands ? row + minRows : Infinity;
+      bandEnd <= range.maxRow - minRows;
+      bandEnd++
+    ) {
+      candidateCuts.push([
+        { ...range, maxRow: row },
+        { ...range, minRow: row, maxRow: bandEnd },
+        { ...range, minRow: bandEnd },
+      ])
+    }
   }
   let bestCut: SampleCut | undefined
   for (const pieces of candidateCuts) {
