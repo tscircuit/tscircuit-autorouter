@@ -43,6 +43,10 @@ export function splitNodesWithoutThroughViaSite({
       node._isVirtualOffboard
     )
       return false
+    // Pads and immutable copper together leave no legal via centre.
+    // setRegionViaAreaFractions sets the fraction on these same node objects
+    // while building the pathing graph, before this refinement runs.
+    if (node.viaAreaFraction === 0) return true
 
     const { x, y } = node.center
     const nearby = copper.search(x - reach, y - reach, x + reach, y + reach)
