@@ -41,6 +41,7 @@ import type {
 import { createTinyRouteNetIndexer } from "./createTinyRouteNetIndexer"
 import { getPhysicalPortConflicts } from "./getPhysicalPortConflicts"
 import { getRegionNetIdByRegionId } from "./getRegionNetIdByRegionId"
+import { addMultilayerTerminalAccess } from "./addMultilayerTerminalAccess"
 import { selectConnectionPointRegion } from "../hgportpointpathingsolver/select-connection-point-region"
 import { SelectiveReripTinyHyperGraphSolverWithStableInitialAssignments } from "tiny-hypergraph/lib/prepared/SelectiveReripTinyHyperGraphSolverWithStableInitialAssignments"
 import {
@@ -692,6 +693,7 @@ const buildSerializedTinyGraph = (
     connections,
     solvedRoutes,
   } satisfies SerializedHyperGraph
+  addMultilayerTerminalAccess({ serializedGraph: serializedHyperGraph, params })
   serializePreloadedTraceAssignments(serializedHyperGraph)
   return serializedHyperGraph
 }
