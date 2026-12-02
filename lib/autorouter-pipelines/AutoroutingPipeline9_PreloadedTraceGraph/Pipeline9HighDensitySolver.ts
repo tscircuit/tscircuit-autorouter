@@ -877,63 +877,80 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
         )
         if (intersects) requiredNodeIds.add(this.completedRouteNodeIds.get(route)!)
       }
+      const originalRoutingNode = fallbackProblem.nodeWithPortPoints
+      let selectionNode = originalRoutingNode
+      let preservedBoundaryPorts: readonly PortPoint[] = []
+      const plannedNodes = [...this.plannedNodes.values()].map(planned =>
+        normalizePipeline9NodeRootConnectionNames(planned, this.connMap))
+      const reservedTerminals = this.reservedTerminals.map(point => ({
+        ...point, ...normalizePortPoint(point, this.connMap),
+      }))
       while (fallbackProblem.fixedRouteSectionsByConnectionName.size > 0 || requiredNodeIds.size > 0) {
         const context = getRegionalRoutingContext({
-          node: normalizedNode,
-          routingNode: fallbackProblem.nodeWithPortPoints,
-          plannedNodes: [...this.plannedNodes.values()].map(planned =>
-            normalizePipeline9NodeRootConnectionNames(planned, this.connMap)),
-          reservedTerminals: this.reservedTerminals.map(point => ({
-            ...point, ...normalizePortPoint(point, this.connMap),
-          })),
-          requiredNodeIds,
+          node: normalizedNode, routingNode: selectionNode, plannedNodes,
+          reservedTerminals, requiredNodeIds, preservedBoundaryPorts,
         })
         this.activeRegionalContext = context.nodes.length > 1 ? context : undefined
-        const selectedIds = new Set(context.nodes.map((node) => node.capacityMeshNodeId))
+        const selectedIds = new Set(context.nodes.map(node => node.capacityMeshNodeId))
+        for (const nodeId of selectedIds) requiredNodeIds.add(nodeId)
+        const completedRoutes = this.routes.filter(route => !selectedIds.has(this.completedRouteNodeIds.get(route)!))
         const blockers = getMutableRoutesBlockingNodePorts({
-          node: context.plannedNode,
-          routes: this.routes.filter((route) => !selectedIds.has(this.completedRouteNodeIds.get(route)!)),
+          node: context.plannedNode, routes: completedRoutes,
           connMap: this.connMap, traceWidth: this.traceWidth, clearance: this.obstacleMargin,
           layerCount: this.layerCount, allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
         })
-        if (blockers.size === 0) break
-        for (const route of blockers) requiredNodeIds.add(this.completedRouteNodeIds.get(route)!)
+        if (blockers.size > 0) {
+          for (const route of blockers) requiredNodeIds.add(this.completedRouteNodeIds.get(route)!)
+          selectionNode = { ...originalRoutingNode, center: context.routingNode.center,
+            width: context.routingNode.width, height: context.routingNode.height }
+          preservedBoundaryPorts = context.plannedNode.portPoints
+          continue
+        }
+        if (!this.activeRegionalContext) break
+        const blockingNames = new Set([...getMutableRoutesBlockingNodePorts({
+          node: context.plannedNode, routes: fixedHdRoutes, connMap: this.connMap,
+          traceWidth: this.traceWidth, clearance: this.obstacleMargin,
+          layerCount: this.layerCount, allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
+        })].map(route => route.connectionName))
+        const involvedNames = new Set(blockingNames)
+        for (const section of fallbackProblem.fixedRouteSectionsByConnectionName.values()) {
+          for (const route of section.sourceRoutes) involvedNames.add(route.connectionName)
+        }
+        const repairNode = includeRegionalPortClearance({
+          node: { ...context.plannedNode, center: context.routingNode.center,
+            width: context.routingNode.width, height: context.routingNode.height },
+          routes: fixedHdRoutes.filter(route => involvedNames.has(route.connectionName)),
+          traceWidth: this.traceWidth, clearance: this.obstacleMargin,
+          layerCount: this.layerCount, allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
+        })
+        const recutProblem = createRegionalFallbackProblem(repairNode, fixedHdRoutes, involvedNames)
+        fallbackProblem = expandRegionalFallbackForRoutedCopper({
+          node: repairNode, problem: recutProblem, fixedRoutes: fixedHdRoutes,
+          completedRoutes, reservedTerminals: context.reservedTerminals,
+          connMap: this.connMap, traceWidth: this.traceWidth, obstacleMargin: this.obstacleMargin,
+          layerCount: this.layerCount, allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
+          promotedFixedRouteConnectionNames: involvedNames,
+        }).problem
+        context.routingNode = fallbackProblem.nodeWithPortPoints
+        context.plannedNode = { ...context.plannedNode, center: context.routingNode.center,
+          width: context.routingNode.width, height: context.routingNode.height }
+        promotedFixedRouteConnectionNames = new Set([...promotedFixedRouteConnectionNames, ...blockingNames])
+        // Recutting copper and adding terminal clearance can enclose cells that
+        // were outside the earlier anchor bounds. Include those before solving.
+        // Shared endpoints of unchanged outside paths remain boundary anchors.
+        selectionNode = { ...originalRoutingNode, center: context.routingNode.center,
+          width: context.routingNode.width, height: context.routingNode.height }
+        preservedBoundaryPorts = context.plannedNode.portPoints
+        const enclosed = getRegionalRoutingContext({
+          node: normalizedNode, routingNode: selectionNode, plannedNodes,
+          reservedTerminals, requiredNodeIds, preservedBoundaryPorts,
+        })
+        if (enclosed.nodes.length === context.nodes.length) break
+        for (const node of enclosed.nodes) requiredNodeIds.add(node.capacityMeshNodeId)
       }
     }
-    const regionalNodeIds = new Set(this.activeRegionalContext?.nodes.map((node) => node.capacityMeshNodeId))
-    const completedRoutes = this.routes.filter((route) => !regionalNodeIds.has(this.completedRouteNodeIds.get(route)!))
-    if (this.activeRegionalContext) {
-      const context = this.activeRegionalContext
-      const blockingNames = new Set([...getMutableRoutesBlockingNodePorts({
-        node: context.plannedNode, routes: fixedHdRoutes, connMap: this.connMap,
-        traceWidth: this.traceWidth, clearance: this.obstacleMargin,
-        layerCount: this.layerCount, allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
-      })].map((route) => route.connectionName))
-      const involvedNames = new Set(blockingNames)
-      for (const section of fallbackProblem.fixedRouteSectionsByConnectionName.values()) {
-        for (const route of section.sourceRoutes) involvedNames.add(route.connectionName)
-      }
-      const affectedRoutes = fixedHdRoutes.filter((route) => involvedNames.has(route.connectionName))
-      const repairNode = includeRegionalPortClearance({
-        node: { ...context.plannedNode,
-          center: context.routingNode.center, width: context.routingNode.width, height: context.routingNode.height },
-        routes: affectedRoutes, traceWidth: this.traceWidth, clearance: this.obstacleMargin,
-        layerCount: this.layerCount, allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
-      })
-      const recutProblem = createRegionalFallbackProblem(repairNode, fixedHdRoutes, involvedNames)
-      const recut = expandRegionalFallbackForRoutedCopper({
-        node: repairNode, problem: recutProblem, fixedRoutes: fixedHdRoutes,
-        completedRoutes, reservedTerminals: context.reservedTerminals,
-        connMap: this.connMap, traceWidth: this.traceWidth, obstacleMargin: this.obstacleMargin,
-        layerCount: this.layerCount, allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
-        promotedFixedRouteConnectionNames: involvedNames,
-      }).problem
-      fallbackProblem = recut
-      context.routingNode = recut.nodeWithPortPoints
-      context.plannedNode = { ...context.plannedNode,
-        center: context.routingNode.center, width: context.routingNode.width, height: context.routingNode.height }
-      promotedFixedRouteConnectionNames = new Set([...promotedFixedRouteConnectionNames, ...blockingNames])
-    }
+    const regionalNodeIds = new Set(this.activeRegionalContext?.nodes.map(node => node.capacityMeshNodeId))
+    const completedRoutes = this.routes.filter(route => !regionalNodeIds.has(this.completedRouteNodeIds.get(route)!))
     const movableFixedRouteConnectionNames = new Set(
       [...fallbackProblem.fixedRouteSectionsByConnectionName.values()].flatMap(
         (section) => section.sourceRoutes.map((route) => route.connectionName),

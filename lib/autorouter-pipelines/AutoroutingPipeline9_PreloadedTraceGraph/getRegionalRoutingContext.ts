@@ -16,6 +16,7 @@ type RegionalRoutingContextParams = {
   plannedNodes: Iterable<NodeWithPortPoints>
   requiredNodeIds: ReadonlySet<string>
   reservedTerminals: readonly ReservedRoutingTerminal[]
+  preservedBoundaryPorts?: readonly PortPoint[]
 }
 
 type PlannedVertex = { point: PortPoint; neighbors: Set<string>; connectionNames: Set<string> }
@@ -31,6 +32,7 @@ function getRegionalRoutingContextForBounds({
   plannedNodes,
   reservedTerminals,
   requiredNodeIds,
+  preservedBoundaryPorts,
 }: RegionalRoutingContextParams): RegionalRoutingContext {
   const bounds = {
     minX: routingNode.center.x - routingNode.width / 2,
@@ -38,11 +40,17 @@ function getRegionalRoutingContextForBounds({
     minY: routingNode.center.y - routingNode.height / 2,
     maxY: routingNode.center.y + routingNode.height / 2,
   }
+  // Clearance padding can enclose an unchanged outside connection's shared
+  // endpoint. Preserve that endpoint as an anchor instead of pulling its
+  // entire outside path into the region through the shared point alone.
+  const preservedPositions = new Set((preservedBoundaryPorts ?? []).map(point =>
+    `${point.rootConnectionName ?? point.connectionName}|${point.x.toFixed(9)},${point.y.toFixed(9)},${point.z}`))
   const allNodes = [...plannedNodes]
   const nodes = allNodes.filter((planned) =>
     planned.capacityMeshNodeId === node.capacityMeshNodeId ||
     requiredNodeIds.has(planned.capacityMeshNodeId) ||
     planned.portPoints.some((point) =>
+      !preservedPositions.has(`${point.rootConnectionName ?? point.connectionName}|${point.x.toFixed(9)},${point.y.toFixed(9)},${point.z}`) &&
       point.x > bounds.minX + 1e-9 && point.x < bounds.maxX - 1e-9 &&
       point.y > bounds.minY + 1e-9 && point.y < bounds.maxY - 1e-9,
     ),
