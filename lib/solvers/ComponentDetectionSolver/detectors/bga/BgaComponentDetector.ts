@@ -195,6 +195,7 @@ export function getBgaLikeObstacleSubset(
   let largestGrid: Obstacle[] = []
 
   for (const geometryGroup of geometryGroups.values()) {
+    if (!hasBgaLikePadAspectRatio(geometryGroup)) continue
     let grid = findLargestCompleteGrid(geometryGroup)
     if (isDirectBgaLikeComponent(geometryGroup)) {
       const groupPads = new Set(geometryGroup)
