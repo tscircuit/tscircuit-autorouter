@@ -106,7 +106,7 @@ const clipRouteSegmentToBounds = (
 
   for (const [direction, distanceToBoundary] of constraints) {
     if (Math.abs(direction) <= POINT_EPSILON) {
-      if (distanceToBoundary < 0) return null
+      if (distanceToBoundary < -POINT_EPSILON) return null
       continue
     }
 
