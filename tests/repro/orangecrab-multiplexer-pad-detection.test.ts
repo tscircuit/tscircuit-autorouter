@@ -16,8 +16,8 @@ test("OrangeCrab multiplexer pad geometry in component detection", () => {
   solver.solve()
 
   expect(solver.solved).toBe(true)
-  const detectedRegions = solver.rectBoundsComponentDetection!
-    .visualize()
+  const detectedRegions = solver
+    .rectBoundsComponentDetection!.visualize()
     .rects!.filter((rect) => rect.step === 2)
   expect({
     rects: [...solver.initialVisualize()!.rects!, ...detectedRegions],
