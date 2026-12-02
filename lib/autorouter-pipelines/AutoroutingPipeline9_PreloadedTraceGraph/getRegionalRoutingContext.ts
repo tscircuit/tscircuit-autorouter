@@ -10,14 +10,6 @@ type RegionalRoutingContext = {
   reservedTerminals: readonly ReservedRoutingTerminal[]
 }
 
-type RegionalRoutingContextParams = {
-  node: NodeWithPortPoints
-  routingNode: NodeWithPortPoints
-  plannedNodes: Iterable<NodeWithPortPoints>
-  requiredNodeIds: ReadonlySet<string>
-  reservedTerminals: readonly ReservedRoutingTerminal[]
-}
-
 type PlannedVertex = { point: PortPoint; neighbors: Set<string>; connectionNames: Set<string> }
 
 /**
@@ -25,13 +17,19 @@ type PlannedVertex = { point: PortPoint; neighbors: Set<string>; connectionNames
  * expanded region, retaining their external terminals and physical pad anchors.
  * Interior graph crossings are routing choices, rather than fixed copper.
  */
-function getRegionalRoutingContextForBounds({
+export function getRegionalRoutingContext({
   node,
   routingNode,
   plannedNodes,
   reservedTerminals,
   requiredNodeIds,
-}: RegionalRoutingContextParams): RegionalRoutingContext {
+}: {
+  node: NodeWithPortPoints
+  routingNode: NodeWithPortPoints
+  plannedNodes: Iterable<NodeWithPortPoints>
+  requiredNodeIds: ReadonlySet<string>
+  reservedTerminals: readonly ReservedRoutingTerminal[]
+}): RegionalRoutingContext {
   const bounds = {
     minX: routingNode.center.x - routingNode.width / 2,
     maxX: routingNode.center.x + routingNode.width / 2,
@@ -163,32 +161,5 @@ function getRegionalRoutingContextForBounds({
       const key = `${point.rootConnectionName ?? point.connectionName}|${point.x.toFixed(9)},${point.y.toFixed(9)},${point.z}`
       return !graph.has(key) || retainedKeys.has(key)
     }),
-  }
-}
-
-/** Join every planned cell enclosed after physical and external anchors grow
- * the board-world region. Selection is monotone, so at most all planned cells
- * can be included; physical pad anchors remain fixed in every reconstruction. */
-export function getRegionalRoutingContext(params: RegionalRoutingContextParams): RegionalRoutingContext {
-  const plannedNodes = [...params.plannedNodes]
-  const requiredNodeIds = new Set(params.requiredNodeIds)
-  let context = getRegionalRoutingContextForBounds({ ...params, plannedNodes, requiredNodeIds })
-  while (true) {
-    for (const node of context.nodes) requiredNodeIds.add(node.capacityMeshNodeId)
-    const expanded = getRegionalRoutingContextForBounds({
-      ...params,
-      plannedNodes,
-      requiredNodeIds,
-      // Keep the original ports and cut sections. Only the search envelope
-      // grows; a previous reconstruction's reduced ports are not new cuts.
-      routingNode: {
-        ...params.routingNode,
-        center: context.routingNode.center,
-        width: context.routingNode.width,
-        height: context.routingNode.height,
-      },
-    })
-    if (expanded.nodes.length === context.nodes.length) return expanded
-    context = expanded
   }
 }
