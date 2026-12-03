@@ -61,10 +61,12 @@ export function splitNodesWithoutThroughViaSite({
     ]
     // A through barrel occupies surface layers even when its logical
     // transition only uses inner layers. Pads on those surfaces still block it.
-    if (!srj.allowViaInPad && srj.obstacles.some((obstacle): boolean => {
+    const nearbyPads = srj.allowViaInPad ? [] : srj.obstacles.filter((obstacle): boolean => {
       const obstacleRadius = Math.hypot(obstacle.width, obstacle.height) / 2
-      if (Math.abs(obstacle.center.x - x) > halfWidth + obstacleRadius + reach ||
-          Math.abs(obstacle.center.y - y) > halfHeight + obstacleRadius + reach) return false
+      return Math.abs(obstacle.center.x - x) <= halfWidth + obstacleRadius + reach &&
+        Math.abs(obstacle.center.y - y) <= halfHeight + obstacleRadius + reach
+    })
+    if (nearbyPads.some((obstacle): boolean => {
       const belongsToActiveNet = obstacle.connectedTo.some(id =>
         activeNets.has(connMap.getNetConnectedToId(id) ?? id))
       const padReach = viaRadius + (belongsToActiveNet ? 0 :
@@ -78,6 +80,26 @@ export function splitNodesWithoutThroughViaSite({
       .map(({ start, end, radius, kind }) => ({ start, end,
         radius: radius + viaRadius + (kind === "via" ? viaClearance : wireClearance),
       }))
+    // Several pads can jointly leave no via site even when each pad leaves
+    // part of the cell clear. Inscribed pad capsules are conservative: their
+    // union never blocks a point outside the actual pad clearance envelope.
+    for (const obstacle of nearbyPads) {
+      const belongsToActiveNet = obstacle.connectedTo.some(id =>
+        activeNets.has(connMap.getNetConnectedToId(id) ?? id))
+      const padReach = viaRadius + (belongsToActiveNet ? 0 :
+        (srj.minViaEdgeToPadEdgeClearance ?? viaClearance))
+      const isCircle = obstacle.shape === "circle"
+      const halfSegment = isCircle ? 0 : Math.abs(obstacle.width - obstacle.height) / 2
+      const angle = ((obstacle.ccwRotationDegrees ?? 0) +
+        (obstacle.height > obstacle.width ? 90 : 0)) * Math.PI / 180
+      const dx = halfSegment * Math.cos(angle)
+      const dy = halfSegment * Math.sin(angle)
+      capsules.push({
+        start: { x: obstacle.center.x - dx, y: obstacle.center.y - dy },
+        end: { x: obstacle.center.x + dx, y: obstacle.center.y + dy },
+        radius: (isCircle ? obstacle.width : Math.min(obstacle.width, obstacle.height)) / 2 + padReach,
+      })
+    }
     return isRectCoveredByCapsules({
       minX: x - halfWidth, maxX: x + halfWidth,
       minY: y - halfHeight, maxY: y + halfHeight,
