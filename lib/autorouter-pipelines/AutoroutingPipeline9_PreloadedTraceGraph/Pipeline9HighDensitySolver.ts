@@ -1544,8 +1544,11 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       obstacleClearanceMargin = this.obstacleMargin
     }
     this.stats.b01NodeCount = Number(this.stats.b01NodeCount ?? 0) + 1
+    // Small cells still need enough samples to represent a narrow legal
+    // centerline channel between fixed barrels, even when the wire is wider.
+    const targetCellSize = Math.min(this.traceWidth, Math.min(node.width, node.height) / 16)
     const resolutionScale = 2 ** Math.max(0, Math.ceil(Math.log2(
-      defaultB01Params.highResolutionCellSize / this.traceWidth,
+      defaultB01Params.highResolutionCellSize / targetCellSize,
     )))
     const hasFixedCopper = this.fixedHdRoutes.some((route) => route.isFixed === true)
     this.activeB01Solver = new HighDensitySolverB01({
