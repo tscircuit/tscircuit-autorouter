@@ -865,6 +865,25 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     this.activeRegionalContext = undefined
     if (this.includeBoardObstacles && hasImmutablePreload) {
       const requiredNodeIds = new Set<CapacityMeshNodeId>()
+      const hasLayerTransition = normalizedNode.portPoints.some((point) =>
+        normalizedNode.portPoints.some((other) =>
+          point.connectionName === other.connectionName && point.z !== other.z,
+        ),
+      )
+      if (hasLayerTransition && Math.min(normalizedNode.width, normalizedNode.height) < this.viaDiameter) {
+        // A mesh boundary is not a physical via keepout. If the assigned
+        // transition cannot contain its barrel, retain the outer anchors of
+        // its directly connected cells instead of fixing coincident handoffs.
+        // Only one hop is selected; following entire nets grows board-wide.
+        const portIds = new Set(normalizedNode.portPoints
+          .flatMap((point) => point.portPointId ? [point.portPointId] : []))
+        for (const planned of this.plannedNodes.values()) {
+          if (planned.capacityMeshNodeId !== normalizedNode.capacityMeshNodeId &&
+            planned.portPoints.some((point) => point.portPointId && portIds.has(point.portPointId))) {
+            requiredNodeIds.add(planned.capacityMeshNodeId)
+          }
+        }
+      }
       for (const route of this.routes) {
         if (normalizedNode.portPoints.every((point) =>
           arePipeline9RoutesOnSameNet({ left: point, right: route }, this.connMap),
