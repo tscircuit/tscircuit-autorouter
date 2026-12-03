@@ -117,7 +117,7 @@
     "high-density-repair02": "https://codeload.github.com/tscircuit/high-density-repair02/tar.gz/6c014bcb1ecd708880b48d417286829e5bfdcb14",
     "high-density-repair03": "https://codeload.github.com/tscircuit/high-density-repair03/tar.gz/166b6153464b24735db47a35979d93dccb7ec888",
     "@tscircuit/bga-escape-routing-solver": "github:tscircuit/bga-escape-routing-solver#a444afe551690e3d0abb9ab66c10aaa4da3fba9f",
-    "@tscircuit/high-density-a01": "https://codeload.github.com/tscircuit/high-density-a01/tar.gz/3dc64dd53caecb387f4a099c1476bafc6c3589f4",
+    "@tscircuit/high-density-a01": "file:/workspace/whole-e2e/packages/high-density-a03-shared-halos.tgz",
     "@tscircuit/high-density-a13": "git+https://github.com/tscircuit/high-density-a01.git#4ae21d7a15c9fbfb30378c10f948aa168d7c9cb7",
     "@tscircuit/high-density-b01": "https://codeload.github.com/tscircuit/high-density-b01/tar.gz/74c6f7c066eee4f64128fe0ffc545b6dfadf7dbd"
   },
