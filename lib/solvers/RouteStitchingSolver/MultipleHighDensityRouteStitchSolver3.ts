@@ -148,11 +148,6 @@ export class MultipleHighDensityRouteStitchSolver3 extends BaseSolver {
       return null
     }
 
-    const borrowedConnectionNames = new Set(
-      sameRootRoutes
-        .filter((route) => !currentRouteSet.has(route))
-        .map((route) => route.connectionName),
-    )
     const junctionRoutes = splitRoutesAtSharedViaJunctions({
       hdRoutes: sameRootRoutes,
       connMap: params.connMap,
@@ -167,10 +162,9 @@ export class MultipleHighDensityRouteStitchSolver3 extends BaseSolver {
         this.canStitchBetweenTerminals(selection),
     })
 
-    const includesSharedRootBridge = pathRoutes.some(
-      (route) => borrowedConnectionNames.has(route.connectionName),
-    )
-    if (!includesSharedRootBridge) return null
+    // Endpoint path selection can also recover a complete subset of this
+    // connection. Its terminal and clearance checks determine validity; it
+    // need not contain another same-net connection's route.
     // Selection may require every route in a small net. Validate the terminal
     // path itself rather than rejecting it by the number of route fragments.
     if (

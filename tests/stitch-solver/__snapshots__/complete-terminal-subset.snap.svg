@@ -1,0 +1,44 @@
+<svg width="640" height="640" viewBox="0 0 640 640" xmlns="http://www.w3.org/2000/svg"><rect width="100%" height="100%" fill="white"/><g><polyline data-points="0,3 -2,3" data-type="line" data-label="" points="475.8019801980198,59.405940594059416 254.01980198019803,59.405940594059416" fill="none" stroke="rgba(0,204,0,0.5)" stroke-linejoin="round" stroke-width="11.08910891089109"/></g><g><polyline data-points="-2,3 -2,3" data-type="line" data-label="" points="254.01980198019803,59.405940594059416 254.01980198019803,59.405940594059416" fill="none" stroke="rgba(0,204,0,0.5)" stroke-linejoin="round" stroke-width="11.08910891089109"/></g><g><polyline data-points="-2,3 -2,-1" data-type="line" data-label="" points="254.01980198019803,59.405940594059416 254.01980198019803,502.970297029703" fill="none" stroke="rgba(0,204,0,0.5)" stroke-linejoin="round" stroke-width="11.08910891089109"/></g><g><polyline data-points="-2,-1 0,0" data-type="line" data-label="" points="254.01980198019803,502.970297029703 475.8019801980198,392.0792079207921" fill="none" stroke="rgba(0,204,0,0.5)" stroke-linejoin="round" stroke-width="11.08910891089109"/></g><g><polyline data-points="-1.28,-0.165 -0.705,0.31" data-type="line" data-label="" points="333.86138613861385,410.3762376237624 397.62376237623766,357.7029702970297" fill="none" stroke="rgba(0,255,0,0.5)" stroke-linejoin="round" stroke-width="11.08910891089109"/></g><g><polyline data-points="-0.705,0.31 0,0" data-type="line" data-label="" points="397.62376237623766,357.7029702970297 475.8019801980198,392.0792079207921" fill="none" stroke="rgba(0,255,0,0.5)" stroke-linejoin="round" stroke-width="11.08910891089109"/></g><circle data-type="circle" data-label="" data-x="-2" data-y="3" cx="254.01980198019803" cy="59.405940594059416" r="19.405940594059405" fill="hsl(120, 100%, 40%)" stroke="black" stroke-width="0.009017857142857143"/><text data-type="text" data-label="signal_mst1: c → a" data-x="-2" data-y="-1.5" x="254.01980198019803" y="558.4158415841584" fill="#334155" font-size="16.633663366336634" font-family="sans-serif" text-anchor="middle" dominant-baseline="central">signal_mst1: c → a</text><text data-type="text" data-label="signal_mst0: b → a" data-x="-2" data-y="-1.8" x="254.01980198019803" y="591.6831683168317" fill="#334155" font-size="16.633663366336634" font-family="sans-serif" text-anchor="middle" dominant-baseline="central">signal_mst0: b → a</text><g><circle data-type="point" data-label="" data-x="0" data-y="3" cx="475.8019801980198" cy="59.405940594059416" r="3" fill="rgba(0,204,0,0.5)"/></g><g><circle data-type="point" data-label="" data-x="-2" data-y="3" cx="254.01980198019803" cy="59.405940594059416" r="3" fill="rgba(0,204,0,0.5)"/></g><g><circle data-type="point" data-label="" data-x="-2" data-y="3" cx="254.01980198019803" cy="59.405940594059416" r="3" fill="rgba(0,204,0,0.5)"/></g><g><circle data-type="point" data-label="" data-x="-2" data-y="-1" cx="254.01980198019803" cy="502.970297029703" r="3" fill="rgba(0,204,0,0.5)"/></g><g><circle data-type="point" data-label="" data-x="0" data-y="0" cx="475.8019801980198" cy="392.0792079207921" r="3" fill="rgba(0,204,0,0.5)"/></g><g><circle data-type="point" data-label="" data-x="-1.28" data-y="-0.165" cx="333.86138613861385" cy="410.3762376237624" r="3" fill="rgba(0,255,0,0.5)"/></g><g><circle data-type="point" data-label="" data-x="-0.705" data-y="0.31" cx="397.62376237623766" cy="357.7029702970297" r="3" fill="rgba(0,255,0,0.5)"/></g><g><circle data-type="point" data-label="" data-x="0" data-y="0" cx="475.8019801980198" cy="392.0792079207921" r="3" fill="rgba(0,255,0,0.5)"/></g><g id="crosshair" style="display: none"><line id="crosshair-h" y1="0" y2="640" stroke="#666" stroke-width="0.5"/><line id="crosshair-v" x1="0" x2="640" stroke="#666" stroke-width="0.5"/><text id="coordinates" font-family="monospace" font-size="12" fill="#666"></text></g><script><![CDATA[
+              document.currentScript.parentElement.addEventListener('mousemove', (e) => {
+                const svg = e.currentTarget;
+                const rect = svg.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const y = e.clientY - rect.top;
+                const crosshair = svg.getElementById('crosshair');
+                const h = svg.getElementById('crosshair-h');
+                const v = svg.getElementById('crosshair-v');
+                const coords = svg.getElementById('coordinates');
+                
+                crosshair.style.display = 'block';
+                h.setAttribute('x1', '0');
+                h.setAttribute('x2', '640');
+                h.setAttribute('y1', y);
+                h.setAttribute('y2', y);
+                v.setAttribute('x1', x);
+                v.setAttribute('x2', x);
+                v.setAttribute('y1', '0');
+                v.setAttribute('y2', '640');
+
+                // Calculate real coordinates using inverse transformation
+                const matrix = {"a":110.89108910891089,"c":0,"e":475.8019801980198,"b":0,"d":-110.89108910891089,"f":392.0792079207921};
+                // Manually invert and apply the affine transform
+                // Since we only use translate and scale, we can directly compute:
+                // x' = (x - tx) / sx
+                // y' = (y - ty) / sy
+                const sx = matrix.a;
+                const sy = matrix.d;
+                const tx = matrix.e; 
+                const ty = matrix.f;
+                const realPoint = {
+                  x: (x - tx) / sx,
+                  y: (y - ty) / sy // Flip y back since we used negative scale
+                }
+                
+                coords.textContent = `(${realPoint.x.toFixed(2)}, ${realPoint.y.toFixed(2)})`;
+                coords.setAttribute('x', (x + 5).toString());
+                coords.setAttribute('y', (y - 5).toString());
+              });
+              document.currentScript.parentElement.addEventListener('mouseleave', () => {
+                document.currentScript.parentElement.getElementById('crosshair').style.display = 'none';
+              });
+            ]]></script></svg>
