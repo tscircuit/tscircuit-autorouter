@@ -30,6 +30,7 @@ import {
   compareRoutes,
   MAX_TERMINAL_STITCH_GAP_DISTANCE_3,
 } from "./routeStitchingShared"
+import { splitRoutesAtSharedViaJunctions } from "./splitRoutesAtSharedViaJunctions"
 
 export type UnsolvedRoute3 = {
   connectionName: string
@@ -147,9 +148,18 @@ export class MultipleHighDensityRouteStitchSolver3 extends BaseSolver {
       return null
     }
 
+    const borrowedConnectionNames = new Set(
+      sameRootRoutes
+        .filter((route) => !currentRouteSet.has(route))
+        .map((route) => route.connectionName),
+    )
+    const junctionRoutes = splitRoutesAtSharedViaJunctions({
+      hdRoutes: sameRootRoutes,
+      connMap: params.connMap,
+    })
     const pathRoutes = selectRoutesAlongEndpointPath({
       connectionName: params.connectionName,
-      hdRoutes: sameRootRoutes,
+      hdRoutes: junctionRoutes,
       start: params.start,
       end: params.end,
       endpointIndex: this.endpointIndex,
@@ -158,7 +168,7 @@ export class MultipleHighDensityRouteStitchSolver3 extends BaseSolver {
     })
 
     const includesSharedRootBridge = pathRoutes.some(
-      (route) => !currentRouteSet.has(route),
+      (route) => borrowedConnectionNames.has(route.connectionName),
     )
     if (!includesSharedRootBridge) return null
     // Selection may require every route in a small net. Validate the terminal
