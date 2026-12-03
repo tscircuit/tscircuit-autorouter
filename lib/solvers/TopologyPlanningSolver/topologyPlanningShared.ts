@@ -385,6 +385,9 @@ export class ComponentTopologyBatchSolver extends BaseSolver {
     public readonly inputProblem: ComponentTopologyBatchSolverParams,
   ) {
     super()
+    // The batch steps every child sequentially. Reserve its bookkeeping ticks
+    // here and add each child's bounded budget when that child is created.
+    this.MAX_ITERATIONS = 1 + 2 * inputProblem.componentSrjs.length
   }
 
   override getConstructorParams() {
@@ -435,6 +438,7 @@ export class ComponentTopologyBatchSolver extends BaseSolver {
       obstacleMargin: this.inputProblem.obstacleMargin,
     }
     this.activeSubSolver = TopologyGenerator.create(solverInput)
+    this.MAX_ITERATIONS += this.activeSubSolver.MAX_ITERATIONS
   }
 
   getOutput(): ComponentTopologyBatchSolverOutput {
