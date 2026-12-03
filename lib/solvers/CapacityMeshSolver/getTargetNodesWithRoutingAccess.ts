@@ -9,9 +9,33 @@ import {
   getCapacityMeshNodeBounds,
 } from "../TopologyPlanningSolver/capacity-node-geometry"
 
-/** A partition of one conductive target can reach free space through another
- * partition of that same target. Use existing shared-layer mesh edges only;
- * an adjacent foreign target does not provide an exit. */
+function targetsShareCopperOwner(
+  first: CapacityMeshNode,
+  second: CapacityMeshNode,
+  ownerIdsByArray: WeakMap<string[], ReadonlySet<string>>,
+): boolean {
+  if (
+    first._targetConnectionName !== undefined &&
+    first._targetConnectionName === second._targetConnectionName
+  ) return true
+
+  const firstIds = first._connectedTo
+  const secondIds = second._connectedTo
+  if (!firstIds || !secondIds) return false
+  const [queryIds, indexedIds] = firstIds.length <= secondIds.length
+    ? [firstIds, secondIds]
+    : [secondIds, firstIds]
+  let indexedOwners = ownerIdsByArray.get(indexedIds)
+  if (!indexedOwners) {
+    indexedOwners = new Set(indexedIds)
+    ownerIdsByArray.set(indexedIds, indexedOwners)
+  }
+  return queryIds.some((id) => indexedOwners.has(id))
+}
+
+/** Conductive target pieces may reach free space through physically adjacent
+ * fixed copper of the same owner, even when that copper has no active trace
+ * name. Shared-layer mesh edges and finite contacts still constrain access. */
 export function getTargetNodesWithRoutingAccess({
   nodes,
   edges,
@@ -20,6 +44,7 @@ export function getTargetNodesWithRoutingAccess({
   edges: CapacityMeshEdge[]
 }): Set<CapacityMeshNodeId> {
   const nodeById = new Map(nodes.map((node) => [node.capacityMeshNodeId, node]))
+  const ownerIdsByArray = new WeakMap<string[], ReadonlySet<string>>()
   const neighbors = new Map<CapacityMeshNodeId, CapacityMeshNode[]>()
   for (const node of nodes) neighbors.set(node.capacityMeshNodeId, [])
   for (const edge of edges) {
@@ -40,7 +65,7 @@ export function getTargetNodesWithRoutingAccess({
   const reachable = new Set<CapacityMeshNodeId>()
   const pending: CapacityMeshNode[] = []
   for (const node of nodes) {
-    if (!node._containsTarget || !node._targetConnectionName) continue
+    if (!node._containsTarget) continue
     const hasRoutingEdge = neighbors
       .get(node.capacityMeshNodeId)!
       .some(
@@ -55,7 +80,7 @@ export function getTargetNodesWithRoutingAccess({
     for (const neighbor of neighbors.get(node.capacityMeshNodeId)!) {
       if (
         !neighbor._containsTarget ||
-        neighbor._targetConnectionName !== node._targetConnectionName ||
+        !targetsShareCopperOwner(node, neighbor, ownerIdsByArray) ||
         reachable.has(neighbor.capacityMeshNodeId)
       )
         continue
