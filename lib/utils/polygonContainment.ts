@@ -125,5 +125,15 @@ export const doesSegmentCrossPolygonBoundary = ({
     return true
   }
 
+  // With both endpoints inside/on the polygon and no interior edge crossings,
+  // a concave notch chord lies completely outside iff its midpoint is outside.
+  const midpoint = {
+    x: (start.x + end.x) / 2,
+    y: (start.y + end.y) / 2,
+  }
+  if (!isPointInOrOnPolygon(midpoint, polygon)) {
+    return true
+  }
+
   return false
 }
