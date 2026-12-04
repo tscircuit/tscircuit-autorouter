@@ -102,7 +102,7 @@
     "recharts": "^2.15.1",
     "tailwind-merge": "^3.2.0",
     "terser": "^5.43.1",
-    "tiny-hypergraph": "file:/workspace/whole-e2e/packages/tiny-native-neighbor-ownership.tgz",
+    "tiny-hypergraph": "https://codeload.github.com/tscircuit/tiny-hypergraph/tar.gz/b58840979cbe8c2f74c8f5c03cfacdaf859e163f",
     "tiny-hypergraph-poly": "git+https://github.com/tscircuit/tiny-hypergraph.git#7b93b4c",
     "tsup": "^8.3.6",
     "tscircuit-for-pipeline9-fixtures": "npm:tscircuit@0.0.2467",
@@ -117,7 +117,7 @@
     "high-density-repair02": "https://codeload.github.com/tscircuit/high-density-repair02/tar.gz/6c014bcb1ecd708880b48d417286829e5bfdcb14",
     "high-density-repair03": "https://codeload.github.com/tscircuit/high-density-repair03/tar.gz/166b6153464b24735db47a35979d93dccb7ec888",
     "@tscircuit/bga-escape-routing-solver": "github:tscircuit/bga-escape-routing-solver#a444afe551690e3d0abb9ab66c10aaa4da3fba9f",
-    "@tscircuit/high-density-a01": "file:/workspace/whole-e2e/packages/high-density-a03-shared-halos.tgz",
+    "@tscircuit/high-density-a01": "https://codeload.github.com/tscircuit/high-density-a01/tar.gz/259997e9c89b20970064f80f123196d1508bd9f7",
     "@tscircuit/high-density-a13": "git+https://github.com/tscircuit/high-density-a01.git#4ae21d7a15c9fbfb30378c10f948aa168d7c9cb7",
     "@tscircuit/high-density-b01": "https://codeload.github.com/tscircuit/high-density-b01/tar.gz/74c6f7c066eee4f64128fe0ffc545b6dfadf7dbd"
   },

@@ -5,12 +5,14 @@ import { getPoint3Key } from "./routeStitchingShared"
 
 type RoutePoint = HighDensityIntraNodeRoute["route"][number]
 type PointOccurrence = { routeIndex: number; isVia: boolean }
+type XyPointKey = ReturnType<typeof getXyPointKey>
+type Point3Key = ReturnType<typeof getPoint3Key>
 
 function getPieceVias(
   points: RoutePoint[],
   vias: HighDensityIntraNodeRoute["vias"],
 ): HighDensityIntraNodeRoute["vias"] {
-  const transitionKeys = new Set<string>()
+  const transitionKeys = new Set<XyPointKey>()
   for (let index = 1; index < points.length; index++) {
     const previous = points[index - 1]!
     const current = points[index]!
@@ -28,7 +30,7 @@ export function splitRoutesAtSharedViaJunctions({
   hdRoutes: HighDensityIntraNodeRoute[]
   connMap: ConnectivityMap
 }): HighDensityIntraNodeRoute[] {
-  const occurrences = new Map<string, PointOccurrence[]>()
+  const occurrences = new Map<Point3Key, PointOccurrence[]>()
   const viaKeys = hdRoutes.map((route) => new Set(route.vias.map(getXyPointKey)))
   for (const [routeIndex, route] of hdRoutes.entries()) {
     for (const point of route.route) {

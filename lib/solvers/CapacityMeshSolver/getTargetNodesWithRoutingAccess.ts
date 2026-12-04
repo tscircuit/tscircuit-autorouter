@@ -9,11 +9,17 @@ import {
   getCapacityMeshNodeBounds,
 } from "../TopologyPlanningSolver/capacity-node-geometry"
 
-function targetsShareCopperOwner(
-  first: CapacityMeshNode,
-  second: CapacityMeshNode,
-  ownerIdsByArray: WeakMap<string[], ReadonlySet<string>>,
-): boolean {
+type CopperOwnerId = NonNullable<CapacityMeshNode["_connectedTo"]>[number]
+
+function targetsShareCopperOwner({
+  first,
+  second,
+  ownerIdsByArray,
+}: {
+  first: CapacityMeshNode
+  second: CapacityMeshNode
+  ownerIdsByArray: WeakMap<CopperOwnerId[], ReadonlySet<CopperOwnerId>>
+}): boolean {
   if (
     first._targetConnectionName !== undefined &&
     first._targetConnectionName === second._targetConnectionName
@@ -44,7 +50,7 @@ export function getTargetNodesWithRoutingAccess({
   edges: CapacityMeshEdge[]
 }): Set<CapacityMeshNodeId> {
   const nodeById = new Map(nodes.map((node) => [node.capacityMeshNodeId, node]))
-  const ownerIdsByArray = new WeakMap<string[], ReadonlySet<string>>()
+  const ownerIdsByArray = new WeakMap<CopperOwnerId[], ReadonlySet<CopperOwnerId>>()
   const neighbors = new Map<CapacityMeshNodeId, CapacityMeshNode[]>()
   for (const node of nodes) neighbors.set(node.capacityMeshNodeId, [])
   for (const edge of edges) {
@@ -80,7 +86,7 @@ export function getTargetNodesWithRoutingAccess({
     for (const neighbor of neighbors.get(node.capacityMeshNodeId)!) {
       if (
         !neighbor._containsTarget ||
-        !targetsShareCopperOwner(node, neighbor, ownerIdsByArray) ||
+        !targetsShareCopperOwner({ first: node, second: neighbor, ownerIdsByArray }) ||
         reachable.has(neighbor.capacityMeshNodeId)
       )
         continue
