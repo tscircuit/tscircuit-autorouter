@@ -8,6 +8,7 @@ import {
   getConnectionPointLayers,
 } from "lib/types"
 import { seededRandom } from "lib/utils/cloneAndShuffleArray"
+import { getPointKey } from "lib/utils/getPointKey"
 import { BaseSolver } from "../BaseSolver"
 import { buildMinimumSpanningTree } from "./buildMinimumSpanningTree"
 import { getInitiallyConnectedStateForConnection } from "./get-initially-connected-state-for-connection"
@@ -83,6 +84,21 @@ export class NetToPointPairsSolver extends BaseSolver {
         )
       }
     }
+    const differentialPairMemberNames = new Set(
+      (ogSrj.differentialPairs ?? []).flatMap((pair) => pair.connectionNames),
+    )
+    const pointKeyUsageCount = new Map<string, number>()
+    if (differentialPairMemberNames.size > 0) {
+      for (const connection of ogSrj.connections) {
+        for (const point of connection.pointsToConnect) {
+          const pointKey = getPointKey(point)
+          pointKeyUsageCount.set(
+            pointKey,
+            (pointKeyUsageCount.get(pointKey) ?? 0) + 1,
+          )
+        }
+      }
+    }
     const connectionsForMst = ogSrj.connections.map((connection) => {
       const { name, path } = connection
       const busWidth = busTraceWidthsByConnectionName.get(name)
@@ -92,6 +108,29 @@ export class NetToPointPairsSolver extends BaseSolver {
           ? traceWidth
           : Math.max(busWidth, traceWidth ?? 0)
       if (!path || path.length < 2) {
+        if (
+          differentialPairMemberNames.has(name) &&
+          connection.pointsToConnect.length === 2
+        ) {
+          const [firstPoint, secondPoint] = connection.pointsToConnect
+          const sharesNetPoint =
+            (pointKeyUsageCount.get(getPointKey(firstPoint!)) ?? 0) > 1 ||
+            (pointKeyUsageCount.get(getPointKey(secondPoint!)) ?? 0) > 1
+          if (sharesNetPoint && firstPoint?.pointId && secondPoint?.pointId) {
+            this.pathHopsByConnectionName.set(name, [
+              {
+                fromPointId: firstPoint.pointId,
+                toPointId: secondPoint.pointId,
+                nominalTraceWidth,
+              },
+            ])
+            return {
+              ...connection,
+              nominalTraceWidth: busWidth,
+              width: undefined,
+            }
+          }
+        }
         if (nominalTraceWidth === connection.nominalTraceWidth)
           return connection
         return { ...connection, nominalTraceWidth }

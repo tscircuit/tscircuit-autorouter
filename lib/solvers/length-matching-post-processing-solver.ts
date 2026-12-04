@@ -1,4 +1,5 @@
 import {
+  LengthMatchingNoSolutionError,
   LengthMatchingSolver,
   type LengthMatchingPair,
   PostProcessingSolver,
@@ -57,30 +58,31 @@ const getBusLengthMatchingPairs = (
   buses.flatMap((bus) => {
     const maxLengthSkew = bus.maxLengthSkew
     if (maxLengthSkew === undefined || bus.connectionNames.length < 2) return []
-    const memberLengths = bus.connectionNames.map((connectionName) => {
+    const memberLengths = bus.connectionNames.map((connectionName, index) => {
       const length = getLogicalConnectionLength(routes, connectionName)
       if (length === undefined)
         throw new Error(
           `Length matching: bus "${bus.busId}" has no routed geometry for connection "${connectionName}"`,
         )
-      return { connectionName, length }
+      return { connectionName, length, index }
     })
     const longestMember = memberLengths.reduce((longest, member) =>
       member.length > longest.length ? member : longest,
     )
-    return memberLengths.flatMap((member): DifferentialPair[] =>
-      member.connectionName === longestMember.connectionName
-        ? []
-        : [
-            {
-              connectionNames: [
-                member.connectionName,
-                longestMember.connectionName,
-              ],
-              lengthTolerance: maxLengthSkew,
-            },
+    return [...memberLengths]
+      .filter(
+        (member) => member.connectionName !== longestMember.connectionName,
+      )
+      .sort((a, b) => a.length - b.length || a.index - b.index)
+      .map(
+        (member): DifferentialPair => ({
+          connectionNames: [
+            member.connectionName,
+            longestMember.connectionName,
           ],
-    )
+          lengthTolerance: maxLengthSkew,
+        }),
+      )
   })
 
 const getLogicalLengthMatchingConnections = (
@@ -134,10 +136,20 @@ const assertBusLengthSkew = (
   }
 }
 
+type QueuedLengthMatchingBatch = {
+  pairs: LengthMatchingPair[]
+  bus?: SimpleRouteBus
+}
+
 /** Keeps single-hop coupled routing, then matches exact lanes and bus roots. */
 export class LengthMatchingPostProcessingSolver extends BaseSolver {
   private readonly differentialPairSolver: PostProcessingSolver
   private lengthMatchingSolver?: LengthMatchingSolver
+  private queuedBatches?: QueuedLengthMatchingBatch[]
+  private nextBatchIndex = 0
+  private workingHdRoutes?: HighDensityRoute[]
+  private originalConnectionsForLengthMatching?: SimpleRouteConnection[]
+  private readonly skippedBusIds = new Set<string>()
   private outputHdRoutes?: HighDensityRoute[]
 
   constructor(
@@ -153,8 +165,18 @@ export class LengthMatchingPostProcessingSolver extends BaseSolver {
       layerCount: params.layerCount,
       minTraceToPadEdgeClearance: params.obstacleMargin,
     })
+    const estimatedBatchCount = Math.max(
+      1,
+      (params.differentialPairLanes?.length ?? 0) +
+        (params.buses ?? []).filter(
+          (bus) =>
+            bus.maxLengthSkew !== undefined && bus.connectionNames.length >= 2,
+        ).length,
+    )
     this.MAX_ITERATIONS =
-      this.differentialPairSolver.MAX_ITERATIONS + 100_000 + 10
+      this.differentialPairSolver.MAX_ITERATIONS +
+      estimatedBatchCount * 100_000 +
+      10
   }
 
   override getSolverName(): string {
@@ -163,6 +185,57 @@ export class LengthMatchingPostProcessingSolver extends BaseSolver {
 
   override getConstructorParams(): [LengthMatchingPostProcessingSolverParams] {
     return [this.params]
+  }
+
+  private startNextBatch(): boolean {
+    while (
+      this.queuedBatches &&
+      this.nextBatchIndex < this.queuedBatches.length
+    ) {
+      const batch = this.queuedBatches[this.nextBatchIndex++]!
+      const pairs = batch.bus
+        ? getBusLengthMatchingPairs([batch.bus], this.workingHdRoutes!)
+        : batch.pairs
+      if (pairs.length === 0) continue
+      this.lengthMatchingSolver = new LengthMatchingSolver({
+        hdRoutes: this.workingHdRoutes!,
+        originalConnections: this.originalConnectionsForLengthMatching!,
+        differentialPairs: pairs,
+        traces: this.params.traces,
+        obstacles: this.params.obstacles,
+        bounds: this.params.bounds,
+        layerCount: this.params.layerCount,
+        obstacleMargin: this.params.obstacleMargin,
+      })
+      return true
+    }
+    return false
+  }
+
+  private acceptBestEffortAndAdvance(
+    activeBatch: QueuedLengthMatchingBatch | undefined,
+    buses: SimpleRouteBus[],
+  ): void {
+    if (activeBatch?.bus) {
+      this.skippedBusIds.add(activeBatch.bus.busId)
+    } else if (this.lengthMatchingSolver) {
+      this.workingHdRoutes =
+        this.lengthMatchingSolver.getBestEffortOutput().matchedHdRoutes
+    }
+    this.stats.skippedLengthMatchingBatchCount =
+      Number(this.stats.skippedLengthMatchingBatchCount ?? 0) + 1
+    if (!this.startNextBatch()) {
+      this.finishLengthMatching(buses)
+    }
+  }
+
+  private finishLengthMatching(buses: SimpleRouteBus[]): void {
+    this.outputHdRoutes = this.workingHdRoutes!
+    assertBusLengthSkew(
+      buses.filter((bus) => !this.skippedBusIds.has(bus.busId)),
+      this.outputHdRoutes,
+    )
+    this.solved = true
   }
 
   override _step(): void {
@@ -176,43 +249,56 @@ export class LengthMatchingPostProcessingSolver extends BaseSolver {
       return
     }
 
-    if (!this.lengthMatchingSolver) {
+    if (!this.queuedBatches) {
       const hdRoutes = this.differentialPairSolver.getOutput().hdRoutes
-      const differentialPairs = [
-        ...(this.params.differentialPairLanes ?? []),
-        ...getBusLengthMatchingPairs(buses, hdRoutes),
+      getBusLengthMatchingPairs(buses, hdRoutes)
+      const batches: QueuedLengthMatchingBatch[] = [
+        ...(this.params.differentialPairLanes ?? []).map((pair) => ({
+          pairs: [pair],
+        })),
+        ...buses
+          .filter(
+            (bus) =>
+              bus.maxLengthSkew !== undefined &&
+              bus.connectionNames.length >= 2,
+          )
+          .map((bus) => ({ pairs: [], bus })),
       ]
-      if (differentialPairs.length === 0) {
-        this.outputHdRoutes = hdRoutes
-        this.solved = true
-        return
+      this.queuedBatches = batches
+      this.workingHdRoutes = hdRoutes
+      this.originalConnectionsForLengthMatching = [
+        ...connections,
+        ...getLogicalLengthMatchingConnections(buses, connections),
+      ]
+      if (!this.startNextBatch()) {
+        this.finishLengthMatching(buses)
       }
-      this.lengthMatchingSolver = new LengthMatchingSolver({
-        hdRoutes,
-        originalConnections: [
-          ...connections,
-          ...getLogicalLengthMatchingConnections(buses, connections),
-        ],
-        differentialPairs,
-        traces: this.params.traces,
-        obstacles: this.params.obstacles,
-        bounds: this.params.bounds,
-        layerCount: this.params.layerCount,
-        obstacleMargin: this.params.obstacleMargin,
-      })
       return
     }
 
-    this.lengthMatchingSolver.step()
-    if (this.lengthMatchingSolver.failed) {
-      this.failed = true
-      this.error = this.lengthMatchingSolver.error
+    const activeBatch = this.queuedBatches[this.nextBatchIndex - 1]
+    try {
+      this.lengthMatchingSolver!.step()
+    } catch (error) {
+      if (!(error instanceof LengthMatchingNoSolutionError)) throw error
+      this.acceptBestEffortAndAdvance(activeBatch, buses)
       return
     }
-    if (!this.lengthMatchingSolver.solved) return
-    this.outputHdRoutes = this.lengthMatchingSolver.getOutput().matchedHdRoutes
-    assertBusLengthSkew(buses, this.outputHdRoutes)
-    this.solved = true
+    if (this.lengthMatchingSolver!.failed) {
+      if (this.lengthMatchingSolver!.error?.endsWith("ran out of iterations")) {
+        this.acceptBestEffortAndAdvance(activeBatch, buses)
+        return
+      }
+      this.failed = true
+      this.error = this.lengthMatchingSolver!.error
+      return
+    }
+    if (!this.lengthMatchingSolver!.solved) return
+    this.workingHdRoutes =
+      this.lengthMatchingSolver!.getOutput().matchedHdRoutes
+    if (!this.startNextBatch()) {
+      this.finishLengthMatching(buses)
+    }
   }
 
   getOutput(): { hdRoutes: HighDensityRoute[] } {
