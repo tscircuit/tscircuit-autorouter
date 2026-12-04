@@ -238,17 +238,43 @@ const SOLVER_OPTIONS: TinyHyperGraphSolverOptions = {
   ACCEPT_BEST_SOLUTION_ON_TIMEOUT: true,
 }
 
-test("resolves a short hop behind 150-penalty boxed-in ports in hundreds of steps instead of flooding the mesh", () => {
+function getSolvedObjectiveCost(
+  solver: PreparedPortPointRoutingSolver,
+): number {
+  let totalRegionCost = 0
+  let totalDistanceCost = 0
+  for (let regionId = 0; regionId < solver.topology.regionCount; regionId++) {
+    totalRegionCost +=
+      solver.state.regionIntersectionCaches[regionId]?.existingRegionCost ?? 0
+    for (const [, fromPortId, toPortId] of solver.state.regionSegments[
+      regionId
+    ] ?? []) {
+      const dx =
+        solver.topology.portX[fromPortId]! - solver.topology.portX[toPortId]!
+      const dy =
+        solver.topology.portY[fromPortId]! - solver.topology.portY[toPortId]!
+      totalDistanceCost += Math.hypot(dx, dy) * solver.DISTANCE_TO_COST
+    }
+  }
+  let totalPortPenalty = 0
+  for (let portId = 0; portId < solver.topology.portCount; portId++) {
+    if (solver.state.portAssignment[portId] !== -1) {
+      totalPortPenalty += solver.problem.portPenalty?.[portId] ?? 0
+    }
+  }
+  return totalRegionCost + totalDistanceCost + totalPortPenalty
+}
+
+test("resolves a short hop behind 150-penalty boxed-in ports without flooding the mesh and matches optimal cost", () => {
   const grid = createGridMesh(40)
   const goalGx = 22
   const goalGy = 20
   const goalRegionId = grid.regionIdAt(goalGx, goalGy)
 
-  for (const [edgeKey, ports] of [
+  for (const [, ports] of [
     ...grid.horizontalBoundaryPorts.entries(),
     ...grid.verticalBoundaryPorts.entries(),
   ]) {
-    void edgeKey
     for (const portId of ports) {
       if (grid.mesh.incidentPortRegion[portId]!.includes(goalRegionId)) {
         grid.mesh.portPenalties.set(portId, 150)
@@ -276,26 +302,53 @@ test("resolves a short hop behind 150-penalty boxed-in ports in hundreds of step
   )
   baseline.solve()
 
-  const bidirectional = new BidirectionalPreparedPortPointRoutingSolver(
+  const bidirectionalDefault = new BidirectionalPreparedPortPointRoutingSolver(
     topology,
     problem,
     SOLVER_OPTIONS,
   )
-  bidirectional.solve()
+  bidirectionalDefault.solve()
+
+  const bidirectionalLowThreshold =
+    new BidirectionalPreparedPortPointRoutingSolver(
+      topology,
+      problem,
+      SOLVER_OPTIONS,
+    )
+  bidirectionalLowThreshold.STALL_STEP_THRESHOLD = 256
+  bidirectionalLowThreshold.solve()
 
   expect(baseline.solved).toBe(true)
-  expect(bidirectional.solved).toBe(true)
-  expect(baseline.iterations).toBeGreaterThan(4_000)
-  expect(bidirectional.iterations).toBeLessThan(600)
+  expect(bidirectionalDefault.solved).toBe(true)
+  expect(bidirectionalLowThreshold.solved).toBe(true)
+
+  expect(baseline.iterations).toBeGreaterThan(20_000)
+  expect(bidirectionalDefault.iterations).toBeLessThan(4_300)
+  expect(bidirectionalLowThreshold.iterations).toBeLessThan(350)
+
+  const baselineCost = getSolvedObjectiveCost(baseline)
+  expect(getSolvedObjectiveCost(bidirectionalDefault)).toBeCloseTo(
+    baselineCost,
+    9,
+  )
+  expect(getSolvedObjectiveCost(bidirectionalLowThreshold)).toBeCloseTo(
+    baselineCost,
+    9,
+  )
   expect(
-    bidirectional.getBidirectionalRoutingStats().bidirectionalActivationCount,
+    bidirectionalDefault.getBidirectionalRoutingStats()
+      .bidirectionalActivationCount,
   ).toBeGreaterThanOrEqual(1)
   expect(
-    bidirectional.getBidirectionalRoutingStats()
+    bidirectionalDefault.getBidirectionalRoutingStats()
       .bidirectionalCompletedRouteCount,
   ).toBe(1)
-  expect(bidirectional.state.regionSegments[startRegionId]?.length).toBe(1)
-  expect(bidirectional.state.regionSegments[goalRegionId]?.length).toBe(1)
+  expect(bidirectionalDefault.state.regionSegments[startRegionId]?.length).toBe(
+    1,
+  )
+  expect(bidirectionalDefault.state.regionSegments[goalRegionId]?.length).toBe(
+    1,
+  )
 })
 
 test("exhausts dynamically sealed single-layer goal pockets quickly to trigger selective rerip", () => {
@@ -349,24 +402,103 @@ test("exhausts dynamically sealed single-layer goal pockets quickly to trigger s
   )
   baseline.solve()
 
+  const bidirectionalDefault = new BidirectionalPreparedPortPointRoutingSolver(
+    topology,
+    problem,
+    SOLVER_OPTIONS,
+  )
+  bidirectionalDefault.solve()
+
+  const bidirectionalLowThreshold =
+    new BidirectionalPreparedPortPointRoutingSolver(
+      topology,
+      problem,
+      SOLVER_OPTIONS,
+    )
+  bidirectionalLowThreshold.STALL_STEP_THRESHOLD = 256
+  bidirectionalLowThreshold.solve()
+
+  expect(baseline.solved).toBe(true)
+  expect(bidirectionalDefault.solved).toBe(true)
+  expect(bidirectionalLowThreshold.solved).toBe(true)
+
+  expect(baseline.iterations).toBeGreaterThan(18_000)
+  expect(bidirectionalDefault.iterations).toBeLessThan(4_300)
+  expect(bidirectionalLowThreshold.iterations).toBeLessThan(350)
+
+  const biStats = bidirectionalDefault.getBidirectionalRoutingStats()
+  expect(biStats.bidirectionalFastOutOfCandidatesCount).toBeGreaterThanOrEqual(
+    1,
+  )
+  expect(
+    bidirectionalDefault.getSelectiveReripStats().selectiveRipCount,
+  ).toBeGreaterThanOrEqual(1)
+  expect(
+    bidirectionalLowThreshold.getBidirectionalRoutingStats()
+      .bidirectionalFastOutOfCandidatesCount,
+  ).toBeGreaterThanOrEqual(1)
+  expect(
+    bidirectionalLowThreshold.getSelectiveReripStats().selectiveRipCount,
+  ).toBeGreaterThanOrEqual(1)
+})
+
+test("preserves exact minimum-cost detour around congested regions when bidirectional mode activates", () => {
+  const grid = createGridMesh(24)
+  const startRegionId = grid.regionIdAt(4, 12)
+  const goalRegionId = grid.regionIdAt(20, 12)
+
+  const startPortId = grid.addPort(8, 24, 0, [startRegionId], {
+    sectionMask: 0,
+  })
+  const goalPortId = grid.addPort(40, 24, 0, [goalRegionId], {
+    sectionMask: 0,
+    penalty: 150,
+  })
+
+  const { topology, problem } = grid.finalizeTopologyAndProblem([
+    { startPortId, endPortId: goalPortId, netId: 0 },
+  ])
+
+  const setCongestionWall = (solver: PreparedPortPointRoutingSolver) => {
+    for (let gy = 9; gy <= 15; gy++) {
+      solver.state.regionCongestionCost[grid.regionIdAt(12, gy)] = 10
+    }
+  }
+
+  const baseline = new PreparedPortPointRoutingSolver(
+    topology,
+    problem,
+    SOLVER_OPTIONS,
+  )
+  setCongestionWall(baseline)
+  baseline.solve()
+
   const bidirectional = new BidirectionalPreparedPortPointRoutingSolver(
     topology,
     problem,
     SOLVER_OPTIONS,
   )
+  bidirectional.STALL_STEP_THRESHOLD = 16
+  setCongestionWall(bidirectional)
   bidirectional.solve()
 
   expect(baseline.solved).toBe(true)
   expect(bidirectional.solved).toBe(true)
-  expect(baseline.iterations).toBeGreaterThan(3_000)
-  expect(bidirectional.iterations).toBeLessThan(600)
-  const biStats = bidirectional.getBidirectionalRoutingStats()
-  expect(biStats.bidirectionalFastOutOfCandidatesCount).toBeGreaterThanOrEqual(
-    1,
-  )
   expect(
-    bidirectional.getSelectiveReripStats().selectiveRipCount,
+    bidirectional.getBidirectionalRoutingStats().bidirectionalActivationCount,
   ).toBeGreaterThanOrEqual(1)
+
+  const baselineCost = getSolvedObjectiveCost(baseline)
+  const bidirectionalCost = getSolvedObjectiveCost(bidirectional)
+  expect(bidirectionalCost).toBeCloseTo(baselineCost, 9)
+
+  // Verify the route took the clean detour rather than paying the 10-cost wall.
+  let wallSegments = 0
+  for (let gy = 9; gy <= 15; gy++) {
+    wallSegments +=
+      bidirectional.state.regionSegments[grid.regionIdAt(12, gy)]?.length ?? 0
+  }
+  expect(wallSegments).toBe(0)
 })
 
 test("TinyHypergraphPortPointPathingSolver solves pipeline inputs with bidirectional prepared routing", () => {
