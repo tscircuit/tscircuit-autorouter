@@ -1,9 +1,14 @@
 import type {
   Candidate,
+  TinyHyperGraphProblem,
   TinyHyperGraphSolver,
   TinyHyperGraphSolverOptions,
+  TinyHyperGraphTopology,
 } from "tiny-hypergraph/lib/core"
+import { DenseRoutingWorkspace } from "tiny-hypergraph/lib/prepared/DenseRoutingWorkspace"
 import { PreparedPortPointRoutingSolver } from "tiny-hypergraph/lib/prepared/PreparedPortPointRoutingSolver"
+import { PreparedRoutingGeometry } from "tiny-hypergraph/lib/prepared/PreparedRoutingGeometry"
+import { SelectiveReripTinyHyperGraphSolver } from "tiny-hypergraph/lib/selective-rerip-tiny-hyper-graph-solver"
 import type {
   HopId,
   PortId,
@@ -35,9 +40,9 @@ type BidirectionalRouteSearch = {
   goalPortId: PortId
   startX: number
   startY: number
-  forwardSettledByPortId: Map<PortId, Candidate>
+  forwardSettledByPortId: Map<PortId, Candidate[]>
   forwardSettledByRegionId: Map<RegionId, Candidate[]>
-  reverseSettledByPortId: Map<PortId, ReverseCandidate>
+  reverseSettledByPortId: Map<PortId, ReverseCandidate[]>
   reverseSettledByRegionId: Map<RegionId, ReverseCandidate[]>
   reverseHeap: ReverseMinHeap
   forwardGHeap: HopGMinHeap
@@ -46,6 +51,8 @@ type BidirectionalRouteSearch = {
   reverseClosedHopIds: Set<HopId>
   bestJoinedCandidate: Candidate | undefined
   bestJoinedCost: number
+  remainingPostMeetingExpansions: number | undefined
+  totalPostMeetingExpansions: number
 }
 
 export type BidirectionalPreparedRoutingStats = {
@@ -189,12 +196,29 @@ const compareReverseCandidates = (
   return left.g - right.g
 }
 
-const DEFAULT_STALL_STEP_THRESHOLD = 4_096
+// Matches graphScale >= 2 (4M+ iteration budget tier) in TinyHypergraphPortPointPathingSolver.
+const DEFAULT_MIN_AUTO_ACTIVATION_PORT_COUNT = 250_000
+const DEFAULT_STALL_STEP_THRESHOLD = 2_048
+const DEFAULT_POST_MEETING_EXPANSION_BUDGET = 1_024
+const MAX_TOTAL_POST_MEETING_EXPANSIONS = 2_048
 
-class BidirectionalPreparedFinalRouteSolver extends PreparedPortPointRoutingSolver {
+class BidirectionalPreparedFinalRouteSolver extends SelectiveReripTinyHyperGraphSolver {
+  private readonly workspace: DenseRoutingWorkspace
   private readonly innerHelper = new BidirectionalHelperState()
   remainingReripBudget = 0
+  MIN_AUTO_ACTIVATION_PORT_COUNT = 0
   STALL_STEP_THRESHOLD = DEFAULT_STALL_STEP_THRESHOLD
+  POST_MEETING_EXPANSION_BUDGET = DEFAULT_POST_MEETING_EXPANSION_BUDGET
+
+  constructor(
+    topology: TinyHyperGraphTopology,
+    problem: TinyHyperGraphProblem,
+    options: TinyHyperGraphSolverOptions,
+    geometry: PreparedRoutingGeometry,
+  ) {
+    super(topology, problem, options)
+    this.workspace = new DenseRoutingWorkspace(geometry)
+  }
 
   hasPartialRipPlan(routeId: RouteId): boolean {
     return this.partialRipRoutePlans.has(routeId)
@@ -209,12 +233,26 @@ class BidirectionalPreparedFinalRouteSolver extends PreparedPortPointRoutingSolv
   }
 
   override _step(): void {
+    if (this.topology.portCount < this.MIN_AUTO_ACTIVATION_PORT_COUNT) {
+      this.runNativePreparedStep()
+      return
+    }
     stepSolverWithBidirectionalFallback(
       this,
       this.innerHelper,
-      () => super._step(),
+      () => this.runNativePreparedStep(),
       (routeId) => this.partialRipRoutePlans.has(routeId),
     )
+  }
+
+  private runNativePreparedStep(): void {
+    const routeId = this.state.currentRouteId
+    if (
+      (routeId !== undefined && this.partialRipRoutePlans.has(routeId)) ||
+      !this.workspace.step(this)
+    ) {
+      super._step()
+    }
   }
 
   override onOutOfCandidates(): void {
@@ -227,6 +265,10 @@ class BidirectionalPreparedFinalRouteSolver extends PreparedPortPointRoutingSolv
   }
 
   override onPathFound(finalCandidate: Candidate): void {
+    if (!this.innerHelper.activeSearch) {
+      super.onPathFound(finalCandidate)
+      return
+    }
     handleBidirectionalOnPathFound(
       this,
       this.innerHelper,
@@ -262,8 +304,9 @@ class BidirectionalHelperState {
   }
 }
 
-type HostSolver = PreparedPortPointRoutingSolver & {
+type HostSolver = SelectiveReripTinyHyperGraphSolver & {
   STALL_STEP_THRESHOLD: number
+  POST_MEETING_EXPANSION_BUDGET: number
   hasPartialRipPlan(routeId: RouteId): boolean
   getRouteStartPortForBidirectional(routeId: RouteId): PortId
   usesSegmentDistanceInG(): boolean
@@ -291,7 +334,7 @@ function stepSolverWithBidirectionalFallback(
 }
 
 function handleBidirectionalOnPathFound(
-  solver: PreparedPortPointRoutingSolver,
+  solver: SelectiveReripTinyHyperGraphSolver,
   helper: BidirectionalHelperState,
   finalCandidate: Candidate,
   runNativeOnPathFound: (candidate: Candidate) => void,
@@ -310,19 +353,23 @@ function handleBidirectionalOnPathFound(
 
 /**
  * PreparedPortPointRoutingSolver with stall-triggered small-frontier-first
- * bidirectional rescue.
+ * bidirectional rescue on 4M-budget graphs.
  *
- * Unidirectional A* keeps zero overhead for the first `STALL_STEP_THRESHOLD`
- * steps per route attempt. When a short hop sits inside or behind high-penalty
- * (`150` cost vs `0.05/mm`) cramped/duplicate ports or a sealed single-layer
- * pocket, expanding the smaller goal-rooted reverse frontier either bridges
- * onto the forward frontier in hundreds of steps or exhausts the unreachable
- * pocket immediately to trigger selective rerip without scanning the full board.
+ * Below `MIN_AUTO_ACTIVATION_PORT_COUNT`, `_step()`, `onPathFound()`, and
+ * `createGreedyFinalRouteSolver()` delegate directly to native
+ * `PreparedPortPointRoutingSolver` to preserve exact iteration and tie-break
+ * parity. On `>= 250_000`-port graphs (or when configured lower in tests),
+ * expanding the smaller goal-rooted reverse frontier after
+ * `STALL_STEP_THRESHOLD` steps rescues boxed-in high-penalty hops and
+ * sealed single-layer pockets without full-board floods.
  */
 export class BidirectionalPreparedPortPointRoutingSolver extends PreparedPortPointRoutingSolver {
   private readonly bidirectionalState = new BidirectionalHelperState()
+  private finalRouteGeometry?: PreparedRoutingGeometry
 
+  MIN_AUTO_ACTIVATION_PORT_COUNT = DEFAULT_MIN_AUTO_ACTIVATION_PORT_COUNT
   STALL_STEP_THRESHOLD = DEFAULT_STALL_STEP_THRESHOLD
+  POST_MEETING_EXPANSION_BUDGET = DEFAULT_POST_MEETING_EXPANSION_BUDGET
 
   getBidirectionalRoutingStats(): BidirectionalPreparedRoutingStats {
     return { ...this.bidirectionalState.stats }
@@ -341,6 +388,10 @@ export class BidirectionalPreparedPortPointRoutingSolver extends PreparedPortPoi
   }
 
   override _step(): void {
+    if (this.topology.portCount < this.MIN_AUTO_ACTIVATION_PORT_COUNT) {
+      super._step()
+      return
+    }
     stepSolverWithBidirectionalFallback(
       this,
       this.bidirectionalState,
@@ -355,6 +406,10 @@ export class BidirectionalPreparedPortPointRoutingSolver extends PreparedPortPoi
   }
 
   override onPathFound(finalCandidate: Candidate): void {
+    if (!this.bidirectionalState.activeSearch) {
+      super.onPathFound(finalCandidate)
+      return
+    }
     handleBidirectionalOnPathFound(
       this,
       this.bidirectionalState,
@@ -372,9 +427,13 @@ export class BidirectionalPreparedPortPointRoutingSolver extends PreparedPortPoi
     options: TinyHyperGraphSolverOptions,
     attempt: number,
   ): TinyHyperGraphSolver {
-    if (attempt >= 0) {
+    if (
+      attempt >= 0 ||
+      this.topology.portCount < this.MIN_AUTO_ACTIVATION_PORT_COUNT
+    ) {
       return super.createGreedyFinalRouteSolver(options, attempt)
     }
+    this.finalRouteGeometry ??= new PreparedRoutingGeometry(this.topology)
     const solver = new BidirectionalPreparedFinalRouteSolver(
       this.topology,
       this.problem,
@@ -385,8 +444,10 @@ export class BidirectionalPreparedPortPointRoutingSolver extends PreparedPortPoi
           this.MAX_ITERATIONS * 2,
         ),
       },
+      this.finalRouteGeometry,
     )
     solver.STALL_STEP_THRESHOLD = this.STALL_STEP_THRESHOLD
+    solver.POST_MEETING_EXPANSION_BUDGET = this.POST_MEETING_EXPANSION_BUDGET
     solver.remainingReripBudget =
       this.costAwareFinalReripBudget - this.state.ripCount
     return solver
@@ -394,15 +455,12 @@ export class BidirectionalPreparedPortPointRoutingSolver extends PreparedPortPoi
 }
 
 function stepWithBidirectionalFallback(
-  rawSolver: PreparedPortPointRoutingSolver,
+  solver: HostSolver,
   helper: BidirectionalHelperState,
 ): boolean {
-  const solver = rawSolver as HostSolver
   const routeId = solver.state.currentRouteId
   const hasPartialPlan =
-    routeId !== undefined &&
-    typeof solver.hasPartialRipPlan === "function" &&
-    solver.hasPartialRipPlan(routeId)
+    routeId !== undefined && solver.hasPartialRipPlan(routeId)
 
   if (routeId === undefined || hasPartialPlan) {
     helper.clear()
@@ -449,10 +507,7 @@ function initializeBidirectionalSearch(
   }
 
   const goalPortId = state.goalPortId
-  const startPortId =
-    typeof solver.getRouteStartPortForBidirectional === "function"
-      ? solver.getRouteStartPortForBidirectional(routeId)
-      : solver.problem.routeStartPort[routeId]!
+  const startPortId = solver.getRouteStartPortForBidirectional(routeId)
   const startRegionId = solver.getStartingNextRegionId(routeId, startPortId)
   if (startRegionId === undefined) {
     return undefined
@@ -476,7 +531,7 @@ function initializeBidirectionalSearch(
     return undefined
   }
 
-  const forwardSettledByPortId = new Map<PortId, Candidate>()
+  const forwardSettledByPortId = new Map<PortId, Candidate[]>()
   const forwardSettledByRegionId = new Map<RegionId, Candidate[]>()
   const visitedForwardCandidates = new Set<Candidate>()
 
@@ -488,7 +543,7 @@ function initializeBidirectionalSearch(
     g: 0,
     h: 0,
   }
-  recordSettledForward(
+  recordSettledEntry(
     forwardSettledByPortId,
     forwardSettledByRegionId,
     rootCandidate,
@@ -503,18 +558,25 @@ function initializeBidirectionalSearch(
       item.hopId ?? solver.getHopId(item.portId, item.nextRegionId)
     forwardGHeap.push({ hopId: itemHopId, g: item.g })
 
-    if (item.portId === goalPortId && item.g < bestJoinedCost) {
-      const validated = validateCandidateToGoal(solver, item, bestJoinedCost)
-      if (validated && validated.g < bestJoinedCost) {
-        bestJoinedCandidate = validated
-        bestJoinedCost = validated.g
+    let cursor: Candidate | undefined
+    if (item.portId === goalPortId) {
+      if (item.g < bestJoinedCost) {
+        const validated = validateCandidateToGoal(solver, item, bestJoinedCost)
+        if (validated && validated.g < bestJoinedCost) {
+          bestJoinedCandidate = validated
+          bestJoinedCost = validated.g
+        }
       }
+      cursor = item.prevCandidate
+    } else {
+      // Open-frontier candidates already hold valid costs to boundary ports
+      // (such as 150-penalty pads) where the reverse search may meet them.
+      cursor = item
     }
 
-    let cursor = item.prevCandidate
     while (cursor && !visitedForwardCandidates.has(cursor)) {
       visitedForwardCandidates.add(cursor)
-      recordSettledForward(
+      recordSettledEntry(
         forwardSettledByPortId,
         forwardSettledByRegionId,
         cursor,
@@ -566,6 +628,13 @@ function initializeBidirectionalSearch(
     return undefined
   }
 
+  const remainingPostMeetingExpansions = bestJoinedCandidate
+    ? Math.min(
+        solver.POST_MEETING_EXPANSION_BUDGET,
+        MAX_TOTAL_POST_MEETING_EXPANSIONS,
+      )
+    : undefined
+
   return {
     routeId,
     netId,
@@ -585,7 +654,23 @@ function initializeBidirectionalSearch(
     reverseClosedHopIds: new Set(),
     bestJoinedCandidate,
     bestJoinedCost,
+    remainingPostMeetingExpansions,
+    totalPostMeetingExpansions: 0,
   }
+}
+
+function refreshPostMeetingBudget(
+  solver: HostSolver,
+  search: BidirectionalRouteSearch,
+): void {
+  const remainingCap = Math.max(
+    0,
+    MAX_TOTAL_POST_MEETING_EXPANSIONS - search.totalPostMeetingExpansions,
+  )
+  search.remainingPostMeetingExpansions = Math.min(
+    solver.POST_MEETING_EXPANSION_BUDGET,
+    remainingCap,
+  )
 }
 
 function advanceBidirectionalSearch(
@@ -618,9 +703,15 @@ function advanceBidirectionalSearch(
   }
 
   if (search.bestJoinedCandidate) {
+    search.totalPostMeetingExpansions += 1
+    search.remainingPostMeetingExpansions =
+      (search.remainingPostMeetingExpansions ?? 1) - 1
     const minForwardG = peekMinForwardOpenG(solver, search)
     const minReverseG = peekMinReverseOpenG(search)
-    if (minForwardG + minReverseG >= search.bestJoinedCost - 1e-12) {
+    if (
+      minForwardG + minReverseG >= search.bestJoinedCost - 1e-12 ||
+      (search.remainingPostMeetingExpansions ?? 0) <= 0
+    ) {
       solver.onPathFound(search.bestJoinedCandidate)
     }
   }
@@ -695,7 +786,7 @@ function expandReverseStep(
       return true
     }
 
-    recordSettledReverse(
+    recordSettledEntry(
       search.reverseSettledByPortId,
       search.reverseSettledByRegionId,
       current,
@@ -721,10 +812,10 @@ function expandReverseStep(
 
       if (neighborPortId === search.startPortId) {
         if (regionId === search.startRegionId) {
-          const rootForward = search.forwardSettledByPortId.get(
+          for (const rootForward of search.forwardSettledByPortId.get(
             search.startPortId,
-          )
-          if (rootForward) {
+          ) ?? []) {
+            if (rootForward.g + current.g >= search.bestJoinedCost) break
             tryUpdateJoin(solver, search, rootForward, current)
           }
         }
@@ -811,7 +902,7 @@ function expandForwardStep(
     }
 
     helper.stats.bidirectionalForwardExpansionCount += 1
-    recordSettledForward(
+    recordSettledEntry(
       search.forwardSettledByPortId,
       search.forwardSettledByRegionId,
       current,
@@ -855,6 +946,7 @@ function expandForwardStep(
             if (validated && validated.g < search.bestJoinedCost) {
               search.bestJoinedCandidate = validated
               search.bestJoinedCost = validated.g
+              refreshPostMeetingBudget(solver, search)
             }
           }
         }
@@ -921,60 +1013,68 @@ function expandForwardStep(
   return false
 }
 
-function recordSettledForward(
-  byPortId: Map<PortId, Candidate>,
-  byRegionId: Map<RegionId, Candidate[]>,
-  candidate: Candidate,
-): void {
-  const existingAtPort = byPortId.get(candidate.portId)
-  if (!existingAtPort || candidate.g < existingAtPort.g) {
-    byPortId.set(candidate.portId, candidate)
-  }
-
-  const inRegion = byRegionId.get(candidate.nextRegionId)
-  if (!inRegion) {
-    byRegionId.set(candidate.nextRegionId, [candidate])
-    return
-  }
-
-  const duplicateIndex = inRegion.findIndex(
-    (entry) => entry.portId === candidate.portId,
-  )
-  if (duplicateIndex !== -1) {
-    if (candidate.g >= inRegion[duplicateIndex]!.g) return
-    inRegion[duplicateIndex] = candidate
-  } else {
-    inRegion.push(candidate)
-  }
-  inRegion.sort((left, right) => left.g - right.g)
+type SettledEntry = {
+  portId: PortId
+  nextRegionId: RegionId
+  g: number
 }
 
-function recordSettledReverse(
-  byPortId: Map<PortId, ReverseCandidate>,
-  byRegionId: Map<RegionId, ReverseCandidate[]>,
-  candidate: ReverseCandidate,
+function insertSortedByG<T extends SettledEntry>(
+  list: T[],
+  candidate: T,
 ): void {
-  const existingAtPort = byPortId.get(candidate.portId)
-  if (!existingAtPort || candidate.g < existingAtPort.g) {
-    byPortId.set(candidate.portId, candidate)
+  let lo = 0
+  let hi = list.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (list[mid]!.g <= candidate.g) {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
   }
+  list.splice(lo, 0, candidate)
+}
 
-  const inRegion = byRegionId.get(candidate.nextRegionId)
-  if (!inRegion) {
-    byRegionId.set(candidate.nextRegionId, [candidate])
+function recordSettledByKey<T extends SettledEntry>(
+  map: Map<number, T[]>,
+  key: number,
+  candidate: T,
+  sameEntry: (existing: T, candidate: T) => boolean,
+): void {
+  const entries = map.get(key)
+  if (!entries) {
+    map.set(key, [candidate])
     return
   }
 
-  const duplicateIndex = inRegion.findIndex(
-    (entry) => entry.portId === candidate.portId,
+  const existingIndex = entries.findIndex((entry) =>
+    sameEntry(entry, candidate),
   )
-  if (duplicateIndex !== -1) {
-    if (candidate.g >= inRegion[duplicateIndex]!.g) return
-    inRegion[duplicateIndex] = candidate
-  } else {
-    inRegion.push(candidate)
+  if (existingIndex !== -1) {
+    if (candidate.g >= entries[existingIndex]!.g) return
+    entries.splice(existingIndex, 1)
   }
-  inRegion.sort((left, right) => left.g - right.g)
+  insertSortedByG(entries, candidate)
+}
+
+function recordSettledEntry<T extends SettledEntry>(
+  byPortId: Map<PortId, T[]>,
+  byRegionId: Map<RegionId, T[]>,
+  candidate: T,
+): void {
+  recordSettledByKey(
+    byPortId,
+    candidate.portId,
+    candidate,
+    (left, right) => left.nextRegionId === right.nextRegionId,
+  )
+  recordSettledByKey(
+    byRegionId,
+    candidate.nextRegionId,
+    candidate,
+    (left, right) => left.portId === right.portId,
+  )
 }
 
 function considerJoinsFromReverse(
@@ -982,16 +1082,17 @@ function considerJoinsFromReverse(
   search: BidirectionalRouteSearch,
   reverseCandidate: ReverseCandidate,
 ): void {
-  const samePortForward = search.forwardSettledByPortId.get(
+  for (const forwardCandidate of search.forwardSettledByPortId.get(
     reverseCandidate.portId,
-  )
-  if (samePortForward) {
-    tryUpdateJoin(solver, search, samePortForward, reverseCandidate)
+  ) ?? []) {
+    if (forwardCandidate.g + reverseCandidate.g >= search.bestJoinedCost) break
+    tryUpdateJoin(solver, search, forwardCandidate, reverseCandidate)
   }
 
   for (const forwardCandidate of search.forwardSettledByRegionId.get(
     reverseCandidate.nextRegionId,
   ) ?? []) {
+    if (forwardCandidate.g + reverseCandidate.g >= search.bestJoinedCost) break
     tryUpdateJoin(solver, search, forwardCandidate, reverseCandidate)
   }
 }
@@ -1001,16 +1102,17 @@ function considerJoinsFromForward(
   search: BidirectionalRouteSearch,
   forwardCandidate: Candidate,
 ): void {
-  const samePortReverse = search.reverseSettledByPortId.get(
+  for (const reverseCandidate of search.reverseSettledByPortId.get(
     forwardCandidate.portId,
-  )
-  if (samePortReverse) {
-    tryUpdateJoin(solver, search, forwardCandidate, samePortReverse)
+  ) ?? []) {
+    if (forwardCandidate.g + reverseCandidate.g >= search.bestJoinedCost) break
+    tryUpdateJoin(solver, search, forwardCandidate, reverseCandidate)
   }
 
   for (const reverseCandidate of search.reverseSettledByRegionId.get(
     forwardCandidate.nextRegionId,
   ) ?? []) {
+    if (forwardCandidate.g + reverseCandidate.g >= search.bestJoinedCost) break
     tryUpdateJoin(solver, search, forwardCandidate, reverseCandidate)
   }
 }
@@ -1033,6 +1135,7 @@ function tryUpdateJoin(
   if (!joined || joined.g >= search.bestJoinedCost) return
   search.bestJoinedCandidate = joined
   search.bestJoinedCost = joined.g
+  refreshPostMeetingBudget(solver, search)
 }
 
 function buildJoinedCandidate(
@@ -1093,10 +1196,7 @@ function validateCandidateToGoal(
   const { state } = solver
   const routeId = state.currentRouteId
   if (routeId === undefined) return undefined
-  const startPortId =
-    typeof solver.getRouteStartPortForBidirectional === "function"
-      ? solver.getRouteStartPortForBidirectional(routeId)
-      : solver.problem.routeStartPort[routeId]!
+  const startPortId = solver.getRouteStartPortForBidirectional(routeId)
   const startRegionId = solver.getStartingNextRegionId(routeId, startPortId)
   if (startRegionId === undefined) return undefined
 
