@@ -41,6 +41,27 @@ type ViaContact = Point & {
   radius?: number
   ownerTraceId?: string
 }
+type IndexedCopperSegment = {
+  segment: WireSegment
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+}
+type IndexedViaContact = {
+  via: ViaContact
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+}
+type IndexedPortPad = {
+  pad: Pad
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+}
 
 const wireSegmentsTouch = (
   first: WireSegment,
@@ -416,6 +437,33 @@ export const checkTraceContinuity = (
   const emittedVias = circuitJson.filter(
     (element) => element.type === "pcb_via",
   )
+  const emittedViasByTraceId = new Map<string, typeof emittedVias>()
+  const indexedEmittedVias: Array<{
+    via: (typeof emittedVias)[number]
+    minX: number
+    minY: number
+    maxX: number
+    maxY: number
+  }> = []
+  for (const via of emittedVias) {
+    if (via.pcb_trace_id) {
+      const traceVias = emittedViasByTraceId.get(via.pcb_trace_id)
+      if (traceVias) traceVias.push(via)
+      else emittedViasByTraceId.set(via.pcb_trace_id, [via])
+    }
+    if (Number.isFinite(via.x) && Number.isFinite(via.y)) {
+      indexedEmittedVias.push({
+        via,
+        minX: via.x,
+        minY: via.y,
+        maxX: via.x,
+        maxY: via.y,
+      })
+    }
+  }
+  const emittedViaIndex = new RBush<(typeof indexedEmittedVias)[number]>().load(
+    indexedEmittedVias,
+  )
   const viaContacts: ViaContact[] = emittedVias
     .filter(
       (via) => Number.isFinite(via.outer_diameter) && via.outer_diameter > 0,
@@ -459,9 +507,20 @@ export const checkTraceContinuity = (
         layers: stack.slice(Math.min(from, to), Math.max(from, to) + 1),
         ownerTraceId: trace.pcb_trace_id,
       }
-      const matchingVias = emittedVias.filter(
-        (via) => Math.hypot(via.x - point.x, via.y - point.y) <= 1e-9,
-      )
+      const matchingVias =
+        Number.isFinite(point.x) && Number.isFinite(point.y)
+          ? emittedViaIndex
+              .search({
+                minX: point.x - 1e-9,
+                minY: point.y - 1e-9,
+                maxX: point.x + 1e-9,
+                maxY: point.y + 1e-9,
+              })
+              .map(({ via }) => via)
+              .filter(
+                (via) => Math.hypot(via.x - point.x, via.y - point.y) <= 1e-9,
+              )
+          : []
       if (matchingVias.length === 0) portBridges.push(contact)
       if (
         !matchingVias.some(
@@ -776,6 +835,138 @@ export const checkTraceContinuity = (
     physicalConnectivity = map
     return map
   }
+  let copperSegmentsByNet: Map<string, WireSegment[]> | undefined
+  let copperSegmentIndexByNet:
+    | Map<string, RBush<IndexedCopperSegment>>
+    | undefined
+  let viaContactsByNet: Map<string, ViaContact[]> | undefined
+  let viaContactIndexByNet: Map<string, RBush<IndexedViaContact>> | undefined
+  let padsByNet: Map<string, Pad[]> | undefined
+  const ensureCopperLookupIndexes = (): void => {
+    if (copperSegmentsByNet) return
+    copperSegmentsByNet = new Map()
+    copperSegmentIndexByNet = new Map()
+    for (const segment of segments) {
+      if (segment.trace.route_thickness_mode === "interpolated") continue
+      if (
+        Math.hypot(
+          segment.start.x - segment.end.x,
+          segment.start.y - segment.end.y,
+        ) <= 1e-9
+      )
+        continue
+      const segmentNet = fullConnectivity.getNetConnectedToId(
+        segment.trace.pcb_trace_id,
+      )
+      if (!segmentNet) continue
+      const list = copperSegmentsByNet.get(segmentNet)
+      if (list) list.push(segment)
+      else copperSegmentsByNet.set(segmentNet, [segment])
+    }
+    viaContactsByNet = new Map()
+    viaContactIndexByNet = new Map()
+    for (const via of viaContacts) {
+      const viaNet = fullConnectivity.getNetConnectedToId(via.id)
+      if (!viaNet) continue
+      const list = viaContactsByNet.get(viaNet)
+      if (list) list.push(via)
+      else viaContactsByNet.set(viaNet, [via])
+    }
+    padsByNet = new Map()
+    for (const pad of pads) {
+      const primaryId = getPrimaryId(pad)
+      if (!primaryId) continue
+      const padNet = fullConnectivity.getNetConnectedToId(primaryId)
+      if (!padNet) continue
+      const list = padsByNet.get(padNet)
+      if (list) list.push(pad)
+      else padsByNet.set(padNet, [pad])
+    }
+  }
+  const getCopperSegmentIndexForNet = (
+    net: string,
+  ): RBush<IndexedCopperSegment> => {
+    let index = copperSegmentIndexByNet!.get(net)
+    if (index) return index
+    const items: IndexedCopperSegment[] = []
+    for (const segment of copperSegmentsByNet!.get(net) ?? []) {
+      const halfWidth = Math.max(0, segment.start.width) / 2
+      if (
+        !Number.isFinite(segment.start.x) ||
+        !Number.isFinite(segment.start.y) ||
+        !Number.isFinite(segment.end.x) ||
+        !Number.isFinite(segment.end.y) ||
+        !Number.isFinite(halfWidth)
+      )
+        continue
+      items.push({
+        segment,
+        minX: Math.min(segment.start.x, segment.end.x) - halfWidth,
+        minY: Math.min(segment.start.y, segment.end.y) - halfWidth,
+        maxX: Math.max(segment.start.x, segment.end.x) + halfWidth,
+        maxY: Math.max(segment.start.y, segment.end.y) + halfWidth,
+      })
+    }
+    index = new RBush<IndexedCopperSegment>().load(items)
+    copperSegmentIndexByNet!.set(net, index)
+    return index
+  }
+  const getViaContactIndexForNet = (net: string): RBush<IndexedViaContact> => {
+    let index = viaContactIndexByNet!.get(net)
+    if (index) return index
+    const items: IndexedViaContact[] = []
+    for (const via of viaContactsByNet!.get(net) ?? []) {
+      const radius = via.radius === undefined ? 0 : Math.max(0, via.radius)
+      if (
+        !Number.isFinite(via.x) ||
+        !Number.isFinite(via.y) ||
+        !Number.isFinite(radius)
+      )
+        continue
+      items.push({
+        via,
+        minX: via.x - radius,
+        minY: via.y - radius,
+        maxX: via.x + radius,
+        maxY: via.y + radius,
+      })
+    }
+    index = new RBush<IndexedViaContact>().load(items)
+    viaContactIndexByNet!.set(net, index)
+    return index
+  }
+  let portPadIndex: RBush<IndexedPortPad> | undefined
+  let unboundedPortPads: Pad[] | undefined
+  const endpointTouchesAnyPortPad = (point: RoutePoint): boolean => {
+    if (point.route_type !== "wire") return false
+    if (!portPadIndex) {
+      const bounded: IndexedPortPad[] = []
+      const unbounded: Pad[] = []
+      for (const portPads of padsByPort.values()) {
+        for (const pad of portPads) {
+          const bounds = getPadSearchBounds(pad)
+          if (bounds) bounded.push({ pad, ...bounds })
+          else unbounded.push(pad)
+        }
+      }
+      portPadIndex = new RBush<IndexedPortPad>().load(bounded)
+      unboundedPortPads = unbounded
+    }
+    if (Number.isFinite(point.x) && Number.isFinite(point.y)) {
+      for (const { pad } of portPadIndex.search({
+        minX: point.x,
+        minY: point.y,
+        maxX: point.x,
+        maxY: point.y,
+      })) {
+        if (routePointTouchesPad(point, pad)) return true
+      }
+    }
+    for (const pad of unboundedPortPads!) {
+      if (routePointTouchesPad(point, pad)) return true
+    }
+    return false
+  }
   const endpointTouchesCopper = (
     trace: PcbTrace,
     endpoint: "start" | "end",
@@ -785,50 +976,65 @@ export const checkTraceContinuity = (
     if (point?.route_type !== "wire" || width === undefined) return false
     const net = fullConnectivity.getNetConnectedToId(trace.pcb_trace_id)
     if (!net) return false
-    const netSegments = segments.filter(
-      (segment) =>
-        segment.trace.route_thickness_mode !== "interpolated" &&
-        fullConnectivity.getNetConnectedToId(segment.trace.pcb_trace_id) ===
-          net &&
-        Math.hypot(
-          segment.start.x - segment.end.x,
-          segment.start.y - segment.end.y,
-        ) > 1e-9,
-    )
+    ensureCopperLookupIndexes()
+    const netSegmentIndex = getCopperSegmentIndexForNet(net)
     if (
-      netSegments.some(
-        (segment) =>
+      Number.isFinite(point.x) &&
+      Number.isFinite(point.y) &&
+      Number.isFinite(width)
+    ) {
+      const pointReach = Math.max(0, width) / 2 + 1e-9
+      for (const { segment } of netSegmentIndex.search({
+        minX: point.x - pointReach,
+        minY: point.y - pointReach,
+        maxX: point.x + pointReach,
+        maxY: point.y + pointReach,
+      })) {
+        if (
           segment.trace.pcb_trace_id !== trace.pcb_trace_id &&
           segment.start.layer === point.layer &&
           pointToSegmentDistance(point, segment.start, segment.end) <=
-            (width + segment.start.width) / 2 + 1e-9,
-      )
-    )
-      return true
+            (width + segment.start.width) / 2 + 1e-9
+        )
+          return true
+      }
+    }
     if (!Number.isFinite(width) || width <= 0) return false
-    return viaContacts.some((via) => {
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return false
+    const viaSearchRadius = width / 2 + 1e-9
+    const netPads = padsByNet!.get(net) ?? []
+    for (const { via } of getViaContactIndexForNet(net).search({
+      minX: point.x - viaSearchRadius,
+      minY: point.y - viaSearchRadius,
+      maxX: point.x + viaSearchRadius,
+      maxY: point.y + viaSearchRadius,
+    })) {
       if (
         via.ownerTraceId === trace.pcb_trace_id ||
-        !via.layers.includes(point.layer) ||
-        fullConnectivity.getNetConnectedToId(via.id) !== net
+        !via.layers.includes(point.layer)
       )
-        return false
+        continue
       const viaReach = via.radius === undefined ? 0 : via.radius + width / 2
       if (Math.hypot(point.x - via.x, point.y - via.y) > viaReach + 1e-9)
-        return false
+        continue
       if (
-        pads.some(
+        netPads.some(
           (pad) =>
-            fullConnectivity.getNetConnectedToId(getPrimaryId(pad)!) === net &&
             (pad.type === "pcb_smtpad" ? [pad.layer] : pad.layers).some(
               (layer) => via.layers.includes(layer),
-            ) &&
-            viaTouchesPad(via, pad),
+            ) && viaTouchesPad(via, pad),
         )
       )
         return true
-      return netSegments.some(
-        (segment) =>
+      const viaSegmentRadius =
+        (via.radius === undefined ? 0 : Math.max(0, via.radius)) + 1e-9
+      for (const { segment } of netSegmentIndex.search({
+        minX: via.x - viaSegmentRadius,
+        minY: via.y - viaSegmentRadius,
+        maxX: via.x + viaSegmentRadius,
+        maxY: via.y + viaSegmentRadius,
+      })) {
+        if (
           segment.trace.pcb_trace_id !== trace.pcb_trace_id &&
           via.layers.includes(segment.start.layer) &&
           Number.isFinite(segment.start.width) &&
@@ -837,9 +1043,12 @@ export const checkTraceContinuity = (
             (via.radius === undefined
               ? 0
               : via.radius + segment.start.width / 2) +
-              1e-9,
-      )
-    })
+              1e-9
+        )
+          return true
+      }
+    }
+    return false
   }
   const checkedSourceTraceIds = new Set<string>()
   for (const trace of traces) {
@@ -874,9 +1083,10 @@ export const checkTraceContinuity = (
         continue
       const from = stack.indexOf(current.from_layer)
       const to = stack.indexOf(current.to_layer)
-      const emitted = emittedVias.filter(
+      const emitted = (
+        emittedViasByTraceId.get(trace.pcb_trace_id) ?? []
+      ).filter(
         (via) =>
-          via.pcb_trace_id === trace.pcb_trace_id &&
           Math.abs(via.x - current.x) < 0.01 &&
           Math.abs(via.y - current.y) < 0.01,
       )
@@ -953,9 +1163,7 @@ export const checkTraceContinuity = (
     }
     if (expectedPorts.length > 0) continue
     const firstConnected =
-      [...padsByPort.values()].some((portPads) =>
-        portPads.some((pad) => routePointTouchesPad(first, pad)),
-      ) || endpointTouchesCopper(trace, "start")
+      endpointTouchesAnyPortPad(first) || endpointTouchesCopper(trace, "start")
     const sameEndpoints =
       first.route_type === "wire" &&
       last.route_type === "wire" &&
@@ -963,14 +1171,16 @@ export const checkTraceContinuity = (
       Math.hypot(first.x - last.x, first.y - last.y) <= 1e-9
     for (const [index, endpoint] of [first, last].entries()) {
       if (endpoint.route_type !== "wire") continue
-      if (index === 1 && sameEndpoints && !firstConnected) continue
-      if (
-        [...padsByPort.values()].some((portPads) =>
-          portPads.some((pad) => routePointTouchesPad(endpoint, pad)),
-        ) ||
-        endpointTouchesCopper(trace, index === 0 ? "start" : "end")
-      )
-        continue
+      if (index === 0) {
+        if (firstConnected) continue
+      } else {
+        if (sameEndpoints && !firstConnected) continue
+        if (
+          endpointTouchesAnyPortPad(endpoint) ||
+          endpointTouchesCopper(trace, "end")
+        )
+          continue
+      }
       traceName ??= getDrcReadableTraceName(circuitJson, trace.pcb_trace_id)
       errors.push({
         ...commonError,

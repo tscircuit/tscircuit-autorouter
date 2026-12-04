@@ -1,4 +1,5 @@
 import { BgaEscapeRoutingSolver } from "@tscircuit/bga-escape-routing-solver"
+import Flatbush from "flatbush"
 import {
   getBgaEscapeRoutingInput,
   type BgaEscapeBoard,
@@ -88,6 +89,76 @@ type NodeBounds = {
   maxX: number
   minY: number
   maxY: number
+}
+
+type FixedRouteSpatialEntry = {
+  route: PreloadedHighDensityRoute | null
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+  cellKeys: number[]
+  inOverflow: boolean
+}
+
+const FIXED_ROUTE_GRID_CELL_SIZE = 4
+const FIXED_ROUTE_GRID_COORD_OFFSET = 32768
+const FIXED_ROUTE_GRID_COORD_LIMIT = 32767
+const FIXED_ROUTE_GRID_MAX_CELLS_PER_ROUTE = 256
+const FIXED_ROUTE_ASYNC_YIELD_STEP_INTERVAL = 64
+const FIXED_ROUTE_ASYNC_YIELD_MS = 16
+
+const getObstacleRotatedBounds = (obstacle: Obstacle): NodeBounds => {
+  const rotationRadians = ((obstacle.ccwRotationDegrees ?? 0) * Math.PI) / 180
+  const cos = Math.abs(Math.cos(rotationRadians))
+  const sin = Math.abs(Math.sin(rotationRadians))
+  const rotatedHalfWidth =
+    (obstacle.width / 2) * cos + (obstacle.height / 2) * sin
+  const rotatedHalfHeight =
+    (obstacle.width / 2) * sin + (obstacle.height / 2) * cos
+  return {
+    minX: obstacle.center.x - rotatedHalfWidth,
+    maxX: obstacle.center.x + rotatedHalfWidth,
+    minY: obstacle.center.y - rotatedHalfHeight,
+    maxY: obstacle.center.y + rotatedHalfHeight,
+  }
+}
+
+const getFixedRouteCopperBounds = (
+  route: PreloadedHighDensityRoute,
+  board: Pick<SimpleRouteJson, "layerCount" | "allowBlindAndBuriedVias">,
+): NodeBounds | null => {
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  const geometry = getPipeline9RouteCopperGeometry(route, board)
+  for (const segment of geometry.wireSegments) {
+    const halfWidth = segment.width / 2
+    const segMinX = Math.min(segment.start.x, segment.end.x) - halfWidth
+    const segMaxX = Math.max(segment.start.x, segment.end.x) + halfWidth
+    const segMinY = Math.min(segment.start.y, segment.end.y) - halfWidth
+    const segMaxY = Math.max(segment.start.y, segment.end.y) + halfWidth
+    if (segMinX < minX) minX = segMinX
+    if (segMaxX > maxX) maxX = segMaxX
+    if (segMinY < minY) minY = segMinY
+    if (segMaxY > maxY) maxY = segMaxY
+  }
+  for (const via of geometry.viaSpans) {
+    const radius = via.diameter / 2
+    if (via.center.x - radius < minX) minX = via.center.x - radius
+    if (via.center.x + radius > maxX) maxX = via.center.x + radius
+    if (via.center.y - radius < minY) minY = via.center.y - radius
+    if (via.center.y + radius > maxY) maxY = via.center.y + radius
+  }
+  for (const point of route.route) {
+    if (point.x < minX) minX = point.x
+    if (point.x > maxX) maxX = point.x
+    if (point.y < minY) minY = point.y
+    if (point.y > maxY) maxY = point.y
+  }
+  if (!Number.isFinite(minX + minY + maxX + maxY)) return null
+  return { minX, minY, maxX, maxY }
 }
 
 const getNodeBounds = (
@@ -420,11 +491,27 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
 
   private bgaEscapeAttempt?: BgaEscapeAttempt
   private asyncRunning = false
+  private readonly hasImmutablePreload: boolean
+  private obstacleIndex: Flatbush | null = null
+  private unindexedObstacleIndices: number[] = []
+  private obstacleIndexBuilt = false
+  private fixedRouteEntries: FixedRouteSpatialEntry[] = []
+  private fixedRouteSlotsByConnectionName = new Map<string, number[]>()
+  private fixedRouteGridCells = new Map<number, number[]>()
+  private fixedRouteOverflowSlots: number[] = []
+  private fixedRouteQueryStamp = 0
+  private fixedRouteSlotStamps = new Int32Array(0)
+  private fixedRouteIndexBuilt = false
+  private indexedReplacementCount = 0
+  private indexedRemovedCount = 0
 
   constructor(private readonly params: Pipeline9HighDensitySolverParams) {
     super()
     this.connMap = params.connMap
     this.fixedHdRoutes = preparePreloadedTerminalRoutes(params)
+    this.hasImmutablePreload = this.fixedHdRoutes.some(
+      (route) => route.isFixed === true,
+    )
     this.colorMap = params.colorMap ?? {}
     this.obstacles = params.obstacles
     this.boardGeometry = params.boardGeometry
@@ -486,7 +573,26 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
         return
       }
       if (this.fixedHdRoutes.length > 0) {
-        this.solveUntilIteration(stopAtIteration)
+        this.asyncRunning = true
+        let lastYieldTime = performance.now()
+        let stepsSinceYield = 0
+        while (
+          !this.solved &&
+          !this.failed &&
+          this.iterations < stopAtIteration
+        ) {
+          this.step()
+          stepsSinceYield++
+          if (
+            (stepsSinceYield >= FIXED_ROUTE_ASYNC_YIELD_STEP_INTERVAL ||
+              this.activeNode === null) &&
+            performance.now() - lastYieldTime >= FIXED_ROUTE_ASYNC_YIELD_MS
+          ) {
+            stepsSinceYield = 0
+            await new Promise<void>((resolve) => setTimeout(resolve, 0))
+            lastYieldTime = performance.now()
+          }
+        }
         return
       }
       while (
@@ -646,6 +752,281 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     })
   }
 
+  private insertFixedRouteSlot(slotIndex: number): void {
+    const entry = this.fixedRouteEntries[slotIndex]!
+    const route = entry.route
+    entry.cellKeys.length = 0
+    entry.inOverflow = false
+    if (!route) return
+    const bounds = getFixedRouteCopperBounds(route, this)
+    if (!bounds) {
+      entry.minX = -Infinity
+      entry.minY = -Infinity
+      entry.maxX = Infinity
+      entry.maxY = Infinity
+      entry.inOverflow = true
+      this.fixedRouteOverflowSlots.push(slotIndex)
+      return
+    }
+    entry.minX = bounds.minX
+    entry.minY = bounds.minY
+    entry.maxX = bounds.maxX
+    entry.maxY = bounds.maxY
+    const minCx = Math.floor(bounds.minX / FIXED_ROUTE_GRID_CELL_SIZE)
+    const maxCx = Math.floor(bounds.maxX / FIXED_ROUTE_GRID_CELL_SIZE)
+    const minCy = Math.floor(bounds.minY / FIXED_ROUTE_GRID_CELL_SIZE)
+    const maxCy = Math.floor(bounds.maxY / FIXED_ROUTE_GRID_CELL_SIZE)
+    const cellCount = (maxCx - minCx + 1) * (maxCy - minCy + 1)
+    if (
+      cellCount > FIXED_ROUTE_GRID_MAX_CELLS_PER_ROUTE ||
+      minCx < -FIXED_ROUTE_GRID_COORD_OFFSET ||
+      maxCx > FIXED_ROUTE_GRID_COORD_LIMIT ||
+      minCy < -FIXED_ROUTE_GRID_COORD_OFFSET ||
+      maxCy > FIXED_ROUTE_GRID_COORD_LIMIT
+    ) {
+      entry.inOverflow = true
+      this.fixedRouteOverflowSlots.push(slotIndex)
+      return
+    }
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      const cxKey = (cx + FIXED_ROUTE_GRID_COORD_OFFSET) * 65536
+      for (let cy = minCy; cy <= maxCy; cy++) {
+        const cellKey = cxKey + (cy + FIXED_ROUTE_GRID_COORD_OFFSET)
+        entry.cellKeys.push(cellKey)
+        let bucket = this.fixedRouteGridCells.get(cellKey)
+        if (!bucket) {
+          bucket = [slotIndex]
+          this.fixedRouteGridCells.set(cellKey, bucket)
+        } else {
+          bucket.push(slotIndex)
+        }
+      }
+    }
+  }
+
+  private removeFixedRouteSlotFromGrid(slotIndex: number): void {
+    const entry = this.fixedRouteEntries[slotIndex]!
+    if (entry.inOverflow) {
+      const idx = this.fixedRouteOverflowSlots.indexOf(slotIndex)
+      if (idx >= 0) {
+        const last = this.fixedRouteOverflowSlots.pop()!
+        if (idx < this.fixedRouteOverflowSlots.length) {
+          this.fixedRouteOverflowSlots[idx] = last
+        }
+      }
+      entry.inOverflow = false
+    }
+    for (let i = 0; i < entry.cellKeys.length; i++) {
+      const bucket = this.fixedRouteGridCells.get(entry.cellKeys[i]!)
+      if (!bucket) continue
+      const idx = bucket.indexOf(slotIndex)
+      if (idx >= 0) {
+        const last = bucket.pop()!
+        if (idx < bucket.length) bucket[idx] = last
+      }
+    }
+    entry.cellKeys.length = 0
+  }
+
+  private ensureFixedRouteSpatialIndex(): void {
+    if (
+      this.fixedRouteIndexBuilt &&
+      this.indexedReplacementCount === this.fixedRouteReplacements.size &&
+      this.indexedRemovedCount === this.removedFixedRouteConnectionNames.size
+    ) {
+      return
+    }
+    this.fixedRouteEntries = new Array(this.fixedHdRoutes.length)
+    this.fixedRouteSlotsByConnectionName.clear()
+    this.fixedRouteGridCells.clear()
+    this.fixedRouteOverflowSlots = []
+    this.fixedRouteSlotStamps = new Int32Array(this.fixedHdRoutes.length)
+    this.fixedRouteQueryStamp = 0
+    for (let i = 0; i < this.fixedHdRoutes.length; i++) {
+      const baseRoute = this.fixedHdRoutes[i]!
+      const slots = this.fixedRouteSlotsByConnectionName.get(
+        baseRoute.connectionName,
+      )
+      if (slots) slots.push(i)
+      else
+        this.fixedRouteSlotsByConnectionName.set(baseRoute.connectionName, [i])
+      const activeRoute = this.removedFixedRouteConnectionNames.has(
+        baseRoute.connectionName,
+      )
+        ? null
+        : (this.fixedRouteReplacements.get(baseRoute.connectionName) ??
+          baseRoute)
+      this.fixedRouteEntries[i] = {
+        route: activeRoute,
+        minX: 0,
+        minY: 0,
+        maxX: 0,
+        maxY: 0,
+        cellKeys: [],
+        inOverflow: false,
+      }
+      if (activeRoute) this.insertFixedRouteSlot(i)
+    }
+    this.fixedRouteIndexBuilt = true
+    this.indexedReplacementCount = this.fixedRouteReplacements.size
+    this.indexedRemovedCount = this.removedFixedRouteConnectionNames.size
+  }
+
+  private updateFixedRouteSpatialIndexForConnection(
+    connectionName: string,
+    replacement: PreloadedHighDensityRoute | null,
+  ): void {
+    if (!this.fixedRouteIndexBuilt) return
+    const slots = this.fixedRouteSlotsByConnectionName.get(connectionName)
+    if (!slots) return
+    for (let i = 0; i < slots.length; i++) {
+      const slotIndex = slots[i]!
+      this.removeFixedRouteSlotFromGrid(slotIndex)
+      this.fixedRouteEntries[slotIndex]!.route = replacement
+      if (replacement) this.insertFixedRouteSlot(slotIndex)
+    }
+  }
+
+  private queryFixedRoutesInBounds(
+    bounds: NodeBounds,
+    extraRadius = 0,
+  ): PreloadedHighDensityRoute[] {
+    if (this.fixedHdRoutes.length === 0) return []
+    this.ensureFixedRouteSpatialIndex()
+    const qMinX = bounds.minX - extraRadius
+    const qMinY = bounds.minY - extraRadius
+    const qMaxX = bounds.maxX + extraRadius
+    const qMaxY = bounds.maxY + extraRadius
+    if (!Number.isFinite(qMinX + qMinY + qMaxX + qMaxY)) {
+      return this.getUpdatedFixedHdRoutes()
+    }
+    const minCx = Math.floor(qMinX / FIXED_ROUTE_GRID_CELL_SIZE)
+    const maxCx = Math.floor(qMaxX / FIXED_ROUTE_GRID_CELL_SIZE)
+    const minCy = Math.floor(qMinY / FIXED_ROUTE_GRID_CELL_SIZE)
+    const maxCy = Math.floor(qMaxY / FIXED_ROUTE_GRID_CELL_SIZE)
+    if (
+      minCx < -FIXED_ROUTE_GRID_COORD_OFFSET ||
+      maxCx > FIXED_ROUTE_GRID_COORD_LIMIT ||
+      minCy < -FIXED_ROUTE_GRID_COORD_OFFSET ||
+      maxCy > FIXED_ROUTE_GRID_COORD_LIMIT
+    ) {
+      return this.getUpdatedFixedHdRoutes()
+    }
+    const stamp = ++this.fixedRouteQueryStamp
+    if (stamp >= 0x7fffffff) {
+      this.fixedRouteSlotStamps.fill(0)
+      this.fixedRouteQueryStamp = 1
+    }
+    const currentStamp = this.fixedRouteQueryStamp
+    const stamps = this.fixedRouteSlotStamps
+    const entries = this.fixedRouteEntries
+    const matchedSlots: number[] = []
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      const cxKey = (cx + FIXED_ROUTE_GRID_COORD_OFFSET) * 65536
+      for (let cy = minCy; cy <= maxCy; cy++) {
+        const bucket = this.fixedRouteGridCells.get(
+          cxKey + (cy + FIXED_ROUTE_GRID_COORD_OFFSET),
+        )
+        if (!bucket) continue
+        for (let i = 0; i < bucket.length; i++) {
+          const slotIndex = bucket[i]!
+          if (stamps[slotIndex] === currentStamp) continue
+          stamps[slotIndex] = currentStamp
+          const entry = entries[slotIndex]!
+          if (
+            entry.route &&
+            entry.maxX >= qMinX &&
+            entry.minX <= qMaxX &&
+            entry.maxY >= qMinY &&
+            entry.minY <= qMaxY
+          ) {
+            matchedSlots.push(slotIndex)
+          }
+        }
+      }
+    }
+    for (let i = 0; i < this.fixedRouteOverflowSlots.length; i++) {
+      const slotIndex = this.fixedRouteOverflowSlots[i]!
+      if (stamps[slotIndex] === currentStamp) continue
+      stamps[slotIndex] = currentStamp
+      const entry = entries[slotIndex]!
+      if (
+        entry.route &&
+        entry.maxX >= qMinX &&
+        entry.minX <= qMaxX &&
+        entry.maxY >= qMinY &&
+        entry.minY <= qMaxY
+      ) {
+        matchedSlots.push(slotIndex)
+      }
+    }
+    if (matchedSlots.length > 1) {
+      matchedSlots.sort((a, b) => a - b)
+    }
+    const result: PreloadedHighDensityRoute[] = new Array(matchedSlots.length)
+    for (let i = 0; i < matchedSlots.length; i++) {
+      result[i] = entries[matchedSlots[i]!]!.route!
+    }
+    return result
+  }
+
+  private queryObstaclesInBounds(bounds: NodeBounds): Obstacle[] {
+    if (this.obstacles.length === 0) return []
+    if (!this.obstacleIndexBuilt) {
+      const indexedBounds: Array<{ index: number; bounds: NodeBounds }> = []
+      const unindexed: number[] = []
+      for (let i = 0; i < this.obstacles.length; i++) {
+        const obstacleBounds = getObstacleRotatedBounds(this.obstacles[i]!)
+        if (
+          Number.isFinite(
+            obstacleBounds.minX +
+              obstacleBounds.minY +
+              obstacleBounds.maxX +
+              obstacleBounds.maxY,
+          )
+        ) {
+          indexedBounds.push({ index: i, bounds: obstacleBounds })
+        } else {
+          unindexed.push(i)
+        }
+      }
+      if (indexedBounds.length > 0 && unindexed.length === 0) {
+        const index = new Flatbush(indexedBounds.length)
+        for (let i = 0; i < indexedBounds.length; i++) {
+          const b = indexedBounds[i]!.bounds
+          index.add(b.minX, b.minY, b.maxX, b.maxY)
+        }
+        index.finish()
+        this.obstacleIndex = index
+      } else {
+        this.unindexedObstacleIndices = this.obstacles.map((_, i) => i)
+      }
+      this.obstacleIndexBuilt = true
+    }
+    if (!this.obstacleIndex) {
+      return this.obstacles.filter((obstacle) =>
+        obstacleOverlapsNode(obstacle, bounds),
+      )
+    }
+    const hitIndices = this.obstacleIndex.search(
+      bounds.minX,
+      bounds.minY,
+      bounds.maxX,
+      bounds.maxY,
+    )
+    if (hitIndices.length > 1) {
+      hitIndices.sort((a, b) => a - b)
+    }
+    const matched: Obstacle[] = []
+    for (let i = 0; i < hitIndices.length; i++) {
+      const obstacle = this.obstacles[hitIndices[i]!]!
+      if (obstacleOverlapsNode(obstacle, bounds)) {
+        matched.push(obstacle)
+      }
+    }
+    return matched
+  }
+
   protected finishActiveNode(routes: HighDensityIntraNodeRoute[]): void {
     const solvedRoutes = this.activeNode
       ? restoreRootConnectionNames(routes, this.activeNode)
@@ -716,13 +1097,10 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       // constrain which of these layers it can actually use.
       availableZ: Array.from({ length: this.layerCount }, (_, z) => z),
     }
-    const fixedHdRoutes = this.getUpdatedFixedHdRoutes()
-    const hasImmutablePreload = this.fixedHdRoutes.some(
-      (route) => route.isFixed === true,
-    )
+    const hasImmutablePreload = this.hasImmutablePreload
     let fallbackProblem = createRegionalFallbackProblem(
       regionalNode,
-      fixedHdRoutes,
+      this.queryFixedRoutesInBounds(getNodeBounds(regionalNode, 1e-6)),
       promotedFixedRouteConnectionNames,
     )
     const hasOverlappingCut =
@@ -763,7 +1141,7 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       regionalNode.height += regionalMargin * 2
       fallbackProblem = createRegionalFallbackProblem(
         regionalNode,
-        fixedHdRoutes,
+        this.queryFixedRoutesInBounds(getNodeBounds(regionalNode, 1e-6)),
         promotedFixedRouteConnectionNames,
       )
     }
@@ -1053,26 +1431,37 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     } of pendingFixedRouteReplacements) {
       this.fixedRouteReplacements.set(connectionName, replacement)
       this.preloadedTraceMutationMasks.set(connectionName, mutatedSegments)
+      this.updateFixedRouteSpatialIndexForConnection(
+        connectionName,
+        replacement,
+      )
       for (const sourceRoute of section.sourceRoutes.slice(1)) {
         this.removedFixedRouteConnectionNames.add(sourceRoute.connectionName)
         this.preloadedTraceMutationMasks.delete(sourceRoute.connectionName)
+        this.updateFixedRouteSpatialIndexForConnection(
+          sourceRoute.connectionName,
+          null,
+        )
       }
     }
+    this.indexedReplacementCount = this.fixedRouteReplacements.size
+    this.indexedRemovedCount = this.removedFixedRouteConnectionNames.size
 
     // Capture the accepted regional envelope immediately against the
     // post-splice geometry. Segment masks are carried by later splices, so a
     // future fallback never has to replay this node's now-stale bounds.
+    const postSpliceNode = {
+      ...normalizePipeline9NodeRootConnectionNames(
+        this.activeFallbackSolver.params.nodeWithPortPoints,
+        this.connMap,
+      ),
+      portPoints: [],
+      portPointsInPairs: [],
+      availableZ: Array.from({ length: this.layerCount }, (_, z) => z),
+    }
     const postSpliceProblem = createRegionalFallbackProblem(
-      {
-        ...normalizePipeline9NodeRootConnectionNames(
-          this.activeFallbackSolver.params.nodeWithPortPoints,
-          this.connMap,
-        ),
-        portPoints: [],
-        portPointsInPairs: [],
-        availableZ: Array.from({ length: this.layerCount }, (_, z) => z),
-      },
-      this.getUpdatedFixedHdRoutes(),
+      postSpliceNode,
+      this.queryFixedRoutesInBounds(getNodeBounds(postSpliceNode, 1e-6)),
     )
     const markedTraceIndexes = new Set<number>()
     for (const section of postSpliceProblem.fixedRouteSectionsByConnectionName.values()) {
@@ -1324,7 +1713,10 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
 
     const nodeBounds = getNodeBounds(node, this.obstacleMargin)
     const routedCopperRadius = Math.max(this.traceWidth, this.viaDiameter) / 2
-    const fixedObstacles = this.getUpdatedFixedHdRoutes()
+    const fixedObstacles = this.queryFixedRoutesInBounds(
+      nodeBounds,
+      routedCopperRadius,
+    )
       .filter((route) =>
         routeOverlapsNode(route, node, nodeBounds, routedCopperRadius, this),
       )
@@ -1336,8 +1728,9 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       return
     }
 
-    const boardObstacles = (this.includeBoardObstacles ? this.obstacles : [])
-      .filter((obstacle) => obstacleOverlapsNode(obstacle, nodeBounds))
+    const boardObstacles = (
+      this.includeBoardObstacles ? this.queryObstaclesInBounds(nodeBounds) : []
+    )
       .map((obstacle) =>
         convertObstacleToB01Obstacle({
           obstacle,
@@ -1365,7 +1758,7 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       this.connMap,
     )
     let obstacleClearanceMargin = 0.15
-    if (this.fixedHdRoutes.some((route) => route.isFixed === true)) {
+    if (this.hasImmutablePreload) {
       obstacleClearanceMargin = this.obstacleMargin
     }
     this.stats.b01NodeCount = Number(this.stats.b01NodeCount ?? 0) + 1

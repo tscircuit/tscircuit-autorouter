@@ -28,6 +28,21 @@ import { Candidate, MHPoint, PolyLine } from "./types1"
 import { MHPoint2, PolyLine2 } from "./types2"
 import { withinBounds } from "./withinBounds"
 
+type MinGapSegment = {
+  p1: MHPoint2
+  p2: MHPoint2
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+  isFinite: boolean
+}
+
+type MinGapLineWorkspace = {
+  segmentsByLayer: Map<number, MinGapSegment[]>
+  vias: MHPoint2[]
+}
+
 export class MultiHeadPolyLineIntraNodeSolver extends BaseSolver {
   override getSolverName(): string {
     return "MultiHeadPolyLineIntraNodeSolver"
@@ -63,6 +78,10 @@ export class MultiHeadPolyLineIntraNodeSolver extends BaseSolver {
 
   phase: "setup" | "solving" = "setup"
   progress = 0
+  private minGapWorkspace: MinGapLineWorkspace[] = []
+  private cachedMinGapConnMap?: ConnectivityMap
+  private cachedMinGapConnectionNames: string[] = []
+  private cachedMinGapConnectedPairs = new Uint8Array(0)
 
   constructor(params: {
     nodeWithPortPoints: NodeWithPortPoints
@@ -144,6 +163,44 @@ export class MultiHeadPolyLineIntraNodeSolver extends BaseSolver {
     }
   }
 
+  private getMinGapConnectedPairs(polyLines: PolyLine2[]): Uint8Array | null {
+    const connMap = this.connMap
+    if (!connMap) return null
+    const count = polyLines.length
+    let matches =
+      this.cachedMinGapConnMap === connMap &&
+      this.cachedMinGapConnectionNames.length === count
+    if (matches) {
+      for (let i = 0; i < count; i++) {
+        if (
+          this.cachedMinGapConnectionNames[i] !== polyLines[i]!.connectionName
+        ) {
+          matches = false
+          break
+        }
+      }
+    }
+    if (matches) return this.cachedMinGapConnectedPairs
+
+    const names = new Array<string>(count)
+    for (let i = 0; i < count; i++) {
+      names[i] = polyLines[i]!.connectionName
+    }
+    const matrix = new Uint8Array(count * count)
+    for (let i = 0; i < count; i++) {
+      const nameI = names[i]!
+      for (let j = i + 1; j < count; j++) {
+        if (connMap.areIdsConnected(nameI, names[j]!)) {
+          matrix[i * count + j] = 1
+        }
+      }
+    }
+    this.cachedMinGapConnMap = connMap
+    this.cachedMinGapConnectionNames = names
+    this.cachedMinGapConnectedPairs = matrix
+    return matrix
+  }
+
   /**
    * minGaps is a list of distances representing the "gap" between segments
    * on each layer.
@@ -153,91 +210,209 @@ export class MultiHeadPolyLineIntraNodeSolver extends BaseSolver {
    *
    * [ p1 -> p2 , p1 -> p3, p2 -> p3 ]
    */
-  computeMinGapBtwPolyLines(polyLines: PolyLine2[]) {
-    const minGaps = []
-    const polyLineSegmentsByLayer: Array<Map<number, [MHPoint2, MHPoint2][]>> =
-      []
-    const polyLineVias: Array<MHPoint2[]> = []
-    for (let i = 0; i < polyLines.length; i++) {
-      const polyLine = polyLines[i]
-      const path = [polyLine.start, ...polyLine.mPoints, polyLine.end]
-      const segmentsByLayer: Map<number, [MHPoint2, MHPoint2][]> = new Map(
-        this.availableZ.map((z) => [z, []]),
-      )
-      for (let i = 0; i < path.length - 1; i++) {
-        const segment: [MHPoint2, MHPoint2] = [path[i], path[i + 1]]
-        const layer = segment[0].z2
-        if (!segmentsByLayer.has(layer)) {
-          segmentsByLayer.set(layer, [])
+  computeMinGapBtwPolyLines(polyLines: PolyLine2[]): number[] {
+    const minGaps: number[] = []
+    const numPolyLines = polyLines.length
+    const workspace = this.minGapWorkspace
+    workspace.length = numPolyLines
+    const availableZ = this.availableZ
+
+    for (let i = 0; i < numPolyLines; i++) {
+      const polyLine = polyLines[i]!
+      let lineWorkspace = workspace[i]
+      if (!lineWorkspace) {
+        lineWorkspace = {
+          segmentsByLayer: new Map(),
+          vias: [],
         }
-        segmentsByLayer.get(layer)!.push(segment)
+        workspace[i] = lineWorkspace
+      } else {
+        for (const layerSegments of lineWorkspace.segmentsByLayer.values()) {
+          layerSegments.length = 0
+        }
+        lineWorkspace.vias.length = 0
       }
-      polyLineSegmentsByLayer.push(segmentsByLayer)
-      polyLineVias.push(path.filter((p) => p.z1 !== p.z2))
+
+      const mPoints = polyLine.mPoints
+      const lastPointIndex = mPoints.length + 1
+      const { segmentsByLayer, vias } = lineWorkspace
+      for (let pointIndex = 0; pointIndex <= lastPointIndex; pointIndex++) {
+        const point =
+          pointIndex === 0
+            ? polyLine.start
+            : pointIndex === lastPointIndex
+              ? polyLine.end
+              : mPoints[pointIndex - 1]!
+        if (point.z1 !== point.z2) {
+          vias.push(point)
+        }
+        if (pointIndex < lastPointIndex) {
+          const nextPoint =
+            pointIndex + 1 === lastPointIndex
+              ? polyLine.end
+              : mPoints[pointIndex]!
+          const layer = point.z2
+          let layerSegments = segmentsByLayer.get(layer)
+          if (!layerSegments) {
+            layerSegments = []
+            segmentsByLayer.set(layer, layerSegments)
+          }
+          const minX = Math.min(point.x, nextPoint.x)
+          const minY = Math.min(point.y, nextPoint.y)
+          const maxX = Math.max(point.x, nextPoint.x)
+          const maxY = Math.max(point.y, nextPoint.y)
+          layerSegments.push({
+            p1: point,
+            p2: nextPoint,
+            minX,
+            minY,
+            maxX,
+            maxY,
+            isFinite: Number.isFinite(minX + minY + maxX + maxY),
+          })
+        }
+      }
     }
 
-    for (let i = 0; i < polyLines.length; i++) {
-      const path1SegmentsByLayer = polyLineSegmentsByLayer[i]
-      const path1Vias = polyLineVias[i]
+    const connectedPairs = this.getMinGapConnectedPairs(polyLines)
+    const traceWidth = this.traceWidth
+    const viaDiameter = this.viaDiameter
+    const halfTraceAndVia = traceWidth / 2 + viaDiameter / 2
+    const hasAvailableLayers = availableZ.length > 0
+
+    for (let i = 0; i < numPolyLines; i++) {
+      const line1 = workspace[i]!
+      const path1SegmentsByLayer = line1.segmentsByLayer
+      const path1Vias = line1.vias
+      const rowOffset = i * numPolyLines
       // Start j from i + 1 to compare distinct pairs only once
-      for (let j = i + 1; j < polyLines.length; j++) {
-        if (
-          this.connMap?.areIdsConnected(
-            polyLines[i].connectionName,
-            polyLines[j].connectionName,
-          )
-        ) {
+      for (let j = i + 1; j < numPolyLines; j++) {
+        if (connectedPairs && connectedPairs[rowOffset + j] === 1) {
           continue
         }
-        const path2SegmentsByLayer = polyLineSegmentsByLayer[j]
-        const path2Vias = polyLineVias[j]
+        const line2 = workspace[j]!
+        const path2SegmentsByLayer = line2.segmentsByLayer
+        const path2Vias = line2.vias
 
         let minGap = 1
-        for (const zLayer of this.availableZ) {
-          const path1Segments = path1SegmentsByLayer.get(zLayer) ?? []
-          const path2Segments = path2SegmentsByLayer.get(zLayer) ?? []
+        for (let zIdx = 0; zIdx < availableZ.length; zIdx++) {
+          const zLayer = availableZ[zIdx]!
+          const path1Segments = path1SegmentsByLayer.get(zLayer)
+          const path2Segments = path2SegmentsByLayer.get(zLayer)
 
           // SEGMENT TO SEGMENT DISTANCES
-          for (const segment1 of path1Segments) {
-            for (const segment2 of path2Segments) {
-              minGap = Math.min(
-                minGap,
-                segmentToSegmentMinDistance(
-                  segment1[0],
-                  segment1[1],
-                  segment2[0],
-                  segment2[1],
-                ) - this.traceWidth,
-              )
+          if (
+            path1Segments &&
+            path1Segments.length > 0 &&
+            path2Segments &&
+            path2Segments.length > 0
+          ) {
+            for (let s1Idx = 0; s1Idx < path1Segments.length; s1Idx++) {
+              const s1 = path1Segments[s1Idx]!
+              for (let s2Idx = 0; s2Idx < path2Segments.length; s2Idx++) {
+                const s2 = path2Segments[s2Idx]!
+                if (s1.isFinite && s2.isFinite) {
+                  const threshold = minGap + traceWidth + 1e-12
+                  if (
+                    s2.minX - s1.maxX > threshold ||
+                    s1.minX - s2.maxX > threshold ||
+                    s2.minY - s1.maxY > threshold ||
+                    s1.minY - s2.maxY > threshold
+                  ) {
+                    continue
+                  }
+                }
+                const gap =
+                  segmentToSegmentMinDistance(s1.p1, s1.p2, s2.p1, s2.p2) -
+                  traceWidth
+                if (gap < minGap || Number.isNaN(gap)) {
+                  minGap = gap
+                }
+              }
             }
           }
 
           // VIA TO SEGMENT DISTANCES
-          for (const via of path1Vias) {
-            for (const segment of path2Segments) {
-              minGap = Math.min(
-                minGap,
-                pointToSegmentDistance(via, segment[0], segment[1]) -
-                  this.traceWidth / 2 -
-                  this.viaDiameter / 2,
-              )
+          if (
+            path1Vias.length > 0 &&
+            path2Segments &&
+            path2Segments.length > 0
+          ) {
+            for (let vIdx = 0; vIdx < path1Vias.length; vIdx++) {
+              const via = path1Vias[vIdx]!
+              const viaFinite = Number.isFinite(via.x) && Number.isFinite(via.y)
+              for (let sIdx = 0; sIdx < path2Segments.length; sIdx++) {
+                const seg = path2Segments[sIdx]!
+                if (viaFinite && seg.isFinite) {
+                  const threshold = minGap + halfTraceAndVia + 1e-12
+                  if (
+                    via.x < seg.minX - threshold ||
+                    via.x > seg.maxX + threshold ||
+                    via.y < seg.minY - threshold ||
+                    via.y > seg.maxY + threshold
+                  ) {
+                    continue
+                  }
+                }
+                const gap =
+                  pointToSegmentDistance(via, seg.p1, seg.p2) -
+                  traceWidth / 2 -
+                  viaDiameter / 2
+                if (gap < minGap || Number.isNaN(gap)) {
+                  minGap = gap
+                }
+              }
             }
           }
-          for (const via of path2Vias) {
-            for (const segment of path1Segments) {
-              minGap = Math.min(
-                minGap,
-                pointToSegmentDistance(via, segment[0], segment[1]) -
-                  this.traceWidth / 2 -
-                  this.viaDiameter / 2,
-              )
+          if (
+            path2Vias.length > 0 &&
+            path1Segments &&
+            path1Segments.length > 0
+          ) {
+            for (let vIdx = 0; vIdx < path2Vias.length; vIdx++) {
+              const via = path2Vias[vIdx]!
+              const viaFinite = Number.isFinite(via.x) && Number.isFinite(via.y)
+              for (let sIdx = 0; sIdx < path1Segments.length; sIdx++) {
+                const seg = path1Segments[sIdx]!
+                if (viaFinite && seg.isFinite) {
+                  const threshold = minGap + halfTraceAndVia + 1e-12
+                  if (
+                    via.x < seg.minX - threshold ||
+                    via.x > seg.maxX + threshold ||
+                    via.y < seg.minY - threshold ||
+                    via.y > seg.maxY + threshold
+                  ) {
+                    continue
+                  }
+                }
+                const gap =
+                  pointToSegmentDistance(via, seg.p1, seg.p2) -
+                  traceWidth / 2 -
+                  viaDiameter / 2
+                if (gap < minGap || Number.isNaN(gap)) {
+                  minGap = gap
+                }
+              }
             }
           }
+        }
 
-          // VIA TO VIA DISTANCES
-          for (const via1 of path1Vias) {
-            for (const via2 of path2Vias) {
-              minGap = Math.min(minGap, distance(via1, via2) - this.viaDiameter)
+        // VIA TO VIA DISTANCES (independent of zLayer; run once when layers exist)
+        if (
+          hasAvailableLayers &&
+          path1Vias.length > 0 &&
+          path2Vias.length > 0
+        ) {
+          for (let v1Idx = 0; v1Idx < path1Vias.length; v1Idx++) {
+            const via1 = path1Vias[v1Idx]!
+            for (let v2Idx = 0; v2Idx < path2Vias.length; v2Idx++) {
+              const via2 = path2Vias[v2Idx]!
+              const dx = via1.x - via2.x
+              const dy = via1.y - via2.y
+              const gap = Math.sqrt(dx * dx + dy * dy) - viaDiameter
+              if (gap < minGap || Number.isNaN(gap)) {
+                minGap = gap
+              }
             }
           }
         }
