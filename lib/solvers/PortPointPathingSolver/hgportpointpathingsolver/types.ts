@@ -100,12 +100,15 @@ export interface HgPortPointPathingSolverParams {
   effort: number
   preserveTerminalPcbPortIds?: boolean
   minViaPadDiameter?: number
+  /** Physical center spacing between boundary crossings, in board-world mm. */
+  minimumPortSpacing?: number
   flags: {
     FORCE_CENTER_FIRST: boolean
     RIPPING_ENABLED: boolean
     USE_SELECTIVE_RERIP_ROUTING?: boolean
     /** Preserve native routing with dense cost tables and SolverRuntime geometry preparation. */
     USE_PREPARED_PORT_POINT_ROUTING?: boolean
+    SCALE_SOLVE_GRAPH_BUDGET_WITH_ROUTE_COUNT?: boolean
     /** Count preloaded assignments when applying partial-rip scale bounds. */
     USE_PARTIAL_RIP_ROUTING_WITH_PRELOADED_TRACES?: boolean
   }

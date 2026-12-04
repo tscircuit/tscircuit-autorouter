@@ -1,7 +1,8 @@
-import { pointToSegmentDistance } from "@tscircuit/math-utils"
+import { getSegmentToObstacleDistance } from "lib/utils/getSegmentToObstacleDistance"
 import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
 import type { CapacityMeshNode, SimpleRouteJson } from "lib/types"
 import { createPreloadedCopperIndex } from "./createPreloadedCopperLookup"
+import { isRectCoveredByCapsules } from "./isRectCoveredByCapsules"
 
 export function splitNodesWithoutThroughViaSite({
   nodes,
@@ -33,9 +34,10 @@ export function splitNodesWithoutThroughViaSite({
   const viaRadius = viaDiameter / 2
   const wireClearance =
     srj.minTraceToPadEdgeClearance ?? srj.defaultObstacleMargin ?? 0
+  const viaClearance = srj.minPadEdgeToPadEdgeClearance ?? wireClearance
 
-  const isCovered = (node: CapacityMeshNode, clearance: number): boolean => {
-    const reach = viaRadius + clearance
+  const isCovered = (node: CapacityMeshNode): boolean => {
+    const reach = viaRadius + Math.max(wireClearance, viaClearance)
     if (
       node.availableZ.length < 2 ||
       node._containsTarget ||
@@ -45,47 +47,119 @@ export function splitNodesWithoutThroughViaSite({
       return false
 
     const { x, y } = node.center
-    const nearby = copper.search(x - reach, y - reach, x + reach, y + reach)
-    if (nearby.length === 0) return false
     const halfWidth = node.width / 2
     const halfHeight = node.height / 2
+    const nearby = copper.search(
+      x - halfWidth - reach,
+      y - halfHeight - reach,
+      x + halfWidth + reach,
+      y + halfHeight + reach,
+    )
     const corners = [
       { x: x - halfWidth, y: y - halfHeight },
       { x: x + halfWidth, y: y - halfHeight },
       { x: x - halfWidth, y: y + halfHeight },
       { x: x + halfWidth, y: y + halfHeight },
     ]
-    // A segment's clearance envelope is convex. If one foreign piece of copper
-    // excludes all four corners, it excludes every possible through-via center.
-    return nearby.some(({ route, start, end, radius, kind }): boolean => {
-      if (
-        kind !== "wire" ||
-        !route.isFixed ||
-        activeNets.has(route.rootConnectionName ?? route.connectionName)
-      ) {
-        return false
-      }
-      return corners.every(
-        (corner) =>
-          pointToSegmentDistance(corner, start, end) < radius + reach - 1e-9,
+    // A through barrel occupies surface layers even when its logical
+    // transition only uses inner layers. Pads on those surfaces still block it.
+    const nearbyPads = srj.allowViaInPad
+      ? []
+      : srj.obstacles.filter((obstacle): boolean => {
+          const obstacleRadius = Math.hypot(obstacle.width, obstacle.height) / 2
+          return (
+            Math.abs(obstacle.center.x - x) <=
+              halfWidth + obstacleRadius + reach &&
+            Math.abs(obstacle.center.y - y) <=
+              halfHeight + obstacleRadius + reach
+          )
+        })
+    if (
+      nearbyPads.some((obstacle): boolean => {
+        const belongsToActiveNet = obstacle.connectedTo.some((id) =>
+          activeNets.has(connMap.getNetConnectedToId(id) ?? id),
+        )
+        const padReach =
+          viaRadius +
+          (belongsToActiveNet
+            ? 0
+            : (srj.minViaEdgeToPadEdgeClearance ?? viaClearance))
+        return corners.every(
+          (corner): boolean =>
+            getSegmentToObstacleDistance({
+              start: corner,
+              end: corner,
+              obstacle,
+            }) <
+            padReach - 1e-9,
+        )
+      })
+    )
+      return true
+    const capsules = nearby
+      .filter(
+        ({ route }) =>
+          route.isFixed &&
+          !activeNets.has(route.rootConnectionName ?? route.connectionName),
       )
-    })
+      .map(({ start, end, radius, kind }) => ({
+        start,
+        end,
+        radius:
+          radius + viaRadius + (kind === "via" ? viaClearance : wireClearance),
+      }))
+    // Several pads can jointly leave no via site even when each pad leaves
+    // part of the cell clear. Inscribed pad capsules are conservative: their
+    // union never blocks a point outside the actual pad clearance envelope.
+    for (const obstacle of nearbyPads) {
+      const belongsToActiveNet = obstacle.connectedTo.some((id) =>
+        activeNets.has(connMap.getNetConnectedToId(id) ?? id),
+      )
+      const padReach =
+        viaRadius +
+        (belongsToActiveNet
+          ? 0
+          : (srj.minViaEdgeToPadEdgeClearance ?? viaClearance))
+      const isCircle = obstacle.shape === "circle"
+      const halfSegment = isCircle
+        ? 0
+        : Math.abs(obstacle.width - obstacle.height) / 2
+      const angle =
+        (((obstacle.ccwRotationDegrees ?? 0) +
+          (obstacle.height > obstacle.width ? 90 : 0)) *
+          Math.PI) /
+        180
+      const dx = halfSegment * Math.cos(angle)
+      const dy = halfSegment * Math.sin(angle)
+      capsules.push({
+        start: { x: obstacle.center.x - dx, y: obstacle.center.y - dy },
+        end: { x: obstacle.center.x + dx, y: obstacle.center.y + dy },
+        radius:
+          (isCircle
+            ? obstacle.width
+            : Math.min(obstacle.width, obstacle.height)) /
+            2 +
+          padReach,
+      })
+    }
+    return isRectCoveredByCapsules(
+      {
+        minX: x - halfWidth,
+        maxX: x + halfWidth,
+        minY: y - halfHeight,
+        maxY: y + halfHeight,
+      },
+      capsules,
+    )
   }
   const plannedViaNodes = nodes.filter((node) =>
     layerChangeNodeIds.has(node.capacityMeshNodeId),
   )
-  const hasCopperOverlap = plannedViaNodes.some((node) => isCovered(node, 0))
-  if (
-    !hasCopperOverlap &&
-    !plannedViaNodes.some((node) => isCovered(node, wireClearance))
-  ) {
+  if (!plannedViaNodes.some(isCovered)) {
     return nodes
   }
-  // A plan that crosses fixed metal needs new via sites with the board clearance.
-  // If only the margin is tight, detailed routing can move a via across a mesh edge.
-  const clearance = hasCopperOverlap ? wireClearance : 0
   const refined = nodes.flatMap((node): CapacityMeshNode[] => {
-    if (!isCovered(node, clearance)) return [node]
+    if (!isCovered(node)) return [node]
     return node.availableZ.map((z) => ({
       ...node,
       capacityMeshNodeId: `${node.capacityMeshNodeId}_no_via_z${z}`,

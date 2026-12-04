@@ -39,7 +39,10 @@ import type {
   HgPortPointPathingSolverParams,
 } from "../hgportpointpathingsolver/types"
 import { createTinyRouteNetIndexer } from "./createTinyRouteNetIndexer"
+import { getPhysicalPortConflicts } from "./getPhysicalPortConflicts"
 import { getRegionNetIdByRegionId } from "./getRegionNetIdByRegionId"
+import { addMultilayerTerminalAccess } from "./addMultilayerTerminalAccess"
+import { selectConnectionPointRegion } from "../hgportpointpathingsolver/select-connection-point-region"
 import { SelectiveReripTinyHyperGraphSolverWithStableInitialAssignments } from "tiny-hypergraph/lib/prepared/SelectiveReripTinyHyperGraphSolverWithStableInitialAssignments"
 import {
   getSerializedPreloadedTraceStats,
@@ -271,6 +274,26 @@ const getTinyViaSizeOptions = (
     ? { minViaPadDiameter: minViaPadDiameter }
     : {}
 
+/** Routes one base budget is expected to settle before a first assignment. */
+const ROUTES_PER_SOLVE_GRAPH_BUDGET = 64
+
+/**
+ * Iterations after which an existing complete assignment is accepted. Board
+ * size and effort scale it; the number of routes does not, so boards that
+ * already converge keep their runtime and result.
+ */
+const getTinyHyperGraphSolveGraphImprovementIterations = ({
+  effort,
+  portCount,
+}: {
+  effort: number
+  portCount: number
+}): number => {
+  // A fixed budget can expire before large graphs settle congestion.
+  const graphScale = Math.max(1, Math.floor(portCount / 125_000))
+  return Math.ceil(2_000_000 * getEffortScale(effort) * graphScale)
+}
+
 const getTinyHyperGraphSolveGraphOptions = ({
   effort,
   portCount,
@@ -281,8 +304,6 @@ const getTinyHyperGraphSolveGraphOptions = ({
   minViaPadDiameter?: number
 }): TinyHyperGraphSolverOptions => {
   const effortScale = getEffortScale(effort)
-  // A fixed budget can expire before large graphs settle congestion.
-  const graphScale = Math.max(1, Math.floor(portCount / 125_000))
   return {
     ...TINY_SOLVE_GRAPH_BASE_OPTIONS,
     ...getTinyViaSizeOptions(minViaPadDiameter),
@@ -291,7 +312,10 @@ const getTinyHyperGraphSolveGraphOptions = ({
     OWNED_REGIONAL_HOP_FRONTIER: true,
     USE_SPARSE_CANDIDATE_STORAGE: false,
     RIP_THRESHOLD_RAMP_ATTEMPTS: Math.ceil(10 * effortScale),
-    MAX_ITERATIONS: Math.ceil(2_000_000 * effortScale * graphScale),
+    MAX_ITERATIONS: getTinyHyperGraphSolveGraphImprovementIterations({
+      effort,
+      portCount,
+    }),
   }
 }
 
@@ -349,6 +373,30 @@ const getTinyHyperGraphPipelineInput = (
     },
     sectionSolverOptions: {
       ...getTinyHyperGraphSectionSolverOptions(effort, minViaPadDiameter),
+    },
+  }
+}
+
+/**
+ * Negotiating many routes through shared congestion can need several base
+ * budgets before every route has been placed once. Without a complete
+ * assignment there is nothing to accept, so give the global search one base
+ * budget per `ROUTES_PER_SOLVE_GRAPH_BUDGET` routes.
+ */
+const getRouteScaledTinyPipelineInput = (
+  input: TinyHyperGraphSectionPipelineInput,
+  solveGraphImprovementIterations: number,
+): TinyHyperGraphSectionPipelineInput => {
+  const routeCount = input.serializedHyperGraph.connections?.length ?? 0
+  const routeScale = Math.max(
+    1,
+    Math.ceil(routeCount / ROUTES_PER_SOLVE_GRAPH_BUDGET),
+  )
+  return {
+    ...input,
+    solveGraphOptions: {
+      ...input.solveGraphOptions,
+      MAX_ITERATIONS: solveGraphImprovementIterations * routeScale,
     },
   }
 }
@@ -627,6 +675,88 @@ const buildSerializedTinyGraph = (
     startRegion?.pointIds.push(startTerminalPortId)
     endRegion?.pointIds.push(endTerminalPortId)
 
+    for (const endpoint of [
+      {
+        point: startPoint,
+        region: startRegion,
+        terminalRegionId: startTerminalRegionId,
+        terminalPortId: startTerminalPortId,
+        z: startZ,
+        side: "start",
+      },
+      {
+        point: endPoint,
+        region: endRegion,
+        terminalRegionId: endTerminalRegionId,
+        terminalPortId: endTerminalPortId,
+        z: endZ,
+        side: "end",
+      },
+    ]) {
+      if (!endpoint.point || !endpoint.region) continue
+      const layers = [...new Set(getConnectionPointLayers(endpoint.point))]
+      if (layers.length < 2) continue
+      const layerRegions = layers.flatMap((layer) => {
+        const region = selectConnectionPointRegion({
+          graph: params.graph,
+          point: { x: endpoint.point!.x, y: endpoint.point!.y, layer },
+          layerCount: params.layerCount,
+        })
+        const serializedRegion =
+          region && serializedRegionById.get(region.regionId)
+        return serializedRegion
+          ? [
+              {
+                region: serializedRegion,
+                z: mapLayerNameToZ(layer, params.layerCount),
+              },
+            ]
+          : []
+      })
+      const availableZ = layerRegions.map(({ z }) => z)
+      if (availableZ.length < 2) continue
+      const terminalRegion = regions.find(
+        (region) => region.regionId === endpoint.terminalRegionId,
+      )
+      const terminalPort = ports.find(
+        (port) => port.portId === endpoint.terminalPortId,
+      )
+      if (!terminalRegion || !terminalPort)
+        throw new Error("Missing multilayer terminal topology")
+      const anchorRegionId = `${endpoint.terminalRegionId}:anchor`
+      regions.push({
+        ...terminalRegion,
+        regionId: anchorRegionId,
+        pointIds: [endpoint.terminalPortId],
+        d: { ...terminalRegion.d, capacityMeshNodeId: anchorRegionId },
+      })
+      terminalRegion.d = { ...terminalRegion.d, availableZ }
+      terminalPort.region1Id = endpoint.terminalRegionId
+      terminalPort.region2Id = anchorRegionId
+      endpoint.region.pointIds = endpoint.region.pointIds.filter(
+        (id) => id !== endpoint.terminalPortId,
+      )
+      for (const { z, region } of layerRegions) {
+        const portId = `${endpoint.terminalPortId}:z${z}`
+        ports.push({
+          portId,
+          region1Id: region.regionId,
+          region2Id: endpoint.terminalRegionId,
+          d: { ...terminalPort.d, portId, z },
+        })
+        region.pointIds.push(portId)
+        terminalRegion.pointIds.push(portId)
+      }
+      const serializedConnection = connections.find(
+        (candidate) => candidate.connectionId === connection.connectionId,
+      )
+      if (!serializedConnection)
+        throw new Error("Missing multilayer terminal connection")
+      if (endpoint.side === "start")
+        serializedConnection.startRegionId = endpoint.terminalRegionId
+      else serializedConnection.endRegionId = endpoint.terminalRegionId
+    }
+
     solvedRoutes.push({
       connection: {
         connectionId: connection.connectionId,
@@ -641,6 +771,7 @@ const buildSerializedTinyGraph = (
     connections,
     solvedRoutes,
   } satisfies SerializedHyperGraph
+  addMultilayerTerminalAccess({ serializedGraph: serializedHyperGraph, params })
   serializePreloadedTraceAssignments(serializedHyperGraph)
   return serializedHyperGraph
 }
@@ -955,7 +1086,9 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
   constructor(
     inputProblem: TinyHyperGraphSectionPipelineInput,
     useSelectiveReripRouting: boolean,
-    usePreparedPortPointRouting = false,
+    usePreparedPortPointRouting: boolean,
+    private readonly minimumPortSpacing: number | undefined,
+    private readonly solveGraphImprovementIterations: number,
   ) {
     super(inputProblem)
     this.useSelectiveReripRouting = useSelectiveReripRouting
@@ -983,6 +1116,12 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
 
   override loadHyperGraph(serializedHyperGraph: SerializedHyperGraph) {
     const loaded = super.loadHyperGraph(serializedHyperGraph)
+    if (this.minimumPortSpacing !== undefined) {
+      loaded.problem.portConflicts = getPhysicalPortConflicts(
+        loaded.topology,
+        this.minimumPortSpacing,
+      )
+    }
     restorePreloadedTraceSectionMetadata(
       loaded,
       this.inputProblem.serializedHyperGraph,
@@ -1010,6 +1149,31 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
   override _step() {
     super._step()
     this.configureSolver(this.activeSubSolver)
+    this.acceptCompleteSolveGraphStateAfterImprovementBudget()
+  }
+
+  /**
+   * The extended route-count budget exists only to reach a first complete
+   * assignment. Once one exists, stop at the improvement budget exactly as a
+   * timeout did before the budget was extended.
+   */
+  private acceptCompleteSolveGraphStateAfterImprovementBudget(): void {
+    const solveGraphSolver = this.activeSubSolver
+    if (
+      !(solveGraphSolver instanceof TinyHyperGraphSolver) ||
+      solveGraphSolver instanceof TinyHyperGraphSectionSolver ||
+      solveGraphSolver.solved ||
+      solveGraphSolver.failed ||
+      solveGraphSolver.iterations < this.solveGraphImprovementIterations
+    )
+      return
+    // The solver keeps its best complete assignment in a protected snapshot.
+    // It records that snapshot's cost as `bestMaxRegionCost` in the same step
+    // it takes the snapshot (onAllRoutesRouted), and its other writes of the
+    // stat or the summary also mark the solve solved, which returns above.
+    const hasCompleteState =
+      solveGraphSolver.stats.bestMaxRegionCost !== undefined
+    if (hasCompleteState) solveGraphSolver.tryFinalAcceptance()
   }
 
   override getInitialVisualizationSolver() {
@@ -1104,6 +1268,7 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
   private duplicateCongestedPortReport?: DuplicateCongestedPortSolverReport
   private duplicateCongestedPortError?: string
   private duplicatedPortCount = 0
+  private readonly solveGraphImprovementIterations: number
   private inputNodeWithPortPoints: InputNodeWithPortPoints[]
   private originalRegionById: Map<
     CapacityMeshNodeId,
@@ -1207,7 +1372,7 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
         (sum, duplicatedPort) => sum + duplicatedPort.duplicatePortIds.length,
         0,
       ) ?? 0
-    const tinyPipelineInput = getTinyHyperGraphPipelineInput(
+    const unscaledTinyPipelineInput = getTinyHyperGraphPipelineInput(
       {
         ...graphForTiny,
         solvedRoutes: serializedGraph.solvedRoutes,
@@ -1217,11 +1382,27 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
       !hasPreloadedTraceOccupancy || usePartialRipRoutingWithPreloadedTraces,
       partialRipEligibilityCount,
     )
+    const scaleWithRouteCount =
+      params.flags.SCALE_SOLVE_GRAPH_BUDGET_WITH_ROUTE_COUNT === true
+    this.solveGraphImprovementIterations = scaleWithRouteCount
+      ? getTinyHyperGraphSolveGraphImprovementIterations({
+          effort: params.effort,
+          portCount: graphForTiny.ports.length,
+        })
+      : Number.POSITIVE_INFINITY
+    const tinyPipelineInput = scaleWithRouteCount
+      ? getRouteScaledTinyPipelineInput(
+          unscaledTinyPipelineInput,
+          this.solveGraphImprovementIterations,
+        )
+      : unscaledTinyPipelineInput
     this.tinyPipelineSolver =
       new TinyHyperGraphSectionPipelineWithTerminalNetIds(
         tinyPipelineInput,
         params.flags.USE_SELECTIVE_RERIP_ROUTING === true,
         params.flags.USE_PREPARED_PORT_POINT_ROUTING === true,
+        params.minimumPortSpacing,
+        this.solveGraphImprovementIterations,
       )
     this.primaryTinyPipelineSolver = this.tinyPipelineSolver
     if (
@@ -1573,6 +1754,8 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
             this.alternativeTinyPipelineInput!,
             this.params.flags.USE_SELECTIVE_RERIP_ROUTING === true,
             this.params.flags.USE_PREPARED_PORT_POINT_ROUTING === true,
+            this.params.minimumPortSpacing,
+            this.solveGraphImprovementIterations,
           )
         this.tinyPipelineSolver = this.alternativeTinyPipelineSolver
         this.candidatePortfolioPhase = "alternative"
