@@ -312,7 +312,10 @@ const getTinyHyperGraphSolveGraphOptions = ({
     OWNED_REGIONAL_HOP_FRONTIER: true,
     USE_SPARSE_CANDIDATE_STORAGE: false,
     RIP_THRESHOLD_RAMP_ATTEMPTS: Math.ceil(10 * effortScale),
-    MAX_ITERATIONS: getTinyHyperGraphSolveGraphImprovementIterations({ effort, portCount }),
+    MAX_ITERATIONS: getTinyHyperGraphSolveGraphImprovementIterations({
+      effort,
+      portCount,
+    }),
   }
 }
 
@@ -673,8 +676,22 @@ const buildSerializedTinyGraph = (
     endRegion?.pointIds.push(endTerminalPortId)
 
     for (const endpoint of [
-      { point: startPoint, region: startRegion, terminalRegionId: startTerminalRegionId, terminalPortId: startTerminalPortId, z: startZ, side: "start" },
-      { point: endPoint, region: endRegion, terminalRegionId: endTerminalRegionId, terminalPortId: endTerminalPortId, z: endZ, side: "end" },
+      {
+        point: startPoint,
+        region: startRegion,
+        terminalRegionId: startTerminalRegionId,
+        terminalPortId: startTerminalPortId,
+        z: startZ,
+        side: "start",
+      },
+      {
+        point: endPoint,
+        region: endRegion,
+        terminalRegionId: endTerminalRegionId,
+        terminalPortId: endTerminalPortId,
+        z: endZ,
+        side: "end",
+      },
     ]) {
       if (!endpoint.point || !endpoint.region) continue
       const layers = [...new Set(getConnectionPointLayers(endpoint.point))]
@@ -685,14 +702,27 @@ const buildSerializedTinyGraph = (
           point: { x: endpoint.point!.x, y: endpoint.point!.y, layer },
           layerCount: params.layerCount,
         })
-        const serializedRegion = region && serializedRegionById.get(region.regionId)
-        return serializedRegion ? [{ region: serializedRegion, z: mapLayerNameToZ(layer, params.layerCount) }] : []
+        const serializedRegion =
+          region && serializedRegionById.get(region.regionId)
+        return serializedRegion
+          ? [
+              {
+                region: serializedRegion,
+                z: mapLayerNameToZ(layer, params.layerCount),
+              },
+            ]
+          : []
       })
       const availableZ = layerRegions.map(({ z }) => z)
       if (availableZ.length < 2) continue
-      const terminalRegion = regions.find((region) => region.regionId === endpoint.terminalRegionId)
-      const terminalPort = ports.find((port) => port.portId === endpoint.terminalPortId)
-      if (!terminalRegion || !terminalPort) throw new Error("Missing multilayer terminal topology")
+      const terminalRegion = regions.find(
+        (region) => region.regionId === endpoint.terminalRegionId,
+      )
+      const terminalPort = ports.find(
+        (port) => port.portId === endpoint.terminalPortId,
+      )
+      if (!terminalRegion || !terminalPort)
+        throw new Error("Missing multilayer terminal topology")
       const anchorRegionId = `${endpoint.terminalRegionId}:anchor`
       regions.push({
         ...terminalRegion,
@@ -703,7 +733,9 @@ const buildSerializedTinyGraph = (
       terminalRegion.d = { ...terminalRegion.d, availableZ }
       terminalPort.region1Id = endpoint.terminalRegionId
       terminalPort.region2Id = anchorRegionId
-      endpoint.region.pointIds = endpoint.region.pointIds.filter((id) => id !== endpoint.terminalPortId)
+      endpoint.region.pointIds = endpoint.region.pointIds.filter(
+        (id) => id !== endpoint.terminalPortId,
+      )
       for (const { z, region } of layerRegions) {
         const portId = `${endpoint.terminalPortId}:z${z}`
         ports.push({
@@ -715,9 +747,13 @@ const buildSerializedTinyGraph = (
         region.pointIds.push(portId)
         terminalRegion.pointIds.push(portId)
       }
-      const serializedConnection = connections.find((candidate) => candidate.connectionId === connection.connectionId)
-      if (!serializedConnection) throw new Error("Missing multilayer terminal connection")
-      if (endpoint.side === "start") serializedConnection.startRegionId = endpoint.terminalRegionId
+      const serializedConnection = connections.find(
+        (candidate) => candidate.connectionId === connection.connectionId,
+      )
+      if (!serializedConnection)
+        throw new Error("Missing multilayer terminal connection")
+      if (endpoint.side === "start")
+        serializedConnection.startRegionId = endpoint.terminalRegionId
       else serializedConnection.endRegionId = endpoint.terminalRegionId
     }
 
@@ -1081,7 +1117,10 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
   override loadHyperGraph(serializedHyperGraph: SerializedHyperGraph) {
     const loaded = super.loadHyperGraph(serializedHyperGraph)
     if (this.minimumPortSpacing !== undefined) {
-      loaded.problem.portConflicts = getPhysicalPortConflicts(loaded.topology, this.minimumPortSpacing)
+      loaded.problem.portConflicts = getPhysicalPortConflicts(
+        loaded.topology,
+        this.minimumPortSpacing,
+      )
     }
     restorePreloadedTraceSectionMetadata(
       loaded,
@@ -1343,12 +1382,19 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
       !hasPreloadedTraceOccupancy || usePartialRipRoutingWithPreloadedTraces,
       partialRipEligibilityCount,
     )
-    const scaleWithRouteCount = params.flags.SCALE_SOLVE_GRAPH_BUDGET_WITH_ROUTE_COUNT === true
+    const scaleWithRouteCount =
+      params.flags.SCALE_SOLVE_GRAPH_BUDGET_WITH_ROUTE_COUNT === true
     this.solveGraphImprovementIterations = scaleWithRouteCount
-      ? getTinyHyperGraphSolveGraphImprovementIterations({ effort: params.effort, portCount: graphForTiny.ports.length })
+      ? getTinyHyperGraphSolveGraphImprovementIterations({
+          effort: params.effort,
+          portCount: graphForTiny.ports.length,
+        })
       : Number.POSITIVE_INFINITY
     const tinyPipelineInput = scaleWithRouteCount
-      ? getRouteScaledTinyPipelineInput(unscaledTinyPipelineInput, this.solveGraphImprovementIterations)
+      ? getRouteScaledTinyPipelineInput(
+          unscaledTinyPipelineInput,
+          this.solveGraphImprovementIterations,
+        )
       : unscaledTinyPipelineInput
     this.tinyPipelineSolver =
       new TinyHyperGraphSectionPipelineWithTerminalNetIds(

@@ -103,7 +103,10 @@ export function createIntraNodeSegmentValidator(
       })),
     ]
   })
-  const index = copper.length > 0 ? new FlatbushIndex<HighDensityRoute>(copper.length) : undefined
+  const index =
+    copper.length > 0
+      ? new FlatbushIndex<HighDensityRoute>(copper.length)
+      : undefined
   for (const primitive of copper) {
     index!.insert(
       primitive.route,
@@ -115,59 +118,104 @@ export function createIntraNodeSegmentValidator(
   }
   index?.finish()
   const obstacles = input.obstacles ?? []
-  const obstacleIndex = obstacles.length > 0
-    ? new FlatbushIndex<Obstacle>(obstacles.length)
-    : undefined
+  const obstacleIndex =
+    obstacles.length > 0
+      ? new FlatbushIndex<Obstacle>(obstacles.length)
+      : undefined
   for (const obstacle of obstacles) {
     const radius = Math.hypot(obstacle.width, obstacle.height) / 2
-    obstacleIndex!.insert(obstacle,
-      obstacle.center.x - radius, obstacle.center.y - radius,
-      obstacle.center.x + radius, obstacle.center.y + radius)
+    obstacleIndex!.insert(
+      obstacle,
+      obstacle.center.x - radius,
+      obstacle.center.y - radius,
+      obstacle.center.x + radius,
+      obstacle.center.y + radius,
+    )
   }
   obstacleIndex?.finish()
   const terminals = input.reservedTerminals ?? []
-  const terminalIndex = terminals.length > 0
-    ? new FlatbushIndex<ReservedRoutingTerminal>(terminals.length)
-    : undefined
+  const terminalIndex =
+    terminals.length > 0
+      ? new FlatbushIndex<ReservedRoutingTerminal>(terminals.length)
+      : undefined
   for (const terminal of terminals) {
     const radius = terminal.traceThickness / 2
-    terminalIndex!.insert(terminal, terminal.x - radius, terminal.y - radius,
-      terminal.x + radius, terminal.y + radius)
+    terminalIndex!.insert(
+      terminal,
+      terminal.x - radius,
+      terminal.y - radius,
+      terminal.x + radius,
+      terminal.y + radius,
+    )
   }
   terminalIndex?.finish()
   const context: IntraNodeCopperContext = { ...input, index }
   return (segment): boolean => {
     const via = segment.start.z !== segment.end.z
-    const minZ = via && !input.allowBlindAndBuriedVias ? 0 : Math.min(segment.start.z, segment.end.z)
-    const maxZ = via && !input.allowBlindAndBuriedVias ? input.layerCount - 1 : Math.max(segment.start.z, segment.end.z)
-    const layers = new Set<string>(Array.from({ length: maxZ - minZ + 1 }, (_, offset) => mapZToLayerName(minZ + offset, input.layerCount)))
+    const minZ =
+      via && !input.allowBlindAndBuriedVias
+        ? 0
+        : Math.min(segment.start.z, segment.end.z)
+    const maxZ =
+      via && !input.allowBlindAndBuriedVias
+        ? input.layerCount - 1
+        : Math.max(segment.start.z, segment.end.z)
+    const layers = new Set<string>(
+      Array.from({ length: maxZ - minZ + 1 }, (_, offset) =>
+        mapZToLayerName(minZ + offset, input.layerCount),
+      ),
+    )
     const width = via ? segment.viaDiameter : segment.traceThickness
     const reach = width / 2 + input.clearance
-    const nearbyObstacles = obstacleIndex?.search(
-      Math.min(segment.start.x, segment.end.x) - reach,
-      Math.min(segment.start.y, segment.end.y) - reach,
-      Math.max(segment.start.x, segment.end.x) + reach,
-      Math.max(segment.start.y, segment.end.y) + reach,
-    ) ?? []
-    const nearbyTerminals = terminalIndex?.search(
-      Math.min(segment.start.x, segment.end.x) - reach,
-      Math.min(segment.start.y, segment.end.y) - reach,
-      Math.max(segment.start.x, segment.end.x) + reach,
-      Math.max(segment.start.y, segment.end.y) + reach,
-    ) ?? []
+    const nearbyObstacles =
+      obstacleIndex?.search(
+        Math.min(segment.start.x, segment.end.x) - reach,
+        Math.min(segment.start.y, segment.end.y) - reach,
+        Math.max(segment.start.x, segment.end.x) + reach,
+        Math.max(segment.start.y, segment.end.y) + reach,
+      ) ?? []
+    const nearbyTerminals =
+      terminalIndex?.search(
+        Math.min(segment.start.x, segment.end.x) - reach,
+        Math.min(segment.start.y, segment.end.y) - reach,
+        Math.max(segment.start.x, segment.end.x) + reach,
+        Math.max(segment.start.y, segment.end.y) + reach,
+      ) ?? []
     for (const terminal of nearbyTerminals) {
-      if (terminal.z < minZ || terminal.z > maxZ ||
-        arePipeline9RoutesOnSameNet({ left: segment, right: terminal }, input.connMap)) continue
-      if (pointToSegmentDistance(terminal, segment.start, segment.end) <
-        reach + terminal.traceThickness / 2 - 1e-9) return false
+      if (
+        terminal.z < minZ ||
+        terminal.z > maxZ ||
+        arePipeline9RoutesOnSameNet(
+          { left: segment, right: terminal },
+          input.connMap,
+        )
+      )
+        continue
+      if (
+        pointToSegmentDistance(terminal, segment.start, segment.end) <
+        reach + terminal.traceThickness / 2 - 1e-9
+      )
+        return false
     }
     for (const obstacle of nearbyObstacles) {
-      const connected = isObstacleConnectedToRoute(obstacle, segment, input.connMap)
+      const connected = isObstacleConnectedToRoute(
+        obstacle,
+        segment,
+        input.connMap,
+      )
       if (connected && (!via || input.allowViaInPad !== false)) continue
       const required = connected ? width / 2 : reach
-      if ((obstacle.isNonPlatedHole || obstacle.layers.some((layer) => layers.has(layer))) &&
-        getSegmentToObstacleDistance({start: segment.start, end: segment.end, obstacle}) < required - 1e-9
-      ) return false
+      if (
+        (obstacle.isNonPlatedHole ||
+          obstacle.layers.some((layer) => layers.has(layer))) &&
+        getSegmentToObstacleDistance({
+          start: segment.start,
+          end: segment.end,
+          obstacle,
+        }) <
+          required - 1e-9
+      )
+        return false
     }
     return isIntraNodeSegmentClear(segment, context)
   }

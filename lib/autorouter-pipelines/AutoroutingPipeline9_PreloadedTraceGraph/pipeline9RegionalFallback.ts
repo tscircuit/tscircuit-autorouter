@@ -261,11 +261,14 @@ export const createRegionalFallbackProblem = (
         a.sourceRoute.preloadedRouteIndex - b.sourceRoute.preloadedRouteIndex,
     )
   const movableFixedRoutes = new Set(slices.map((slice) => slice.sourceRoute))
-  const hasImmutablePreload = fixedRoutes.some((route) => route.isFixed === true)
-  const fixedObstacleRoutes = (hasImmutablePreload
-    ? fixedRoutes
-    : localSlices.map((slice) => slice.sourceRoute))
-    .filter((route) => !movableFixedRoutes.has(route))
+  const hasImmutablePreload = fixedRoutes.some(
+    (route) => route.isFixed === true,
+  )
+  const fixedObstacleRoutes = (
+    hasImmutablePreload
+      ? fixedRoutes
+      : localSlices.map((slice) => slice.sourceRoute)
+  ).filter((route) => !movableFixedRoutes.has(route))
   const sections: FixedRouteSection[] = []
 
   for (let sliceIndex = 0; sliceIndex < slices.length; sliceIndex++) {
@@ -316,20 +319,27 @@ export const createRegionalFallbackProblem = (
   if (hasImmutablePreload) {
     // Only the cut section moves. Keep its unchanged prefix and suffix in
     // the regional solver's physical copper context.
-    const replacedRoutes = new Set([...fixedRouteSectionsByConnectionName.values()]
-      .flatMap((section) => section.sourceRoutes))
+    const replacedRoutes = new Set(
+      [...fixedRouteSectionsByConnectionName.values()].flatMap(
+        (section) => section.sourceRoutes,
+      ),
+    )
     for (const slice of slices) {
       if (!replacedRoutes.has(slice.sourceRoute)) continue
       const source = slice.sourceRoute
       const prefix = source.route.slice(0, slice.start.segmentIndex + 1)
       const suffix = source.route.slice(slice.end.segmentIndex + 1)
       const startWidth = Math.max(
-        source.route[slice.start.segmentIndex]!.traceThickness ?? source.traceThickness,
-        source.route[slice.start.segmentIndex + 1]!.traceThickness ?? source.traceThickness,
+        source.route[slice.start.segmentIndex]!.traceThickness ??
+          source.traceThickness,
+        source.route[slice.start.segmentIndex + 1]!.traceThickness ??
+          source.traceThickness,
       )
       const endWidth = Math.max(
-        source.route[slice.end.segmentIndex]!.traceThickness ?? source.traceThickness,
-        source.route[slice.end.segmentIndex + 1]!.traceThickness ?? source.traceThickness,
+        source.route[slice.end.segmentIndex]!.traceThickness ??
+          source.traceThickness,
+        source.route[slice.end.segmentIndex + 1]!.traceThickness ??
+          source.traceThickness,
       )
       if (!prefix.length || !pointsAreEqual(prefix.at(-1)!, slice.start.point))
         prefix.push({ ...slice.start.point, traceThickness: startWidth })
@@ -337,10 +347,13 @@ export const createRegionalFallbackProblem = (
         suffix.unshift({ ...slice.end.point, traceThickness: endWidth })
       for (const points of [prefix, suffix]) {
         if (points.length < 2) continue
-        fixedObstacleRoutes.push({ ...source, route: points, vias: getViasFromRoutePoints(points) })
+        fixedObstacleRoutes.push({
+          ...source,
+          route: points,
+          vias: getViasFromRoutePoints(points),
+        })
       }
     }
-
   }
 
   return {
@@ -374,8 +387,11 @@ const orientReplacementPoints = (
   }
 
   // A pure barrel's anchors share XY; their layers determine orientation.
-  if (pointsAreEqual(last, section.start.point) &&
-    pointsAreEqual(first, section.end.point)) return [...points].reverse()
+  if (
+    pointsAreEqual(last, section.start.point) &&
+    pointsAreEqual(first, section.end.point)
+  )
+    return [...points].reverse()
 
   const forwardDistance =
     Math.hypot(
@@ -450,17 +466,27 @@ export const spliceFixedRouteSectionWithMutationMask = ({
   }
   const firstSourceRoute = section.sourceRoutes[0]!
   const lastSourceRoute = section.sourceRoutes.at(-1)!
-  const defaultTraceThickness = Math.max(...section.sourceRoutes.map((route) => route.traceThickness))
+  const defaultTraceThickness = Math.max(
+    ...section.sourceRoutes.map((route) => route.traceThickness),
+  )
   const withWidth = (point: RoutePoint, traceThickness: number): RoutePoint => {
-    if (point.traceThickness !== undefined || traceThickness === defaultTraceThickness) {
+    if (
+      point.traceThickness !== undefined ||
+      traceThickness === defaultTraceThickness
+    ) {
       return point
     }
     return { ...point, traceThickness }
   }
-  const replacementPoints = orientReplacementPoints(replacement, section)
-    .map((point) => withWidth(point, replacement.traceThickness))
-  const firstSourcePoints = firstSourceRoute.route.map((point) => withWidth(point, firstSourceRoute.traceThickness))
-  const lastSourcePoints = lastSourceRoute.route.map((point) => withWidth(point, lastSourceRoute.traceThickness))
+  const replacementPoints = orientReplacementPoints(replacement, section).map(
+    (point) => withWidth(point, replacement.traceThickness),
+  )
+  const firstSourcePoints = firstSourceRoute.route.map((point) =>
+    withWidth(point, firstSourceRoute.traceThickness),
+  )
+  const lastSourcePoints = lastSourceRoute.route.map((point) =>
+    withWidth(point, lastSourceRoute.traceThickness),
+  )
   const route: RoutePoint[] = []
   const mutatedSegments: boolean[] = []
 
@@ -484,7 +510,13 @@ export const spliceFixedRouteSectionWithMutationMask = ({
       return
     }
     const sameXY = previousPoint.x === point.x && previousPoint.y === point.y
-    if (sameXY && previousPoint.z === point.z && (previousPoint.traceThickness ?? defaultTraceThickness) === (point.traceThickness ?? defaultTraceThickness)) return
+    if (
+      sameXY &&
+      previousPoint.z === point.z &&
+      (previousPoint.traceThickness ?? defaultTraceThickness) ===
+        (point.traceThickness ?? defaultTraceThickness)
+    )
+      return
     if (previousPoint.z !== point.z && !sameXY) {
       const impliedTransitionPoint = { ...point, z: previousPoint.z }
       route.push(impliedTransitionPoint)
@@ -506,10 +538,15 @@ export const spliceFixedRouteSectionWithMutationMask = ({
     )
   }
   appendPoint(
-    withWidth(section.start.point, Math.max(
-      firstSourceRoute.route[section.start.segmentIndex]!.traceThickness ?? firstSourceRoute.traceThickness,
-      firstSourceRoute.route[section.start.segmentIndex + 1]!.traceThickness ?? firstSourceRoute.traceThickness,
-    )),
+    withWidth(
+      section.start.point,
+      Math.max(
+        firstSourceRoute.route[section.start.segmentIndex]!.traceThickness ??
+          firstSourceRoute.traceThickness,
+        firstSourceRoute.route[section.start.segmentIndex + 1]!
+          .traceThickness ?? firstSourceRoute.traceThickness,
+      ),
+    ),
     getSourceSegmentMutation(firstSourceRoute, section.start.segmentIndex),
   )
   const segmentCountBeforeReplacement = mutatedSegments.length
@@ -518,10 +555,16 @@ export const spliceFixedRouteSectionWithMutationMask = ({
     appendPoint(replacementPoint, replacementIsMutated)
   }
   appendPoint(replacementPoints.at(-1)!, replacementIsMutated)
-  appendPoint(withWidth(section.end.point, Math.max(
-    lastSourceRoute.route[section.end.segmentIndex]!.traceThickness ?? lastSourceRoute.traceThickness,
-    lastSourceRoute.route[section.end.segmentIndex + 1]!.traceThickness ?? lastSourceRoute.traceThickness,
-  )),
+  appendPoint(
+    withWidth(
+      section.end.point,
+      Math.max(
+        lastSourceRoute.route[section.end.segmentIndex]!.traceThickness ??
+          lastSourceRoute.traceThickness,
+        lastSourceRoute.route[section.end.segmentIndex + 1]!.traceThickness ??
+          lastSourceRoute.traceThickness,
+      ),
+    ),
     getSourceSegmentMutation(lastSourceRoute, section.end.segmentIndex),
   )
   const replacementProducedSegment =

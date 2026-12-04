@@ -11,7 +11,10 @@ import {
   convertPreloadedTraceToHdRoutes,
   type PreloadedHighDensityRoute,
 } from "./convertPreloadedTraceToHdRoutes"
-import { arePipeline9RoutesOnSameNet, getPipeline9RouteCopperGeometry } from "./pipeline9FixedRouteCopper"
+import {
+  arePipeline9RoutesOnSameNet,
+  getPipeline9RouteCopperGeometry,
+} from "./pipeline9FixedRouteCopper"
 import { isObstacleConnectedToRoute } from "lib/solvers/TraceWidthSolver/isObstacleConnectedToRoute"
 
 type Point = { x: number; y: number }
@@ -30,7 +33,13 @@ export type PreloadedCopperInput = {
   traceWidth: number
   viaDiameter: number
 }
-type CopperSegment = { start: Point; end: Point; z: number; connectionName?: string; rootConnectionName?: string }
+type CopperSegment = {
+  start: Point
+  end: Point
+  z: number
+  connectionName?: string
+  rootConnectionName?: string
+}
 type CopperLookupContext = {
   index?: FlatbushIndex<CopperPrimitive>
   connMap: ConnectivityMap
@@ -117,12 +126,13 @@ function getCopperBlockers(
 ): PreloadedHighDensityRoute[] {
   let radius = traceWidth / 2
   if (includeClearance !== false) radius += clearance
-  const nearbyCopper = index?.search(
-    point.x - radius,
-    point.y - radius,
-    point.x + radius,
-    point.y + radius,
-  ) ?? []
+  const nearbyCopper =
+    index?.search(
+      point.x - radius,
+      point.y - radius,
+      point.x + radius,
+      point.y + radius,
+    ) ?? []
   const blockers: PreloadedHighDensityRoute[] = []
   for (const primitive of nearbyCopper) {
     const isOnLayer = point.z >= primitive.minZ && point.z <= primitive.maxZ
@@ -139,20 +149,39 @@ function getCopperBlockers(
 
 function getClearCopperSpans(
   segment: CopperSegment,
-  { index, padIndex, layerCount, traceWidth, clearance, connMap, activeNets }: CopperLookupContext,
+  {
+    index,
+    padIndex,
+    layerCount,
+    traceWidth,
+    clearance,
+    connMap,
+    activeNets,
+  }: CopperLookupContext,
 ): Array<[number, number]> {
   const { start, end, z } = segment
   const radius = traceWidth / 2 + clearance
-  const nearbyCopper = index?.search(
-    Math.min(start.x, end.x) - radius,
-    Math.min(start.y, end.y) - radius,
-    Math.max(start.x, end.x) + radius,
-    Math.max(start.y, end.y) + radius,
-  ) ?? []
+  const nearbyCopper =
+    index?.search(
+      Math.min(start.x, end.x) - radius,
+      Math.min(start.y, end.y) - radius,
+      Math.max(start.x, end.x) + radius,
+      Math.max(start.y, end.y) + radius,
+    ) ?? []
   const intervals: Array<[number, number]> = []
   for (const primitive of nearbyCopper) {
     if (!primitive.route.isFixed) continue
-    if (segment.connectionName && arePipeline9RoutesOnSameNet({ left: { ...segment, connectionName: segment.connectionName }, right: primitive.route }, connMap)) continue
+    if (
+      segment.connectionName &&
+      arePipeline9RoutesOnSameNet(
+        {
+          left: { ...segment, connectionName: segment.connectionName },
+          right: primitive.route,
+        },
+        connMap,
+      )
+    )
+      continue
     if (z < primitive.minZ || z > primitive.maxZ) continue
     const interval = getSegmentCapsuleInterval({
       start,
@@ -166,19 +195,40 @@ function getClearCopperSpans(
   if (padIndex) {
     const layer = mapZToLayerName(z, layerCount)
     const pads = padIndex.search(
-      Math.min(start.x, end.x) - radius, Math.min(start.y, end.y) - radius,
-      Math.max(start.x, end.x) + radius, Math.max(start.y, end.y) + radius,
+      Math.min(start.x, end.x) - radius,
+      Math.min(start.y, end.y) - radius,
+      Math.max(start.x, end.x) + radius,
+      Math.max(start.y, end.y) + radius,
     )
     for (const obstacle of pads) {
       // Unassigned portals retain the native-pad policy. Saved copper already
       // has an exact capsule index above; mesh approximation boxes are not pads.
-      if (!segment.connectionName && !obstacle.circuitJsonMetadata?.pcb_smtpad_id &&
-        !obstacle.circuitJsonMetadata?.pcb_plated_hole_id) continue
-      if (!obstacle.isNonPlatedHole && !obstacle.layers.includes(layer)) continue
-      if (segment.connectionName
-        ? isObstacleConnectedToRoute(obstacle, { ...segment, connectionName: segment.connectionName }, connMap)
-        : obstacle.connectedTo.some((id) => activeNets.has(connMap.getNetConnectedToId(id) ?? id))) continue
-      const interval = getSegmentObstacleClearanceInterval({ start, end, obstacle, margin: radius })
+      if (
+        !segment.connectionName &&
+        !obstacle.circuitJsonMetadata?.pcb_smtpad_id &&
+        !obstacle.circuitJsonMetadata?.pcb_plated_hole_id
+      )
+        continue
+      if (!obstacle.isNonPlatedHole && !obstacle.layers.includes(layer))
+        continue
+      if (
+        segment.connectionName
+          ? isObstacleConnectedToRoute(
+              obstacle,
+              { ...segment, connectionName: segment.connectionName },
+              connMap,
+            )
+          : obstacle.connectedTo.some((id) =>
+              activeNets.has(connMap.getNetConnectedToId(id) ?? id),
+            )
+      )
+        continue
+      const interval = getSegmentObstacleClearanceInterval({
+        start,
+        end,
+        obstacle,
+        margin: radius,
+      })
       if (interval) intervals.push(interval)
     }
   }
@@ -203,8 +253,8 @@ export function createPreloadedCopperLookup(
     input.srj.defaultObstacleMargin ??
     RELAXED_DRC_OPTIONS.traceClearance
   const activeNets = new Set(
-    input.srj.connections.map(({ name }) =>
-      input.connMap.getNetConnectedToId(name) ?? name,
+    input.srj.connections.map(
+      ({ name }) => input.connMap.getNetConnectedToId(name) ?? name,
     ),
   )
   const pads = input.srj.obstacles

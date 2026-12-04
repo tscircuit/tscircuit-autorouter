@@ -157,15 +157,20 @@ export class Pipeline9RegionalFallbackSolver extends BaseSolver {
   forceImproveSolver?: RegionalForceImproveSolver
   repairSolver?: Pipeline4HighDensityRepairSolver
   private validatedRoutes?: HighDensityRoute[]
-  private readonly validateBoardRoutes: ReturnType<typeof createIntraNodeRouteValidator>
+  private readonly validateBoardRoutes: ReturnType<
+    typeof createIntraNodeRouteValidator
+  >
 
   constructor(params: Pipeline9RegionalFallbackSolverParams) {
     super()
     this.params = params
     this.validateBoardRoutes = createIntraNodeRouteValidator({
       reservedTerminals: params.reservedTerminals,
-      fixedHdRoutes: [], obstacles: params.boardObstacles, connMap: params.connMap,
-      layerCount: params.layerCount, clearance: params.obstacleMargin,
+      fixedHdRoutes: [],
+      obstacles: params.boardObstacles,
+      connMap: params.connMap,
+      layerCount: params.layerCount,
+      clearance: params.obstacleMargin,
       allowViaInPad: params.allowViaInPad,
       allowBlindAndBuriedVias: params.allowBlindAndBuriedVias,
     })
@@ -206,8 +211,14 @@ export class Pipeline9RegionalFallbackSolver extends BaseSolver {
   }
 
   private validateCandidateRoutes(routes: HighDensityRoute[]): boolean {
-    if (this.params.preservePhysicalGeometry && !this.validateBoardRoutes(routes)) return false
-    const replacementNames = new Set(routes.map((route) => route.connectionName))
+    if (
+      this.params.preservePhysicalGeometry &&
+      !this.validateBoardRoutes(routes)
+    )
+      return false
+    const replacementNames = new Set(
+      routes.map((route) => route.connectionName),
+    )
     const retainedRoutes = [
       ...(this.params.immutableHdRoutes ?? []),
       ...(this.params.movablePreloadedRouteSections ?? [])

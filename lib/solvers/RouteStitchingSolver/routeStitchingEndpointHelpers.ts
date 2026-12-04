@@ -36,8 +36,11 @@ export function getTerminalPointOnRoutedLayer(params: {
         const next = route.route[index + direction]
         if (!next) break
         const edgeStart = direction === 1 ? point : next
-        if (point.z === next.z && distance(point, next) > 1e-9 &&
-          edgeStart.toNextSegmentType !== "through_obstacle") {
+        if (
+          point.z === next.z &&
+          distance(point, next) > 1e-9 &&
+          edgeStart.toNextSegmentType !== "through_obstacle"
+        ) {
           if (layers.includes(point.z)) endpoints.push(point)
           break
         }
@@ -45,11 +48,15 @@ export function getTerminalPointOnRoutedLayer(params: {
       }
     }
   }
-  endpoints.sort((a, b) =>
-    distance(a, params.point) - distance(b, params.point) || comparePoints(a, b),
+  endpoints.sort(
+    (a, b) =>
+      distance(a, params.point) - distance(b, params.point) ||
+      comparePoints(a, b),
   )
   if (!endpoints[0]) {
-    throw new Error("Route stitching has no endpoint on a terminal's permitted layers")
+    throw new Error(
+      "Route stitching has no endpoint on a terminal's permitted layers",
+    )
   }
   return { ...params.point, z: endpoints[0].z }
 }

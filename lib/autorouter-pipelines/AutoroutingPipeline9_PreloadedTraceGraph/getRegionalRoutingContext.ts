@@ -1,6 +1,9 @@
 import { buildMinimumSpanningTree } from "lib/solvers/NetToPointPairsSolver/buildMinimumSpanningTree"
 import type { ReservedRoutingTerminal } from "lib/solvers/HyperHighDensitySolver/createIntraNodeSegmentValidator"
-import type { NodeWithPortPoints, PortPoint } from "lib/types/high-density-types"
+import type {
+  NodeWithPortPoints,
+  PortPoint,
+} from "lib/types/high-density-types"
 import { getConnectionPortPointPairs } from "lib/utils/getConnectionPortPointPairs"
 
 type RegionalRoutingContext = {
@@ -10,7 +13,11 @@ type RegionalRoutingContext = {
   reservedTerminals: readonly ReservedRoutingTerminal[]
 }
 
-type PlannedVertex = { point: PortPoint; neighbors: Set<string>; connectionNames: Set<string> }
+type PlannedVertex = {
+  point: PortPoint
+  neighbors: Set<string>
+  connectionNames: Set<string>
+}
 
 /**
  * Board-world mm (+X right, +Y up). Join the planned paths incident to an
@@ -37,17 +44,25 @@ export function getRegionalRoutingContext({
     maxY: routingNode.center.y + routingNode.height / 2,
   }
   const allNodes = [...plannedNodes]
-  const nodes = allNodes.filter((planned) =>
-    planned.capacityMeshNodeId === node.capacityMeshNodeId ||
-    requiredNodeIds.has(planned.capacityMeshNodeId) ||
-    planned.portPoints.some((point) =>
-      point.x > bounds.minX + 1e-9 && point.x < bounds.maxX - 1e-9 &&
-      point.y > bounds.minY + 1e-9 && point.y < bounds.maxY - 1e-9,
-    ),
+  const nodes = allNodes.filter(
+    (planned) =>
+      planned.capacityMeshNodeId === node.capacityMeshNodeId ||
+      requiredNodeIds.has(planned.capacityMeshNodeId) ||
+      planned.portPoints.some(
+        (point) =>
+          point.x > bounds.minX + 1e-9 &&
+          point.x < bounds.maxX - 1e-9 &&
+          point.y > bounds.minY + 1e-9 &&
+          point.y < bounds.maxY - 1e-9,
+      ),
   )
-  if (nodes.length < 2) return {
-    nodes: [node], plannedNode: node, routingNode, reservedTerminals,
-  }
+  if (nodes.length < 2)
+    return {
+      nodes: [node],
+      plannedNode: node,
+      routingNode,
+      reservedTerminals,
+    }
 
   const graph = new Map<string, PlannedVertex>()
   for (const planned of nodes) {
@@ -57,14 +72,19 @@ export function getRegionalRoutingContext({
       points.push(point)
       connections.set(point.connectionName, points)
     }
-    const segments = planned.portPointsInPairs ?? [...connections.values()]
-      .flatMap(points => getConnectionPortPointPairs(points))
+    const segments =
+      planned.portPointsInPairs ??
+      [...connections.values()].flatMap((points) =>
+        getConnectionPortPointPairs(points),
+      )
     for (const [start, end] of segments) {
       const keys: string[] = []
       for (const point of [start, end]) {
         const key = `${point.rootConnectionName ?? point.connectionName}|${point.x.toFixed(9)},${point.y.toFixed(9)},${point.z}`
         const vertex = graph.get(key) ?? {
-          point, neighbors: new Set<string>(), connectionNames: new Set<string>(),
+          point,
+          neighbors: new Set<string>(),
+          connectionNames: new Set<string>(),
         }
         if (point.pcb_port_id) vertex.point = point
         vertex.connectionNames.add(point.connectionName)
@@ -76,15 +96,20 @@ export function getRegionalRoutingContext({
     }
   }
   const retainedKeys = new Set<string>()
-  const selectedIds = new Set(nodes.map(planned => planned.capacityMeshNodeId))
+  const selectedIds = new Set(
+    nodes.map((planned) => planned.capacityMeshNodeId),
+  )
   for (const planned of allNodes) {
     if (selectedIds.has(planned.capacityMeshNodeId)) continue
     for (const point of planned.portPoints) {
-      retainedKeys.add(`${point.rootConnectionName ?? point.connectionName}|${point.x.toFixed(9)},${point.y.toFixed(9)},${point.z}`)
+      retainedKeys.add(
+        `${point.rootConnectionName ?? point.connectionName}|${point.x.toFixed(9)},${point.y.toFixed(9)},${point.z}`,
+      )
     }
   }
   for (const [key, vertex] of graph) {
-    if (vertex.neighbors.size <= 1 || vertex.point.pcb_port_id) retainedKeys.add(key)
+    if (vertex.neighbors.size <= 1 || vertex.point.pcb_port_id)
+      retainedKeys.add(key)
   }
 
   // Internal junctions and the original MST edges are routing choices. Each
@@ -104,7 +129,8 @@ export function getRegionalRoutingContext({
       const vertex = graph.get(key)!
       if (retainedKeys.has(key)) anchors.push(vertex.point)
       for (const name of vertex.connectionNames) names.add(name)
-      for (const next of vertex.neighbors) if (!visited.has(next)) pending.push(next)
+      for (const next of vertex.neighbors)
+        if (!visited.has(next)) pending.push(next)
     }
     const byPosition = new Map<string, PortPoint[]>()
     for (const point of anchors) {
@@ -113,9 +139,10 @@ export function getRegionalRoutingContext({
       points.push(point)
       byPosition.set(key, points)
     }
-    const representatives = [...byPosition.values()].map(points => points[0]!)
-    const edges: [PortPoint, PortPoint][] = buildMinimumSpanningTree(representatives)
-      .map(edge => [edge.from, edge.to])
+    const representatives = [...byPosition.values()].map((points) => points[0]!)
+    const edges: [PortPoint, PortPoint][] = buildMinimumSpanningTree(
+      representatives,
+    ).map((edge) => [edge.from, edge.to])
     // The existing XY tree deliberately treats coincident points as one.
     // Retain their real layer anchors with explicit layer-transition pairs.
     for (const points of byPosition.values()) {
@@ -123,14 +150,29 @@ export function getRegionalRoutingContext({
     }
     const connectionNames = [...names]
     for (const [edgeIndex, [start, end]] of edges.entries()) {
-      const connectionName = connectionNames[edgeIndex % connectionNames.length]!
-      const startId = start.portPointId ?? `regional:${node.capacityMeshNodeId}:${pairs.length}:start`
-      const endId = end.portPointId ?? `regional:${node.capacityMeshNodeId}:${pairs.length}:end`
+      const connectionName =
+        connectionNames[edgeIndex % connectionNames.length]!
+      const startId =
+        start.portPointId ??
+        `regional:${node.capacityMeshNodeId}:${pairs.length}:start`
+      const endId =
+        end.portPointId ??
+        `regional:${node.capacityMeshNodeId}:${pairs.length}:end`
       pairs.push([
-        { ...start, connectionName, portPointId: startId,
-          prevPortPointId: undefined, nextPortPointId: endId },
-        { ...end, connectionName, portPointId: endId,
-          prevPortPointId: startId, nextPortPointId: undefined },
+        {
+          ...start,
+          connectionName,
+          portPointId: startId,
+          prevPortPointId: undefined,
+          nextPortPointId: endId,
+        },
+        {
+          ...end,
+          connectionName,
+          portPointId: endId,
+          prevPortPointId: startId,
+          nextPortPointId: undefined,
+        },
       ])
     }
   }
@@ -145,18 +187,28 @@ export function getRegionalRoutingContext({
   }
   const plannedNode = {
     ...routingNode,
-    center: { x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2 },
+    center: {
+      x: (bounds.minX + bounds.maxX) / 2,
+      y: (bounds.minY + bounds.maxY) / 2,
+    },
     width: bounds.maxX - bounds.minX,
     height: bounds.maxY - bounds.minY,
     portPoints: ports,
     portPointsInPairs: pairs,
   }
   const cutKeys = new Set(cuts.map((point) => point.portPointId))
-  const cutPairs = routingNode.portPointsInPairs?.filter(([point]) => cutKeys.has(point.portPointId)) ?? []
+  const cutPairs =
+    routingNode.portPointsInPairs?.filter(([point]) =>
+      cutKeys.has(point.portPointId),
+    ) ?? []
   return {
     nodes,
     plannedNode,
-    routingNode: { ...plannedNode, portPoints: [...ports, ...cuts], portPointsInPairs: [...pairs, ...cutPairs] },
+    routingNode: {
+      ...plannedNode,
+      portPoints: [...ports, ...cuts],
+      portPointsInPairs: [...pairs, ...cutPairs],
+    },
     reservedTerminals: reservedTerminals.filter((point) => {
       const key = `${point.rootConnectionName ?? point.connectionName}|${point.x.toFixed(9)},${point.y.toFixed(9)},${point.z}`
       return !graph.has(key) || retainedKeys.has(key)

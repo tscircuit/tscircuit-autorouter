@@ -23,17 +23,25 @@ export function getPreloadedViaBridges({
     const net = connMap.getNetConnectedToId(route.connectionName)
     if (net !== undefined) return net
     if (route.rootConnectionName !== undefined) {
-      return connMap.getNetConnectedToId(route.rootConnectionName) ??
+      return (
+        connMap.getNetConnectedToId(route.rootConnectionName) ??
         route.rootConnectionName
+      )
     }
     return route.connectionName
   }
-  const endpointsByNet = new Map<string, Array<{ route: Route; point: Route["route"][number] }>>()
+  const endpointsByNet = new Map<
+    string,
+    Array<{ route: Route; point: Route["route"][number] }>
+  >()
   for (const route of hdRoutes) {
     if (route.route.length < 2) continue
     const net = netForRoute(route)
     const endpoints = endpointsByNet.get(net) ?? []
-    endpoints.push({ route, point: route.route[0]! }, { route, point: route.route.at(-1)! })
+    endpoints.push(
+      { route, point: route.route[0]! },
+      { route, point: route.route.at(-1)! },
+    )
     endpointsByNet.set(net, endpoints)
   }
   const bridges: Route[] = []
@@ -41,11 +49,18 @@ export function getPreloadedViaBridges({
   for (const fixed of otherHdRoutes) {
     const endpoints = endpointsByNet.get(netForRoute(fixed))
     if (!endpoints) continue
-    for (const via of getPipeline9RouteCopperGeometry(fixed, { layerCount, allowBlindAndBuriedVias }).viaSpans) {
+    for (const via of getPipeline9RouteCopperGeometry(fixed, {
+      layerCount,
+      allowBlindAndBuriedVias,
+    }).viaSpans) {
       const routesByConnection = new Map<string, Route>()
       for (const { route, point } of endpoints) {
-        if (point.z < via.minZ || point.z > via.maxZ ||
-          Math.hypot(point.x - via.center.x, point.y - via.center.y) > 1e-6) continue
+        if (
+          point.z < via.minZ ||
+          point.z > via.maxZ ||
+          Math.hypot(point.x - via.center.x, point.y - via.center.y) > 1e-6
+        )
+          continue
         routesByConnection.set(route.connectionName, route)
       }
       for (const route of routesByConnection.values()) {
@@ -60,7 +75,11 @@ export function getPreloadedViaBridges({
             traceThickness: route.traceThickness,
             viaDiameter: via.diameter,
             route: [
-              { ...via.center, z: fromZ, toNextSegmentType: "through_obstacle" },
+              {
+                ...via.center,
+                z: fromZ,
+                toNextSegmentType: "through_obstacle",
+              },
               { ...via.center, z: toZ },
             ],
             vias: [],

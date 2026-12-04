@@ -41,7 +41,9 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
       originalSharedEdgeSegments.map((segment) => [segment.edgeId, segment]),
     )
     if (srj.traces?.some((trace) => trace.isFixed)) {
-      const retainedEdgeIds = new Set(sharedEdgeSegments.map((segment) => segment.edgeId))
+      const retainedEdgeIds = new Set(
+        sharedEdgeSegments.map((segment) => segment.edgeId),
+      )
       for (const segment of originalSharedEdgeSegments) {
         if (retainedEdgeIds.has(segment.edgeId)) continue
         // Pad-only pruning has not considered the saved copper's clear gaps.

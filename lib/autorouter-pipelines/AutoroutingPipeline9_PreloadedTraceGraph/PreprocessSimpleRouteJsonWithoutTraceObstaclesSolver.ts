@@ -26,12 +26,13 @@ export class PreprocessSimpleRouteJsonWithoutTraceObstaclesSolver extends Prepro
     }
     const { traces, ...inputSrjWithoutTraces } = this.inputSrj
     const srjWithBoardValidObstacleLayers =
-      createSrjWithBoardValidObstacleLayers(
-        {
-          ...inputSrjWithoutTraces,
-          obstacles: [...inputSrjWithoutTraces.obstacles, ...getFixedCopperObstacles(this.inputSrj)],
-        } as SimpleRouteJson,
-      )
+      createSrjWithBoardValidObstacleLayers({
+        ...inputSrjWithoutTraces,
+        obstacles: [
+          ...inputSrjWithoutTraces.obstacles,
+          ...getFixedCopperObstacles(this.inputSrj),
+        ],
+      } as SimpleRouteJson)
     const srjWithApproximatingRects = addApproximatingRectsToSrj(
       filterObstaclesOutsideBoard(srjWithBoardValidObstacleLayers),
     )

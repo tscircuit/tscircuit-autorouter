@@ -62,15 +62,29 @@ const appendConnectedRoute = (
 
   const previousEnd = combinedPoints.at(-1)!
   if (route.route[0] && pointsAreEqual(previousEnd, route.route[0])) {
-    combinedPoints.push(...points.slice(
-      (previousEnd.traceThickness ?? defaultTraceThickness) === (points[0]!.traceThickness ?? defaultTraceThickness) && !points[0]!.toNextSegmentType ? 1 : 0,
-    ))
+    combinedPoints.push(
+      ...points.slice(
+        (previousEnd.traceThickness ?? defaultTraceThickness) ===
+          (points[0]!.traceThickness ?? defaultTraceThickness) &&
+          !points[0]!.toNextSegmentType
+          ? 1
+          : 0,
+      ),
+    )
     return
   }
   if (route.route.at(-1) && pointsAreEqual(previousEnd, route.route.at(-1)!)) {
-    combinedPoints.push(...points.slice(0,
-      (previousEnd.traceThickness ?? defaultTraceThickness) === (points.at(-1)!.traceThickness ?? defaultTraceThickness) ? -1 : undefined,
-    ).reverse())
+    combinedPoints.push(
+      ...points
+        .slice(
+          0,
+          (previousEnd.traceThickness ?? defaultTraceThickness) ===
+            (points.at(-1)!.traceThickness ?? defaultTraceThickness)
+            ? -1
+            : undefined,
+        )
+        .reverse(),
+    )
     return
   }
 
@@ -122,7 +136,8 @@ const convertUpdatedTraceRoutes = ({
     )
   }
   const combinedPoints: HighDensityRoute["route"] = []
-  const traceThickness = getMaximumOriginalTraceThickness(trace) ??
+  const traceThickness =
+    getMaximumOriginalTraceThickness(trace) ??
     Math.max(...updatedTraceRoutes.map((route) => route.traceThickness))
   let viaDiameter = 0
   let rootConnectionName: string | undefined

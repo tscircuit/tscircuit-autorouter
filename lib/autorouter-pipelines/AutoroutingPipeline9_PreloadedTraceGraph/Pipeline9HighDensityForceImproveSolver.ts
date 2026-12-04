@@ -22,7 +22,9 @@ type ForceImproveConstructorParams = ReturnType<
 type ViaClearanceViolationKey = string
 
 export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImproveSolver {
-  private readonly validateBoardRoutes?: ReturnType<typeof createIntraNodeRouteValidator>
+  private readonly validateBoardRoutes?: ReturnType<
+    typeof createIntraNodeRouteValidator
+  >
   private asyncRunning = false
   private completedSample?: Pipeline9HighDensityForceImproveSampleOutput
   private readonly inputSrj: SimpleRouteJson
@@ -40,7 +42,10 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
         obstacles: params.inputSrj.obstacles,
         connMap: getConnectivityMapFromSimpleRouteJson(params.inputSrj),
         layerCount: params.inputSrj.layerCount,
-        clearance: params.inputSrj.minTraceToPadEdgeClearance ?? params.inputSrj.defaultObstacleMargin ?? 0.1,
+        clearance:
+          params.inputSrj.minTraceToPadEdgeClearance ??
+          params.inputSrj.defaultObstacleMargin ??
+          0.1,
         allowViaInPad: params.inputSrj.allowViaInPad,
         allowBlindAndBuriedVias: params.inputSrj.allowBlindAndBuriedVias,
       })
@@ -92,7 +97,8 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
   }
 
   private validateImprovedSample(routeIndexes: number[]): void {
-    if (!this.validateBoardRoutes && this.fixedViaObstacleIndexes.size === 0) return
+    if (!this.validateBoardRoutes && this.fixedViaObstacleIndexes.size === 0)
+      return
     const originalRoutes = routeIndexes.map(
       (routeIndex) => this.originalHdRoutes[routeIndex],
     )
@@ -113,14 +119,13 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
     )
     const worsensViaClearance = this.validateBoardRoutes
       ? !this.validateBoardRoutes(candidateRoutes)
-      : this.evaluateFixedObstacles(
-      candidateRoutes,
-    ).some(
-      (violation) =>
-        violation.kind === "via" &&
-        this.fixedViaObstacleIndexes.has(violation.obstacleIndex) &&
-        violation.severity > (originalSeverityByKey.get(violation.key) ?? 0),
-    )
+      : this.evaluateFixedObstacles(candidateRoutes).some(
+          (violation) =>
+            violation.kind === "via" &&
+            this.fixedViaObstacleIndexes.has(violation.obstacleIndex) &&
+            violation.severity >
+              (originalSeverityByKey.get(violation.key) ?? 0),
+        )
     if (!worsensViaClearance) return
     // A node's routes move together; accepting only some can introduce peer shorts.
     for (const routeIndex of routeIndexes) {

@@ -883,7 +883,10 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
     // and obstacle connectivity remain fixed throughout this solver's lifetime.
     const exportObstacles = [
       ...params.obstacles,
-      ...getFixedCopperObstacles({ ...params.originalSrj, traces: params.updatedPreloadedTraces }),
+      ...getFixedCopperObstacles({
+        ...params.originalSrj,
+        traces: params.updatedPreloadedTraces,
+      }),
     ]
     const convertNewRoutes = createHdRoutesToSimplifiedPcbTracesConverter({
       connections: params.newConnections,

@@ -136,12 +136,11 @@ export class MultipleHighDensityRouteStitchSolver3 extends BaseSolver {
     }
     const currentRouteSet = new Set(params.hdRoutes)
     // Routing stages may use different aliases for the same electrical net.
-    const sameRootRoutes = params.allHdRoutes.filter(
-      (route) =>
-        params.connMap.areIdsConnected(
-          route.connectionName,
-          params.connectionName,
-        ),
+    const sameRootRoutes = params.allHdRoutes.filter((route) =>
+      params.connMap.areIdsConnected(
+        route.connectionName,
+        params.connectionName,
+      ),
     )
 
     if (sameRootRoutes.every((route) => currentRouteSet.has(route))) {

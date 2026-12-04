@@ -134,7 +134,10 @@ export const getIntraNodeCrossingsUsingCircle = (node: NodeWithPortPoints) => {
 
   const netByConnection = new Map<string, string>()
   for (const pp of node.portPoints) {
-    netByConnection.set(pp.connectionName, pp.rootConnectionName ?? pp.connectionName)
+    netByConnection.set(
+      pp.connectionName,
+      pp.rootConnectionName ?? pp.connectionName,
+    )
     const points = connectionPointsMap.get(pp.connectionName) ?? []
     // Avoid duplicate points
     if (!points.some((p) => p.x === pp.x && p.y === pp.y && p.z === pp.z)) {

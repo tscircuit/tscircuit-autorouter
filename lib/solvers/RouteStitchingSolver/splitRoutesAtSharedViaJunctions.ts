@@ -31,12 +31,17 @@ export function splitRoutesAtSharedViaJunctions({
   connMap: ConnectivityMap
 }): HighDensityIntraNodeRoute[] {
   const occurrences = new Map<Point3Key, PointOccurrence[]>()
-  const viaKeys = hdRoutes.map((route) => new Set(route.vias.map(getXyPointKey)))
+  const viaKeys = hdRoutes.map(
+    (route) => new Set(route.vias.map(getXyPointKey)),
+  )
   for (const [routeIndex, route] of hdRoutes.entries()) {
     for (const point of route.route) {
       const key = getPoint3Key(point)
       const entries = occurrences.get(key)
-      const occurrence = { routeIndex, isVia: viaKeys[routeIndex]!.has(getXyPointKey(point)) }
+      const occurrence = {
+        routeIndex,
+        isVia: viaKeys[routeIndex]!.has(getXyPointKey(point)),
+      }
       if (entries) entries.push(occurrence)
       else occurrences.set(key, [occurrence])
     }
@@ -48,11 +53,18 @@ export function splitRoutesAtSharedViaJunctions({
       const point = route.route[index]!
       const entries = occurrences.get(getPoint3Key(point))!
       const isVia = viaKeys[routeIndex]!.has(getXyPointKey(point))
-      if (entries.some((entry) =>
-        entry.routeIndex !== routeIndex &&
-        (isVia || entry.isVia) &&
-        connMap.areIdsConnected(route.connectionName, hdRoutes[entry.routeIndex]!.connectionName),
-      )) cuts.push(index)
+      if (
+        entries.some(
+          (entry) =>
+            entry.routeIndex !== routeIndex &&
+            (isVia || entry.isVia) &&
+            connMap.areIdsConnected(
+              route.connectionName,
+              hdRoutes[entry.routeIndex]!.connectionName,
+            ),
+        )
+      )
+        cuts.push(index)
     }
     if (cuts.length === 1) return [route]
     cuts.push(route.route.length - 1)
@@ -67,15 +79,22 @@ export function splitRoutesAtSharedViaJunctions({
         route: points,
         vias: getPieceVias(points, route.vias),
         startPcbPortId: start === 0 ? route.startPcbPortId : undefined,
-        endPcbPortId: end === route.route.length - 1 ? route.endPcbPortId : undefined,
-        ...(route.jumpers && { jumpers: route.jumpers.filter((jumper) =>
-          pointKeys.has(getXyPointKey(jumper.start)) && pointKeys.has(getXyPointKey(jumper.end)),
-        ) }),
+        endPcbPortId:
+          end === route.route.length - 1 ? route.endPcbPortId : undefined,
+        ...(route.jumpers && {
+          jumpers: route.jumpers.filter(
+            (jumper) =>
+              pointKeys.has(getXyPointKey(jumper.start)) &&
+              pointKeys.has(getXyPointKey(jumper.end)),
+          ),
+        }),
       })
     }
-    if (route.jumpers?.some((jumper) =>
-      !pieces.some((piece) => piece.jumpers?.includes(jumper)),
-    )) {
+    if (
+      route.jumpers?.some(
+        (jumper) => !pieces.some((piece) => piece.jumpers?.includes(jumper)),
+      )
+    ) {
       throw new Error("A jumper cannot be partitioned at a shared via junction")
     }
     return pieces

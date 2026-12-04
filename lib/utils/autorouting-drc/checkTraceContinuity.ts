@@ -918,7 +918,8 @@ export const checkTraceContinuity = (
     if (
       options.sourceTraceIdsToComplete &&
       !options.sourceTraceIdsToComplete.has(sourceTraceId)
-    ) continue
+    )
+      continue
     if (sourceTrace && expectedPorts.length > 0) {
       if (checkedSourceTraceIds.has(sourceTrace.source_trace_id)) continue
       checkedSourceTraceIds.add(sourceTrace.source_trace_id)

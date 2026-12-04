@@ -151,25 +151,30 @@ export class BgaTopologyGeneratorSolver extends BasePipelineSolver<TopologyGener
       this.unmarkedComponentObstacles.flatMap((obstacle) => obstacle.layers),
     )
     const bounds = this.inputProblem.detectedComponent.bounds
-    return this.inputProblem.inputSrj.traces?.some((trace) =>
-      trace.isFixed && trace.route.some((point, index) => {
-        const previous = trace.route[index - 1]
-        if (
-          point.route_type !== "wire" ||
-          previous?.route_type !== "wire" ||
-          previous.layer !== point.layer ||
-          !surfaceLayers.has(point.layer) ||
-          Math.hypot(point.x - previous.x, point.y - previous.y) < 1e-9
-        ) return false
-        const radius = Math.max(previous.width, point.width) / 2
-        return doBoundsOverlap(bounds, {
-          minX: Math.min(previous.x, point.x) - radius,
-          maxX: Math.max(previous.x, point.x) + radius,
-          minY: Math.min(previous.y, point.y) - radius,
-          maxY: Math.max(previous.y, point.y) + radius,
-        })
-      }),
-    ) === true
+    return (
+      this.inputProblem.inputSrj.traces?.some(
+        (trace) =>
+          trace.isFixed &&
+          trace.route.some((point, index) => {
+            const previous = trace.route[index - 1]
+            if (
+              point.route_type !== "wire" ||
+              previous?.route_type !== "wire" ||
+              previous.layer !== point.layer ||
+              !surfaceLayers.has(point.layer) ||
+              Math.hypot(point.x - previous.x, point.y - previous.y) < 1e-9
+            )
+              return false
+            const radius = Math.max(previous.width, point.width) / 2
+            return doBoundsOverlap(bounds, {
+              minX: Math.min(previous.x, point.x) - radius,
+              maxX: Math.max(previous.x, point.x) + radius,
+              minY: Math.min(previous.y, point.y) - radius,
+              maxY: Math.max(previous.y, point.y) + radius,
+            })
+          }),
+      ) === true
+    )
   }
 
   private findTargetsNeedingViaAccess(): void {
@@ -189,9 +194,9 @@ export class BgaTopologyGeneratorSolver extends BasePipelineSolver<TopologyGener
     // Fixed copper can close a surface exit that is open in the pad-only grid.
     // Retain continuous via space beside targets before reserving that copper.
     if (hasFixedCopper) {
-      this.targetsNeedingViaAccess = this.mergeMeshNodes.getOutput().filter(
-        (node) => node._containsTarget,
-      )
+      this.targetsNeedingViaAccess = this.mergeMeshNodes
+        .getOutput()
+        .filter((node) => node._containsTarget)
       return
     }
     this.targetsNeedingViaAccess = getBgaTargetsNeedingViaAccess({
@@ -231,9 +236,10 @@ export class BgaTopologyGeneratorSolver extends BasePipelineSolver<TopologyGener
           node.availableZ.length === srj.layerCount &&
           node.width > minimumViaRegionDimension &&
           node.height > minimumViaRegionDimension &&
-          (hasFixedCopper || this.targetsNeedingViaAccess.some((target) =>
-            areNodesBordering(node, target),
-          )),
+          (hasFixedCopper ||
+            this.targetsNeedingViaAccess.some((target) =>
+              areNodesBordering(node, target),
+            )),
       )
       .map((node) => ({
         ...node,

@@ -53,7 +53,10 @@ test("a through-via cell keeps its layers when a corner clears the wire or the n
     })
 
   expect(plan(input, new Set(["tangent"]))).toBe(nodes)
-  const [top, bottom, nearTop, nearBottom, clear] = plan(input, new Set(["clearance-only"]))
+  const [top, bottom, nearTop, nearBottom, clear] = plan(
+    input,
+    new Set(["clearance-only"]),
+  )
   expect([top.availableZ, bottom.availableZ]).toEqual([[0], [3]])
   // A 0.55mm cell reaches y=0.275, short of the required 0.3mm
   // via-center distance. Both blocked cells split in the same refinement.

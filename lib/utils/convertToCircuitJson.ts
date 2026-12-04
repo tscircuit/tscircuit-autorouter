@@ -578,7 +578,9 @@ function createSourceTraces(
         }
       }
       const aliasedPcbPortIds = traceNetId
-        ? connMap.netMap[traceNetId]!.filter((reference) => declaredPcbPortIds.has(reference))
+        ? connMap.netMap[traceNetId]!.filter((reference) =>
+            declaredPcbPortIds.has(reference),
+          )
         : []
       if (declaredSourceTraceId === undefined) {
         for (const pcbPortId of aliasedPcbPortIds) {

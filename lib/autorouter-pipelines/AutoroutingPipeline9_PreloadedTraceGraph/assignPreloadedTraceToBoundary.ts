@@ -58,7 +58,8 @@ function getFixedTracePortPoint({
   z,
 }: BoundaryCrossing): SegmentPortPoint | undefined {
   const crossing =
-    primitive.start.x === primitive.end.x && primitive.start.y === primitive.end.y
+    primitive.start.x === primitive.end.x &&
+    primitive.start.y === primitive.end.y
       ? primitive.start
       : getSegmentIntersection(
           primitive.start,

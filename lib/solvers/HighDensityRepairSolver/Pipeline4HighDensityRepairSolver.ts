@@ -399,33 +399,35 @@ export class Pipeline4HighDensityRepairSolver extends BaseSolver {
               .search(bounds.minX, bounds.minY, bounds.maxX, bounds.maxY)
               .filter(({ routeIndex }) => !ownedIndexes.has(routeIndex))
               .map(({ routeIndex }) => repairRoutes[routeIndex]),
-            clearanceObstacles: [...layeredObstacles
-              .filter((obstacle) =>
-                doesRectOverlap(bounds, getObstacleBounds(obstacle)),
-              )
-              .map((obstacle) => ({
-                type: obstacle.type,
-                shape: obstacle.shape,
-                center: obstacle.center,
-                width: obstacle.width,
-                height: obstacle.height,
-                zLayers: obstacle.__zLayers,
-                connectedTo: [
-                  ...new Set(
-                    obstacle.connectedTo.flatMap((id) => {
-                      const net = params.connMap?.getNetConnectedToId(id)
-                      // Imported aliases can name an unrelated canonical net.
-                      return net ? [net] : [id]
-                    }),
-                  ),
-                ],
-              })),
+            clearanceObstacles: [
+              ...layeredObstacles
+                .filter((obstacle) =>
+                  doesRectOverlap(bounds, getObstacleBounds(obstacle)),
+                )
+                .map((obstacle) => ({
+                  type: obstacle.type,
+                  shape: obstacle.shape,
+                  center: obstacle.center,
+                  width: obstacle.width,
+                  height: obstacle.height,
+                  zLayers: obstacle.__zLayers,
+                  connectedTo: [
+                    ...new Set(
+                      obstacle.connectedTo.flatMap((id) => {
+                        const net = params.connMap?.getNetConnectedToId(id)
+                        // Imported aliases can name an unrelated canonical net.
+                        return net ? [net] : [id]
+                      }),
+                    ),
+                  ],
+                })),
               ...(params.reservedTerminals ?? [])
-                .filter((terminal) =>
-                  terminal.x + terminal.traceThickness / 2 >= bounds.minX &&
-                  terminal.x - terminal.traceThickness / 2 <= bounds.maxX &&
-                  terminal.y + terminal.traceThickness / 2 >= bounds.minY &&
-                  terminal.y - terminal.traceThickness / 2 <= bounds.maxY,
+                .filter(
+                  (terminal) =>
+                    terminal.x + terminal.traceThickness / 2 >= bounds.minX &&
+                    terminal.x - terminal.traceThickness / 2 <= bounds.maxX &&
+                    terminal.y + terminal.traceThickness / 2 >= bounds.minY &&
+                    terminal.y - terminal.traceThickness / 2 <= bounds.maxY,
                 )
                 .map((terminal) => ({
                   type: "routing_terminal",
@@ -434,8 +436,13 @@ export class Pipeline4HighDensityRepairSolver extends BaseSolver {
                   width: terminal.traceThickness,
                   height: terminal.traceThickness,
                   zLayers: [terminal.z],
-                  connectedTo: [params.connMap?.getNetConnectedToId(terminal.connectionName) ??
-                    terminal.rootConnectionName ?? terminal.connectionName],
+                  connectedTo: [
+                    params.connMap?.getNetConnectedToId(
+                      terminal.connectionName,
+                    ) ??
+                      terminal.rootConnectionName ??
+                      terminal.connectionName,
+                  ],
                 })),
             ],
             adjacentObstacles: getAdjacentObstacles(

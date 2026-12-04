@@ -20,22 +20,40 @@ export function isRectCoveredByCapsules(
     { x: bounds.minX, y: bounds.maxY },
     { x: bounds.maxX, y: bounds.maxY },
   ]
-  if (capsules.some(capsule => corners.every(point =>
-    pointToSegmentDistance(point, capsule.start, capsule.end) < capsule.radius - 1e-9,
-  ))) return true
+  if (
+    capsules.some((capsule) =>
+      corners.every(
+        (point) =>
+          pointToSegmentDistance(point, capsule.start, capsule.end) <
+          capsule.radius - 1e-9,
+      ),
+    )
+  )
+    return true
   const center = {
     x: (bounds.minX + bounds.maxX) / 2,
     y: (bounds.minY + bounds.maxY) / 2,
   }
-  if ([...corners, center].some(point => capsules.every(capsule =>
-    pointToSegmentDistance(point, capsule.start, capsule.end) >= capsule.radius - 1e-9,
-  ))) return false
+  if (
+    [...corners, center].some((point) =>
+      capsules.every(
+        (capsule) =>
+          pointToSegmentDistance(point, capsule.start, capsule.end) >=
+          capsule.radius - 1e-9,
+      ),
+    )
+  )
+    return false
   if (bounds.maxX - bounds.minX >= bounds.maxY - bounds.minY) {
     if (center.x === bounds.minX || center.x === bounds.maxX) return true
-    return isRectCoveredByCapsules({ ...bounds, maxX: center.x }, capsules) &&
+    return (
+      isRectCoveredByCapsules({ ...bounds, maxX: center.x }, capsules) &&
       isRectCoveredByCapsules({ ...bounds, minX: center.x }, capsules)
+    )
   }
   if (center.y === bounds.minY || center.y === bounds.maxY) return true
-  return isRectCoveredByCapsules({ ...bounds, maxY: center.y }, capsules) &&
+  return (
+    isRectCoveredByCapsules({ ...bounds, maxY: center.y }, capsules) &&
     isRectCoveredByCapsules({ ...bounds, minY: center.y }, capsules)
+  )
 }

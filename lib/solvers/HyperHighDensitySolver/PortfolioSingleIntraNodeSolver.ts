@@ -1,4 +1,7 @@
-import { createIntraNodeSegmentValidator, type ReservedRoutingTerminal } from "./createIntraNodeSegmentValidator"
+import {
+  createIntraNodeSegmentValidator,
+  type ReservedRoutingTerminal,
+} from "./createIntraNodeSegmentValidator"
 import {
   HighDensitySolverA01,
   HighDensitySolverA03 as HighDensityA03Solver,
@@ -137,8 +140,8 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
       rejectOverlappingTerminals?: boolean
       boardGeometry?: HighDensityBoardGeometry
       allowViaInPad?: boolean
-    reservedTerminals?: readonly ReservedRoutingTerminal[]
-    preservePhysicalGeometry?: boolean
+      reservedTerminals?: readonly ReservedRoutingTerminal[]
+      preservePhysicalGeometry?: boolean
       solutionValidator?: (routes: HighDensityIntraNodeRoute[]) => boolean
     },
   ) {
@@ -198,7 +201,9 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
       Boolean(this.constructorParams.fixedHdRoutes?.length)
     const states = preservePhysicalGeometry
       ? gridStates
-      : Math.floor(node.width / 0.1) * Math.floor(node.height / 0.1) * layerCount
+      : Math.floor(node.width / 0.1) *
+        Math.floor(node.height / 0.1) *
+        layerCount
     // Avoid the external solvers' two-million-iteration floor on small grids,
     // while retaining room for interacting connections on crowded nodes.
     const budgetScale = layerCount > 2 ? this.gridSearchWorkScale : 1
@@ -741,7 +746,9 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
         staticSegmentValidator,
         viaDiameter: this.constructorParams.viaDiameter ?? 0.3,
         viaMinDistFromBorder: (this.constructorParams.viaDiameter ?? 0.3) / 2,
-        traceMargin: preservePhysicalGeometry ? traceMargin + traceThickness / 2 : traceMargin,
+        traceMargin: preservePhysicalGeometry
+          ? traceMargin + traceThickness / 2
+          : traceMargin,
         traceThickness,
         effort: this.effort,
         hyperParameters,

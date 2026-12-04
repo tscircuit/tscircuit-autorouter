@@ -253,8 +253,8 @@ export class GrowShrinkHighDensityIntraNodeSolver extends BaseSolver {
         (this.constructorParams.viaDiameter ?? 0.3) / 2 +
         (this.constructorParams.traceWidth ?? 0.15) / 2 +
         (this.constructorParams.obstacleMargin ?? 0.15)
-      const growth = 2 * (this.scaleFactor - 1) *
-        clearanceRadius * this.coordinateScale
+      const growth =
+        2 * (this.scaleFactor - 1) * clearanceRadius * this.coordinateScale
       nodeWithPortPoints.width += growth
       nodeWithPortPoints.height += growth
       this.scalePhysicalConstraints(portfolioParams)
@@ -291,10 +291,12 @@ export class GrowShrinkHighDensityIntraNodeSolver extends BaseSolver {
     portfolioParams.viaDiameter = (portfolioParams.viaDiameter ?? 0.3) * scale
     portfolioParams.obstacleMargin =
       (portfolioParams.obstacleMargin ?? 0.15) * scale
-    portfolioParams.reservedTerminals = portfolioParams.reservedTerminals?.map((terminal) => ({
-      ...scalePoint(terminal, { center, scaleFactor: scale }),
-      traceThickness: terminal.traceThickness * scale,
-    }))
+    portfolioParams.reservedTerminals = portfolioParams.reservedTerminals?.map(
+      (terminal) => ({
+        ...scalePoint(terminal, { center, scaleFactor: scale }),
+        traceThickness: terminal.traceThickness * scale,
+      }),
+    )
     portfolioParams.obstacles = portfolioParams.obstacles?.map((obstacle) => ({
       ...obstacle,
       center: scalePoint(obstacle.center, { center, scaleFactor: scale }),

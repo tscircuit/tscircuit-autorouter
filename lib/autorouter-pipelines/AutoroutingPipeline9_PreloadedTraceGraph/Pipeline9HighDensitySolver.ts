@@ -429,8 +429,14 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
   readonly enableRegionalFallback: boolean
   readonly maxB01Rips?: number
   private reservedTerminals: readonly ReservedRoutingTerminal[]
-  private readonly plannedNodes = new Map<CapacityMeshNodeId, NodeWithPortPoints>()
-  private readonly completedRouteNodeIds = new Map<HighDensityRoute, CapacityMeshNodeId>()
+  private readonly plannedNodes = new Map<
+    CapacityMeshNodeId,
+    NodeWithPortPoints
+  >()
+  private readonly completedRouteNodeIds = new Map<
+    HighDensityRoute,
+    CapacityMeshNodeId
+  >()
   private activeRegionalContext?: ReturnType<typeof getRegionalRoutingContext>
   readonly routes: HighDensityIntraNodeRoute[] = []
   readonly failedSolvers: HighDensitySolverB01[] = []
@@ -457,8 +463,14 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     this.fixedHdRoutes = preparePreloadedTerminalRoutes(params)
     this.colorMap = params.colorMap ?? {}
     this.obstacles = params.obstacles
-    this.reservedTerminals = params.reservedTerminals ?? params.nodePortPoints.flatMap((node) =>
-      node.portPoints.map((point) => ({ ...point, traceThickness: params.traceWidth })))
+    this.reservedTerminals =
+      params.reservedTerminals ??
+      params.nodePortPoints.flatMap((node) =>
+        node.portPoints.map((point) => ({
+          ...point,
+          traceThickness: params.traceWidth,
+        })),
+      )
     this.boardGeometry = params.boardGeometry
     this.layerCount = params.layerCount
     this.allowBlindAndBuriedVias = params.allowBlindAndBuriedVias ?? false
@@ -476,7 +488,8 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     this.enableRegionalFallback = params.enableRegionalFallback ?? true
     this.maxB01Rips = params.maxB01Rips
     this.unsolvedNodePortPoints = [...params.nodePortPoints]
-    for (const node of params.nodePortPoints) this.plannedNodes.set(node.capacityMeshNodeId, node)
+    for (const node of params.nodePortPoints)
+      this.plannedNodes.set(node.capacityMeshNodeId, node)
     this.MAX_ITERATIONS = 100e6 * this.effort
     this.stats = {
       nodeCount: params.nodePortPoints.length,
@@ -689,7 +702,8 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     const solvedRoutes = this.activeNode
       ? restoreRootConnectionNames(routes, this.activeNode)
       : routes
-    const finishedRoutes = this.preserveTerminalPcbPortIds && this.activeNode
+    const finishedRoutes =
+      this.preserveTerminalPcbPortIds && this.activeNode
         ? addTerminalPcbPortIds({
             routes: solvedRoutes,
             portPoints: this.activeNode.portPoints,
@@ -697,7 +711,8 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
           })
         : solvedRoutes
     this.routes.push(...finishedRoutes)
-    for (const route of finishedRoutes) this.completedRouteNodeIds.set(route, this.activeNode!.capacityMeshNodeId)
+    for (const route of finishedRoutes)
+      this.completedRouteNodeIds.set(route, this.activeNode!.capacityMeshNodeId)
     this.stats.solvedNodeCount = Number(this.stats.solvedNodeCount ?? 0) + 1
     this.activeB01Solver = null
     this.activeRegularSolver = null
@@ -712,14 +727,19 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
 
   protected startRegularSolver(node: NodeWithPortPoints): void {
     this.activeNode = node
-    const fixedHdRoutes = this.includeBoardObstacles && this.fixedHdRoutes.some((route) => route.isFixed === true)
-      ? [...this.getUpdatedFixedHdRoutes(), ...this.routes]
-      : undefined
+    const fixedHdRoutes =
+      this.includeBoardObstacles &&
+      this.fixedHdRoutes.some((route) => route.isFixed === true)
+        ? [...this.getUpdatedFixedHdRoutes(), ...this.routes]
+        : undefined
     const validateRoutes = fixedHdRoutes
       ? createIntraNodeRouteValidator({
-          fixedHdRoutes: fixedHdRoutes!, obstacles: this.obstacles,
-          reservedTerminals: this.reservedTerminals, connMap: this.connMap,
-          layerCount: this.layerCount, clearance: this.obstacleMargin,
+          fixedHdRoutes: fixedHdRoutes!,
+          obstacles: this.obstacles,
+          reservedTerminals: this.reservedTerminals,
+          connMap: this.connMap,
+          layerCount: this.layerCount,
+          clearance: this.obstacleMargin,
           allowViaInPad: this.params.allowViaInPad,
           allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
         })
@@ -779,21 +799,26 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       (route) => route.isFixed === true,
     )
     if (hasImmutablePreload) {
-    promotedFixedRouteConnectionNames = new Set([
-      ...promotedFixedRouteConnectionNames,
-      ...[...getMutableRoutesBlockingNodePorts({
-        node: normalizedNode, routes: fixedHdRoutes, connMap: this.connMap,
-        traceWidth: this.traceWidth, clearance: this.obstacleMargin,
-        layerCount: this.layerCount,
-        allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
-      })].map((route) => route.connectionName),
-    ])
-    regionalNode = includePromotedRouteCenters(
-      regionalNode,
-      fixedHdRoutes,
-      promotedFixedRouteConnectionNames,
-      this.obstacleMargin + Math.max(this.traceWidth, this.viaDiameter) / 2,
-    )
+      promotedFixedRouteConnectionNames = new Set([
+        ...promotedFixedRouteConnectionNames,
+        ...[
+          ...getMutableRoutesBlockingNodePorts({
+            node: normalizedNode,
+            routes: fixedHdRoutes,
+            connMap: this.connMap,
+            traceWidth: this.traceWidth,
+            clearance: this.obstacleMargin,
+            layerCount: this.layerCount,
+            allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
+          }),
+        ].map((route) => route.connectionName),
+      ])
+      regionalNode = includePromotedRouteCenters(
+        regionalNode,
+        fixedHdRoutes,
+        promotedFixedRouteConnectionNames,
+        this.obstacleMargin + Math.max(this.traceWidth, this.viaDiameter) / 2,
+      )
     }
     let fallbackProblem = createRegionalFallbackProblem(
       regionalNode,
@@ -821,9 +846,13 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     // produce a movable section instead of an isolated zero-length slice.
     if (
       hasOverlappingCut ||
-      (hasImmutablePreload && [...fallbackProblem.fixedRouteSectionsByConnectionName.values()].some((section) =>
-        section.sourceRoutes.some((route) => route.traceThickness > this.traceWidth),
-      )) ||
+      (hasImmutablePreload &&
+        [...fallbackProblem.fixedRouteSectionsByConnectionName.values()].some(
+          (section) =>
+            section.sourceRoutes.some(
+              (route) => route.traceThickness > this.traceWidth,
+            ),
+        )) ||
       [...promotedFixedRouteConnectionNames].some(
         (connectionName) =>
           ![
@@ -846,112 +875,190 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       )
     }
     if (hasImmutablePreload) {
-    const expanded = expandRegionalFallbackForRoutedCopper({
-      node: regionalNode,
-      problem: fallbackProblem,
-      fixedRoutes: fixedHdRoutes,
-      completedRoutes: this.routes,
-      reservedTerminals: this.reservedTerminals,
-      connMap: this.connMap,
-      traceWidth: this.traceWidth,
-      obstacleMargin: this.obstacleMargin,
-      layerCount: this.layerCount,
-      allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
-      promotedFixedRouteConnectionNames,
-    })
-    regionalNode = expanded.node
-    fallbackProblem = expanded.problem
+      const expanded = expandRegionalFallbackForRoutedCopper({
+        node: regionalNode,
+        problem: fallbackProblem,
+        fixedRoutes: fixedHdRoutes,
+        completedRoutes: this.routes,
+        reservedTerminals: this.reservedTerminals,
+        connMap: this.connMap,
+        traceWidth: this.traceWidth,
+        obstacleMargin: this.obstacleMargin,
+        layerCount: this.layerCount,
+        allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
+        promotedFixedRouteConnectionNames,
+      })
+      regionalNode = expanded.node
+      fallbackProblem = expanded.problem
     }
     this.activeRegionalContext = undefined
     if (this.includeBoardObstacles && hasImmutablePreload) {
       const requiredNodeIds = new Set<CapacityMeshNodeId>()
       const hasLayerTransition = normalizedNode.portPoints.some((point) =>
-        normalizedNode.portPoints.some((other) =>
-          point.connectionName === other.connectionName && point.z !== other.z,
+        normalizedNode.portPoints.some(
+          (other) =>
+            point.connectionName === other.connectionName &&
+            point.z !== other.z,
         ),
       )
-      if (hasLayerTransition && Math.min(normalizedNode.width, normalizedNode.height) < this.viaDiameter) {
+      if (
+        hasLayerTransition &&
+        Math.min(normalizedNode.width, normalizedNode.height) < this.viaDiameter
+      ) {
         // A mesh boundary is not a physical via keepout. If the assigned
         // transition cannot contain its barrel, retain the outer anchors of
         // its directly connected cells instead of fixing coincident handoffs.
         // Only one hop is selected; following entire nets grows board-wide.
-        const portIds = new Set(normalizedNode.portPoints
-          .flatMap((point) => point.portPointId ? [point.portPointId] : []))
+        const portIds = new Set(
+          normalizedNode.portPoints.flatMap((point) =>
+            point.portPointId ? [point.portPointId] : [],
+          ),
+        )
         for (const planned of this.plannedNodes.values()) {
-          if (planned.capacityMeshNodeId !== normalizedNode.capacityMeshNodeId &&
-            planned.portPoints.some((point) => point.portPointId && portIds.has(point.portPointId))) {
+          if (
+            planned.capacityMeshNodeId !== normalizedNode.capacityMeshNodeId &&
+            planned.portPoints.some(
+              (point) => point.portPointId && portIds.has(point.portPointId),
+            )
+          ) {
             requiredNodeIds.add(planned.capacityMeshNodeId)
           }
         }
       }
       for (const route of this.routes) {
-        if (normalizedNode.portPoints.every((point) =>
-          arePipeline9RoutesOnSameNet({ left: point, right: route }, this.connMap),
-        )) continue
-        const geometry = getPipeline9RouteCopperGeometry(route, this)
-        const intersects = geometry.wireSegments.some((wire) =>
-          segmentToBoxMinDistance(wire.start, wire.end, regionalNode) < wire.width / 2 + this.obstacleMargin,
-        ) || geometry.viaSpans.some((via) =>
-          segmentToBoxMinDistance(via.center, via.center, regionalNode) < via.diameter / 2 + this.obstacleMargin,
+        if (
+          normalizedNode.portPoints.every((point) =>
+            arePipeline9RoutesOnSameNet(
+              { left: point, right: route },
+              this.connMap,
+            ),
+          )
         )
-        if (intersects) requiredNodeIds.add(this.completedRouteNodeIds.get(route)!)
+          continue
+        const geometry = getPipeline9RouteCopperGeometry(route, this)
+        const intersects =
+          geometry.wireSegments.some(
+            (wire) =>
+              segmentToBoxMinDistance(wire.start, wire.end, regionalNode) <
+              wire.width / 2 + this.obstacleMargin,
+          ) ||
+          geometry.viaSpans.some(
+            (via) =>
+              segmentToBoxMinDistance(via.center, via.center, regionalNode) <
+              via.diameter / 2 + this.obstacleMargin,
+          )
+        if (intersects)
+          requiredNodeIds.add(this.completedRouteNodeIds.get(route)!)
       }
-      while (fallbackProblem.fixedRouteSectionsByConnectionName.size > 0 || requiredNodeIds.size > 0) {
+      while (
+        fallbackProblem.fixedRouteSectionsByConnectionName.size > 0 ||
+        requiredNodeIds.size > 0
+      ) {
         const context = getRegionalRoutingContext({
           node: normalizedNode,
           routingNode: fallbackProblem.nodeWithPortPoints,
-          plannedNodes: [...this.plannedNodes.values()].map(planned =>
-            normalizePipeline9NodeRootConnectionNames(planned, this.connMap)),
-          reservedTerminals: this.reservedTerminals.map(point => ({
-            ...point, ...normalizePortPoint(point, this.connMap),
+          plannedNodes: [...this.plannedNodes.values()].map((planned) =>
+            normalizePipeline9NodeRootConnectionNames(planned, this.connMap),
+          ),
+          reservedTerminals: this.reservedTerminals.map((point) => ({
+            ...point,
+            ...normalizePortPoint(point, this.connMap),
           })),
           requiredNodeIds,
         })
-        this.activeRegionalContext = context.nodes.length > 1 ? context : undefined
-        const selectedIds = new Set(context.nodes.map((node) => node.capacityMeshNodeId))
+        this.activeRegionalContext =
+          context.nodes.length > 1 ? context : undefined
+        const selectedIds = new Set(
+          context.nodes.map((node) => node.capacityMeshNodeId),
+        )
         const blockers = getMutableRoutesBlockingNodePorts({
           node: context.plannedNode,
-          routes: this.routes.filter((route) => !selectedIds.has(this.completedRouteNodeIds.get(route)!)),
-          connMap: this.connMap, traceWidth: this.traceWidth, clearance: this.obstacleMargin,
-          layerCount: this.layerCount, allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
+          routes: this.routes.filter(
+            (route) => !selectedIds.has(this.completedRouteNodeIds.get(route)!),
+          ),
+          connMap: this.connMap,
+          traceWidth: this.traceWidth,
+          clearance: this.obstacleMargin,
+          layerCount: this.layerCount,
+          allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
         })
         if (blockers.size === 0) break
-        for (const route of blockers) requiredNodeIds.add(this.completedRouteNodeIds.get(route)!)
+        for (const route of blockers)
+          requiredNodeIds.add(this.completedRouteNodeIds.get(route)!)
       }
     }
-    const regionalNodeIds = new Set(this.activeRegionalContext?.nodes.map((node) => node.capacityMeshNodeId))
-    const completedRoutes = this.routes.filter((route) => !regionalNodeIds.has(this.completedRouteNodeIds.get(route)!))
+    const regionalNodeIds = new Set(
+      this.activeRegionalContext?.nodes.map((node) => node.capacityMeshNodeId),
+    )
+    const completedRoutes = this.routes.filter(
+      (route) => !regionalNodeIds.has(this.completedRouteNodeIds.get(route)!),
+    )
     if (this.activeRegionalContext) {
       const context = this.activeRegionalContext
-      const blockingNames = new Set([...getMutableRoutesBlockingNodePorts({
-        node: context.plannedNode, routes: fixedHdRoutes, connMap: this.connMap,
-        traceWidth: this.traceWidth, clearance: this.obstacleMargin,
-        layerCount: this.layerCount, allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
-      })].map((route) => route.connectionName))
+      const blockingNames = new Set(
+        [
+          ...getMutableRoutesBlockingNodePorts({
+            node: context.plannedNode,
+            routes: fixedHdRoutes,
+            connMap: this.connMap,
+            traceWidth: this.traceWidth,
+            clearance: this.obstacleMargin,
+            layerCount: this.layerCount,
+            allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
+          }),
+        ].map((route) => route.connectionName),
+      )
       const involvedNames = new Set(blockingNames)
       for (const section of fallbackProblem.fixedRouteSectionsByConnectionName.values()) {
-        for (const route of section.sourceRoutes) involvedNames.add(route.connectionName)
+        for (const route of section.sourceRoutes)
+          involvedNames.add(route.connectionName)
       }
-      const affectedRoutes = fixedHdRoutes.filter((route) => involvedNames.has(route.connectionName))
+      const affectedRoutes = fixedHdRoutes.filter((route) =>
+        involvedNames.has(route.connectionName),
+      )
       const repairNode = includeRegionalPortClearance({
-        node: { ...context.plannedNode,
-          center: context.routingNode.center, width: context.routingNode.width, height: context.routingNode.height },
-        routes: affectedRoutes, traceWidth: this.traceWidth, clearance: this.obstacleMargin,
-        layerCount: this.layerCount, allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
+        node: {
+          ...context.plannedNode,
+          center: context.routingNode.center,
+          width: context.routingNode.width,
+          height: context.routingNode.height,
+        },
+        routes: affectedRoutes,
+        traceWidth: this.traceWidth,
+        clearance: this.obstacleMargin,
+        layerCount: this.layerCount,
+        allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
       })
-      const recutProblem = createRegionalFallbackProblem(repairNode, fixedHdRoutes, involvedNames)
+      const recutProblem = createRegionalFallbackProblem(
+        repairNode,
+        fixedHdRoutes,
+        involvedNames,
+      )
       const recut = expandRegionalFallbackForRoutedCopper({
-        node: repairNode, problem: recutProblem, fixedRoutes: fixedHdRoutes,
-        completedRoutes, reservedTerminals: context.reservedTerminals,
-        connMap: this.connMap, traceWidth: this.traceWidth, obstacleMargin: this.obstacleMargin,
-        layerCount: this.layerCount, allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
+        node: repairNode,
+        problem: recutProblem,
+        fixedRoutes: fixedHdRoutes,
+        completedRoutes,
+        reservedTerminals: context.reservedTerminals,
+        connMap: this.connMap,
+        traceWidth: this.traceWidth,
+        obstacleMargin: this.obstacleMargin,
+        layerCount: this.layerCount,
+        allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
         promotedFixedRouteConnectionNames: involvedNames,
       }).problem
       fallbackProblem = recut
       context.routingNode = recut.nodeWithPortPoints
-      context.plannedNode = { ...context.plannedNode,
-        center: context.routingNode.center, width: context.routingNode.width, height: context.routingNode.height }
-      promotedFixedRouteConnectionNames = new Set([...promotedFixedRouteConnectionNames, ...blockingNames])
+      context.plannedNode = {
+        ...context.plannedNode,
+        center: context.routingNode.center,
+        width: context.routingNode.width,
+        height: context.routingNode.height,
+      }
+      promotedFixedRouteConnectionNames = new Set([
+        ...promotedFixedRouteConnectionNames,
+        ...blockingNames,
+      ])
     }
     const movableFixedRouteConnectionNames = new Set(
       [...fallbackProblem.fixedRouteSectionsByConnectionName.values()].flatMap(
@@ -988,9 +1095,12 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     }
     this.activeFallbackSolver = new Pipeline9RegionalFallbackSolver({
       captureSearchDebug: this.params.captureSearchDebug,
-      nodeWithPortPoints: this.activeRegionalContext?.routingNode ?? fallbackProblem.nodeWithPortPoints,
+      nodeWithPortPoints:
+        this.activeRegionalContext?.routingNode ??
+        fallbackProblem.nodeWithPortPoints,
       reservedTerminals: hasImmutablePreload
-        ? this.activeRegionalContext?.reservedTerminals ?? this.reservedTerminals
+        ? (this.activeRegionalContext?.reservedTerminals ??
+          this.reservedTerminals)
         : undefined,
       colorMap: this.colorMap,
       connMap: this.connMap,
@@ -1007,18 +1117,23 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       fixedHdRoutes: regionalCopperRoutes,
       preservePhysicalGeometry:
         hasImmutablePreload && regionalCopperRoutes.length > 0,
-      immutableHdRoutes: regionalCopperRoutes.filter((route) =>
-        ("isFixed" in route && route.isFixed === true) ||
-        ("isThroughObstacle" in route && route.isThroughObstacle === true) ||
-        (hasImmutablePreload && (movableFixedRouteConnectionNames.has(route.connectionName) || completedRoutes.includes(route))),
+      immutableHdRoutes: regionalCopperRoutes.filter(
+        (route) =>
+          ("isFixed" in route && route.isFixed === true) ||
+          ("isThroughObstacle" in route && route.isThroughObstacle === true) ||
+          (hasImmutablePreload &&
+            (movableFixedRouteConnectionNames.has(route.connectionName) ||
+              completedRoutes.includes(route))),
       ),
       movablePreloadedConnectionNames: movableFixedRouteConnectionNames,
-      movablePreloadedRouteSections: hasImmutablePreload ? [
-        ...this.activeFallbackFixedRouteSections,
-      ].map(([connectionName, section]) => ({
-        connectionName,
-        routes: section.sourceRoutes,
-      })) : undefined,
+      movablePreloadedRouteSections: hasImmutablePreload
+        ? [...this.activeFallbackFixedRouteSections].map(
+            ([connectionName, section]) => ({
+              connectionName,
+              routes: section.sourceRoutes,
+            }),
+          )
+        : undefined,
       viaToPadClearance: this.viaToPadClearance,
       layerCount: this.layerCount,
       allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
@@ -1339,19 +1454,33 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       pendingFixedRouteReplacements.length
     if (this.activeRegionalContext) {
       const context = this.activeRegionalContext
-      const nodeIds = new Set(context.nodes.map((node) => node.capacityMeshNodeId))
+      const nodeIds = new Set(
+        context.nodes.map((node) => node.capacityMeshNodeId),
+      )
       const queuedCount = this.unsolvedNodePortPoints.length
-      this.unsolvedNodePortPoints.splice(0, this.unsolvedNodePortPoints.length,
-        ...this.unsolvedNodePortPoints.filter((node) => !nodeIds.has(node.capacityMeshNodeId)))
-      this.stats.solvedNodeCount += queuedCount - this.unsolvedNodePortPoints.length
-      this.routes.splice(0, this.routes.length,
+      this.unsolvedNodePortPoints.splice(
+        0,
+        this.unsolvedNodePortPoints.length,
+        ...this.unsolvedNodePortPoints.filter(
+          (node) => !nodeIds.has(node.capacityMeshNodeId),
+        ),
+      )
+      this.stats.solvedNodeCount +=
+        queuedCount - this.unsolvedNodePortPoints.length
+      this.routes.splice(
+        0,
+        this.routes.length,
         ...this.routes.filter((route) => {
           if (!nodeIds.has(this.completedRouteNodeIds.get(route)!)) return true
           this.completedRouteNodeIds.delete(route)
           return false
-        }))
+        }),
+      )
       for (const nodeId of nodeIds) this.plannedNodes.delete(nodeId)
-      this.plannedNodes.set(context.plannedNode.capacityMeshNodeId, context.plannedNode)
+      this.plannedNodes.set(
+        context.plannedNode.capacityMeshNodeId,
+        context.plannedNode,
+      )
       this.reservedTerminals = context.reservedTerminals
       this.activeNode = context.plannedNode
     }
@@ -1542,8 +1671,9 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       return
     }
 
-    const boardObstacles = (this.includeBoardObstacles ? this.obstacles : [])
-      .filter((obstacle) => obstacleOverlapsNode(obstacle, nodeBounds))
+    const boardObstacles = (
+      this.includeBoardObstacles ? this.obstacles : []
+    ).filter((obstacle) => obstacleOverlapsNode(obstacle, nodeBounds))
     this.stats.boardObstacleUses =
       Number(this.stats.boardObstacleUses ?? 0) + boardObstacles.length
 
@@ -1565,35 +1695,65 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     this.stats.b01NodeCount = Number(this.stats.b01NodeCount ?? 0) + 1
     // Small cells still need enough samples to represent a narrow legal
     // centerline channel between fixed barrels, even when the wire is wider.
-    const targetCellSize = Math.min(this.traceWidth, Math.min(node.width, node.height) / 16)
-    const resolutionScale = 2 ** Math.max(0, Math.ceil(Math.log2(
-      defaultB01Params.highResolutionCellSize / targetCellSize,
-    )))
-    const hasFixedCopper = this.fixedHdRoutes.some((route) => route.isFixed === true)
+    const targetCellSize = Math.min(
+      this.traceWidth,
+      Math.min(node.width, node.height) / 16,
+    )
+    const resolutionScale =
+      2 **
+      Math.max(
+        0,
+        Math.ceil(
+          Math.log2(defaultB01Params.highResolutionCellSize / targetCellSize),
+        ),
+      )
+    const hasFixedCopper = this.fixedHdRoutes.some(
+      (route) => route.isFixed === true,
+    )
     this.activeB01Solver = new HighDensitySolverB01({
       ...defaultB01Params,
-      highResolutionCellSize: defaultB01Params.highResolutionCellSize / resolutionScale,
-      highResolutionCellThickness: defaultB01Params.highResolutionCellThickness * resolutionScale,
+      highResolutionCellSize:
+        defaultB01Params.highResolutionCellSize / resolutionScale,
+      highResolutionCellThickness:
+        defaultB01Params.highResolutionCellThickness * resolutionScale,
       nodeWithPortPoints: normalizedNode as B01NodeWithPortPoints,
       boardGeometry: this.boardGeometry,
       obstacles: [
         ...fixedObstacles,
-        ...(hasFixedCopper ? [] : boardObstacles.map((obstacle) =>
-          convertObstacleToB01Obstacle({ obstacle, node, connMap: this.connMap, layerCount: this.layerCount }),
-        ).filter((obstacle): obstacle is HighDensityRectObstacle => obstacle !== undefined)),
+        ...(hasFixedCopper
+          ? []
+          : boardObstacles
+              .map((obstacle) =>
+                convertObstacleToB01Obstacle({
+                  obstacle,
+                  node,
+                  connMap: this.connMap,
+                  layerCount: this.layerCount,
+                }),
+              )
+              .filter(
+                (obstacle): obstacle is HighDensityRectObstacle =>
+                  obstacle !== undefined,
+              )),
       ] as HighDensityObstacle[],
-      staticSegmentValidator: this.includeBoardObstacles && hasFixedCopper
-        ? createIntraNodeSegmentValidator({
-            fixedHdRoutes: [...this.getUpdatedFixedHdRoutes(), ...(hasFixedCopper ? this.routes : [])],
-            reservedTerminals: hasFixedCopper ? this.reservedTerminals : undefined,
-            obstacles: this.obstacles,
-            connMap: this.connMap,
-            layerCount: this.layerCount,
-            clearance: this.obstacleMargin,
-            allowViaInPad: this.params.allowViaInPad,
-            allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
-          })
-        : undefined,
+      staticSegmentValidator:
+        this.includeBoardObstacles && hasFixedCopper
+          ? createIntraNodeSegmentValidator({
+              fixedHdRoutes: [
+                ...this.getUpdatedFixedHdRoutes(),
+                ...(hasFixedCopper ? this.routes : []),
+              ],
+              reservedTerminals: hasFixedCopper
+                ? this.reservedTerminals
+                : undefined,
+              obstacles: this.obstacles,
+              connMap: this.connMap,
+              layerCount: this.layerCount,
+              clearance: this.obstacleMargin,
+              allowViaInPad: this.params.allowViaInPad,
+              allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
+            })
+          : undefined,
       viaDiameter: this.viaDiameter,
       viaMinDistFromBorder: this.viaDiameter / 2,
       traceThickness: this.traceWidth,

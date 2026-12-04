@@ -1,4 +1,8 @@
-import { arePipeline9RoutesOnSameNet, getPipeline9RouteCopperGeometry, type Pipeline9RouteViaSpan } from "lib/autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/pipeline9FixedRouteCopper"
+import {
+  arePipeline9RoutesOnSameNet,
+  getPipeline9RouteCopperGeometry,
+  type Pipeline9RouteViaSpan,
+} from "lib/autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/pipeline9FixedRouteCopper"
 import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
 import type { GraphicsObject } from "graphics-debug"
 import { BaseSolver } from "lib/solvers/BaseSolver"
@@ -139,39 +143,75 @@ export class SingleTransitionThroughObstacleIntraNodeSolver extends BaseSolver {
   }
 
   /** Reuse a same-net barrel in this board-world routing cell (mm, +X right, +Y up). */
-  private getContainingExistingVia(route: Route, params: {
-    fixedHdRoutes?: HighDensityIntraNodeRoute[]
-    layerCount?: number
-    allowBlindAndBuriedVias?: boolean
-  }): Pipeline9RouteViaSpan | undefined {
+  private getContainingExistingVia(
+    route: Route,
+    params: {
+      fixedHdRoutes?: HighDensityIntraNodeRoute[]
+      layerCount?: number
+      allowBlindAndBuriedVias?: boolean
+    },
+  ): Pipeline9RouteViaSpan | undefined {
     const node = this.nodeWithPortPoints
     const candidates: Pipeline9RouteViaSpan[] = []
     for (const fixed of params.fixedHdRoutes ?? []) {
-      const sameRoot = (route.rootConnectionName ?? route.connectionName) ===
+      const sameRoot =
+        (route.rootConnectionName ?? route.connectionName) ===
         (fixed.rootConnectionName ?? fixed.connectionName)
-      if (!sameRoot && (!this.connMap ||
-        !arePipeline9RoutesOnSameNet({ left: route, right: fixed }, this.connMap))) continue
+      if (
+        !sameRoot &&
+        (!this.connMap ||
+          !arePipeline9RoutesOnSameNet(
+            { left: route, right: fixed },
+            this.connMap,
+          ))
+      )
+        continue
       const geometry = getPipeline9RouteCopperGeometry(fixed, {
         layerCount: params.layerCount ?? 2,
         allowBlindAndBuriedVias: params.allowBlindAndBuriedVias,
       })
       for (const via of geometry.viaSpans) {
-        if (!fixed.vias.some((barrel) => Math.hypot(barrel.x - via.center.x,
-          barrel.y - via.center.y) <= CONTAINS_POINT_TOLERANCE)) continue
-        if (via.minZ > Math.min(route.A.z, route.B.z) || via.maxZ < Math.max(route.A.z, route.B.z)) continue
-        if (Math.abs(via.center.x - node.center.x) > node.width / 2 + CONTAINS_POINT_TOLERANCE ||
-          Math.abs(via.center.y - node.center.y) > node.height / 2 + CONTAINS_POINT_TOLERANCE) continue
+        if (
+          !fixed.vias.some(
+            (barrel) =>
+              Math.hypot(barrel.x - via.center.x, barrel.y - via.center.y) <=
+              CONTAINS_POINT_TOLERANCE,
+          )
+        )
+          continue
+        if (
+          via.minZ > Math.min(route.A.z, route.B.z) ||
+          via.maxZ < Math.max(route.A.z, route.B.z)
+        )
+          continue
+        if (
+          Math.abs(via.center.x - node.center.x) >
+            node.width / 2 + CONTAINS_POINT_TOLERANCE ||
+          Math.abs(via.center.y - node.center.y) >
+            node.height / 2 + CONTAINS_POINT_TOLERANCE
+        )
+          continue
         candidates.push(via)
       }
     }
-    candidates.sort((a, b) =>
-      Math.hypot(a.center.x - (route.A.x + route.B.x) / 2, a.center.y - (route.A.y + route.B.y) / 2) -
-      Math.hypot(b.center.x - (route.A.x + route.B.x) / 2, b.center.y - (route.A.y + route.B.y) / 2),
+    candidates.sort(
+      (a, b) =>
+        Math.hypot(
+          a.center.x - (route.A.x + route.B.x) / 2,
+          a.center.y - (route.A.y + route.B.y) / 2,
+        ) -
+        Math.hypot(
+          b.center.x - (route.A.x + route.B.x) / 2,
+          b.center.y - (route.A.y + route.B.y) / 2,
+        ),
     )
     return candidates[0]
   }
 
-  private createRouteThroughExistingVia(route: Route, via: Pipeline9RouteViaSpan): HighDensityIntraNodeRoute {
+  private createRouteThroughExistingVia(
+    route: Route,
+    via: Pipeline9RouteViaSpan,
+  ): HighDensityIntraNodeRoute {
     const transition = route.A.z !== route.B.z
     return {
       connectionName: route.connectionName,
@@ -180,8 +220,14 @@ export class SingleTransitionThroughObstacleIntraNodeSolver extends BaseSolver {
       traceThickness: this.traceThickness,
       viaDiameter: via.diameter,
       vias: transition ? [via.center] : [],
-      route: transition ? [route.A, { ...via.center, z: route.A.z },
-        { ...via.center, z: route.B.z }, route.B] : [route.A, route.B],
+      route: transition
+        ? [
+            route.A,
+            { ...via.center, z: route.A.z },
+            { ...via.center, z: route.B.z },
+            route.B,
+          ]
+        : [route.A, route.B],
     }
   }
 
@@ -195,16 +241,14 @@ export class SingleTransitionThroughObstacleIntraNodeSolver extends BaseSolver {
     if (route.A.z !== route.B.z) {
       // Change layers at the existing barrel, then approach each contact on
       // its own layer. A diagonal bridge would add copper on every layer.
-      if (
-        route.A.x !== obstacle.center.x ||
-        route.A.y !== obstacle.center.y
-      ) {
+      if (route.A.x !== obstacle.center.x || route.A.y !== obstacle.center.y) {
         points.push({ ...obstacle.center, z: route.A.z })
       }
       const transition = points[points.length - 1]!
       transition.toNextSegmentType = "through_obstacle"
       if (obstacle.circuitJsonMetadata) {
-        transition.toNextSegmentCircuitJsonMetadata = obstacle.circuitJsonMetadata
+        transition.toNextSegmentCircuitJsonMetadata =
+          obstacle.circuitJsonMetadata
       }
       points.push({ ...obstacle.center, z: route.B.z })
     }

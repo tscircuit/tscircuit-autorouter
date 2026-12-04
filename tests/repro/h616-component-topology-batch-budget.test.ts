@@ -11,7 +11,10 @@ test("component topology batch lets all four H616 component solvers finish withi
     gunzipSync(
       new Uint8Array(
         readFileSync(
-          new URL("../fixtures/assets/h616-wide-component-topology-batch.json.gz", import.meta.url),
+          new URL(
+            "../fixtures/assets/h616-wide-component-topology-batch.json.gz",
+            import.meta.url,
+          ),
         ),
       ),
     ).toString(),
@@ -25,6 +28,8 @@ test("component topology batch lets all four H616 component solvers finish withi
   expect(solver.solved).toBe(true)
   expect(solver.iterations).toBeGreaterThan(100_000)
   expect(solver.getOutput().componentMeshNodes).toHaveLength(4)
-  expect(solver.getOutput().componentMeshNodes.every((nodes) => nodes.length > 0)).toBe(true)
+  expect(
+    solver.getOutput().componentMeshNodes.every((nodes) => nodes.length > 0),
+  ).toBe(true)
   expect(JSON.stringify(input)).toBe(originalInput)
 })

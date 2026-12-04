@@ -102,7 +102,8 @@ export class RouteStitchClearanceValidator {
     const root = hdRoute.rootConnectionName ?? hdRoute.connectionName
     roots.add(
       this.connMap?.getNetConnectedToId(hdRoute.connectionName) ??
-      this.connMap?.getNetConnectedToId(root) ?? root,
+        this.connMap?.getNetConnectedToId(root) ??
+        root,
     )
     this.rootsByConnection.set(hdRoute.connectionName, roots)
     this.sameNetCache.clear()

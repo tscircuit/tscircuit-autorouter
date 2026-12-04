@@ -55,7 +55,10 @@ const pointInsideObstacle = (
   obstacle: Obstacle,
 ): boolean => {
   if (obstacle.shape === "circle") {
-    return distance(point, obstacle.center) <= obstacle.width / 2 + SAME_NET_OBSTACLE_TOLERANCE
+    return (
+      distance(point, obstacle.center) <=
+      obstacle.width / 2 + SAME_NET_OBSTACLE_TOLERANCE
+    )
   }
   return pointToBoxDistance(point, obstacle) <= SAME_NET_OBSTACLE_TOLERANCE
 }
@@ -318,10 +321,14 @@ const trimExistingTerminalTransitions = (
   hdRoute: HdRouteWithOptionalJumpers,
   opts: ConvertHdRouteToSimplifiedRouteOptions,
 ): SimplifiedPcbTraces[number]["route"] => {
-  const copper = opts.connectedMultilayerObstacles ?? opts.obstacles?.filter(
-    (obstacle) => isExistingMultilayerObstacle(obstacle) &&
-      isObstacleConnectedToRoute(obstacle, hdRoute, opts.connMap),
-  ) ?? []
+  const copper =
+    opts.connectedMultilayerObstacles ??
+    opts.obstacles?.filter(
+      (obstacle) =>
+        isExistingMultilayerObstacle(obstacle) &&
+        isObstacleConnectedToRoute(obstacle, hdRoute, opts.connMap),
+    ) ??
+    []
   let result = route
   for (const side of ["start", "end"] as const) {
     const direction = side === "start" ? 1 : -1
@@ -330,7 +337,11 @@ const trimExistingTerminalTransitions = (
     if (endpoint?.route_type !== "wire") continue
     let selectedIndex = endpointIndex
     for (const obstacle of copper) {
-      if (!obstacle.layers.includes(endpoint.layer) || !pointInsideObstacle(endpoint, obstacle)) continue
+      if (
+        !obstacle.layers.includes(endpoint.layer) ||
+        !pointInsideObstacle(endpoint, obstacle)
+      )
+        continue
       let index = endpointIndex
       let layer = endpoint.layer
       let crossedBarrel = false
@@ -342,13 +353,26 @@ const trimExistingTerminalTransitions = (
           if (!areSameXyPoint(point, endpoint)) {
             const approach = result[index]!
             const terminalAllowsLayer = !(opts.connectionPoints ?? []).some(
-              (terminal) => terminal.pcb_port_id && areSameXyPoint(terminal, endpoint) &&
+              (terminal) =>
+                terminal.pcb_port_id &&
+                areSameXyPoint(terminal, endpoint) &&
                 !getConnectionPointLayers(terminal).includes(layer),
             )
-            const width = side === "start" ? approach.route_type === "wire" ? approach.width : 0 : point.width
-            if (approach.route_type === "wire" && Number.isFinite(width) && width > 0 &&
-              crossedBarrel && terminalAllowsLayer &&
-              Math.abs(index - endpointIndex) > Math.abs(selectedIndex - endpointIndex)) {
+            const width =
+              side === "start"
+                ? approach.route_type === "wire"
+                  ? approach.width
+                  : 0
+                : point.width
+            if (
+              approach.route_type === "wire" &&
+              Number.isFinite(width) &&
+              width > 0 &&
+              crossedBarrel &&
+              terminalAllowsLayer &&
+              Math.abs(index - endpointIndex) >
+                Math.abs(selectedIndex - endpointIndex)
+            ) {
               selectedIndex = index
             }
             break
@@ -356,8 +380,13 @@ const trimExistingTerminalTransitions = (
         } else if (point.route_type === "through_obstacle") {
           const from = side === "start" ? point.from_layer : point.to_layer
           const to = side === "start" ? point.to_layer : point.from_layer
-          if (from !== layer || !obstacle.layers.includes(to) ||
-            !areSameXyPoint(point.start, endpoint) || !areSameXyPoint(point.end, endpoint)) break
+          if (
+            from !== layer ||
+            !obstacle.layers.includes(to) ||
+            !areSameXyPoint(point.start, endpoint) ||
+            !areSameXyPoint(point.end, endpoint)
+          )
+            break
           layer = to
           crossedBarrel = true
         } else {
@@ -366,7 +395,10 @@ const trimExistingTerminalTransitions = (
         index = nextIndex
       }
     }
-    result = side === "start" ? result.slice(selectedIndex) : result.slice(0, selectedIndex + 1)
+    result =
+      side === "start"
+        ? result.slice(selectedIndex)
+        : result.slice(0, selectedIndex + 1)
   }
   return result
 }
@@ -405,7 +437,13 @@ export const convertHdRouteToSimplifiedRoute = (
       const nextLayerName = mapZToLayerName(point.z, layerCount)
       if (
         previousPoint &&
-        isThroughObstacleSegment(hdRoute, previousPoint, point, layerCount, opts)
+        isThroughObstacleSegment(
+          hdRoute,
+          previousPoint,
+          point,
+          layerCount,
+          opts,
+        )
       ) {
         result.push({
           route_type: "through_obstacle",
@@ -455,7 +493,8 @@ export const convertHdRouteToSimplifiedRoute = (
           currentLayerPoints[currentLayerPoints.length - 1],
           point,
         ) ||
-        (currentLayerPoints.at(-1)?.traceThickness ?? hdRoute.traceThickness) !==
+        (currentLayerPoints.at(-1)?.traceThickness ??
+          hdRoute.traceThickness) !==
           (point.traceThickness ?? hdRoute.traceThickness)
       ) {
         currentLayerPoints.push(point)
@@ -508,5 +547,9 @@ export const convertHdRouteToSimplifiedRoute = (
     connectionPoints: opts.connectionPoints ?? [],
     obstacles: opts.connectedMultilayerObstacles ?? opts.obstacles ?? [],
   })
-  return trimExistingTerminalTransitions(routeWithExistingTerminals, hdRoute, opts)
+  return trimExistingTerminalTransitions(
+    routeWithExistingTerminals,
+    hdRoute,
+    opts,
+  )
 }
