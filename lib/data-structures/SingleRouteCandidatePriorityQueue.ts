@@ -28,15 +28,41 @@ export class SingleRouteCandidatePriorityQueue<T extends Node = Node> {
   // top element with highest priority then
   // heapifyDown will be called
   dequeue(): T | null {
-    if (this.heap.length === 0) {
+    const heap = this.heap
+    const length = heap.length
+    if (length === 0) {
       return null
     }
-    const item = this.heap[0]
-    this.heap[0] = this.heap[this.heap.length - 1]
-    this.heap.pop()
-    this.costs[0] = this.costs[this.costs.length - 1]
-    this.costs.pop()
-    this.heapifyDown()
+    const costs = this.costs
+    const item = heap[0]!
+    const lastIndex = length - 1
+    const lastItem = heap.pop()!
+    const lastCost = costs.pop()!
+    if (lastIndex > 0) {
+      let index = 0
+      while (true) {
+        const leftChildIndex = (index << 1) + 1
+        if (leftChildIndex >= lastIndex) break
+        const rightChildIndex = leftChildIndex + 1
+        let smallerChildIndex = leftChildIndex
+        let smallerChildCost = costs[leftChildIndex]!
+        if (rightChildIndex < lastIndex) {
+          const rightChildCost = costs[rightChildIndex]!
+          if (rightChildCost < smallerChildCost) {
+            smallerChildIndex = rightChildIndex
+            smallerChildCost = rightChildCost
+          }
+        }
+        if (lastCost < smallerChildCost) {
+          break
+        }
+        heap[index] = heap[smallerChildIndex]!
+        costs[index] = smallerChildCost
+        index = smallerChildIndex
+      }
+      heap[index] = lastItem
+      costs[index] = lastCost
+    }
     return item
   }
 
@@ -47,52 +73,73 @@ export class SingleRouteCandidatePriorityQueue<T extends Node = Node> {
     return this.heap[0]
   }
 
-  enqueue(item: T) {
-    this.heap.push(item)
-    this.costs.push(item.f)
-    this.heapifyUp()
-  }
-
-  heapifyUp() {
-    let index = this.heap.length - 1
-    const item = this.heap[index]
+  enqueue(item: T): void {
+    const heap = this.heap
+    const costs = this.costs
+    const itemCost = item.f
+    heap.push(item)
+    costs.push(itemCost)
+    let index = heap.length - 1
     while (index > 0) {
-      const parentIndex = Math.floor((index - 1) / 2)
-      const parent = this.heap[parentIndex]
-      if (this.costs[parentIndex] <= item.f) break
-      this.costs[index] = this.costs[parentIndex]
-      this.heap[index] = parent
+      const parentIndex = (index - 1) >> 1
+      const parentCost = costs[parentIndex]!
+      if (parentCost <= itemCost) break
+      costs[index] = parentCost
+      heap[index] = heap[parentIndex]!
       index = parentIndex
     }
-    this.heap[index] = item
-    this.costs[index] = item.f
+    heap[index] = item
+    costs[index] = itemCost
   }
 
-  heapifyDown() {
+  heapifyUp(): void {
+    const heap = this.heap
+    const costs = this.costs
+    let index = heap.length - 1
+    const item = heap[index]!
+    const itemCost = item.f
+    while (index > 0) {
+      const parentIndex = (index - 1) >> 1
+      const parentCost = costs[parentIndex]!
+      if (parentCost <= itemCost) break
+      costs[index] = parentCost
+      heap[index] = heap[parentIndex]!
+      index = parentIndex
+    }
+    heap[index] = item
+    costs[index] = itemCost
+  }
+
+  heapifyDown(): void {
+    const heap = this.heap
+    const costs = this.costs
     let index = 0
-    const heapLength = this.heap.length
-    const item = this.heap[index]
+    const heapLength = heap.length
+    const item = heap[index]
     if (!item) return
+    const itemCost = item.f
     while (true) {
-      const leftChildIndex = 2 * index + 1
+      const leftChildIndex = (index << 1) + 1
       if (leftChildIndex >= heapLength) break
       const rightChildIndex = leftChildIndex + 1
       let smallerChildIndex = leftChildIndex
-      if (
-        rightChildIndex < heapLength &&
-        this.costs[rightChildIndex] < this.costs[leftChildIndex]
-      ) {
-        smallerChildIndex = rightChildIndex
+      let smallerChildCost = costs[leftChildIndex]!
+      if (rightChildIndex < heapLength) {
+        const rightChildCost = costs[rightChildIndex]!
+        if (rightChildCost < smallerChildCost) {
+          smallerChildIndex = rightChildIndex
+          smallerChildCost = rightChildCost
+        }
       }
-      if (item.f < this.costs[smallerChildIndex]) {
+      if (itemCost < smallerChildCost) {
         break
       }
-      this.heap[index] = this.heap[smallerChildIndex]
-      this.costs[index] = this.costs[smallerChildIndex]
+      heap[index] = heap[smallerChildIndex]!
+      costs[index] = smallerChildCost
       index = smallerChildIndex
     }
-    this.heap[index] = item
-    this.costs[index] = item.f
+    heap[index] = item
+    costs[index] = itemCost
   }
 
   /**

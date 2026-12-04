@@ -1,4 +1,3 @@
-import { pointToSegmentClosestPoint } from "@tscircuit/math-utils"
 import { PolyLine2, MHPoint2, Candidate2 } from "./types2"
 import { MultiHeadPolyLineIntraNodeSolver } from "./MultiHeadPolyLineIntraNodeSolver"
 
@@ -7,6 +6,10 @@ type NetForce = { fx: number; fy: number }
 type ForceSegment = {
   p1: MHPoint2
   p2: MHPoint2
+  p1x: number
+  p1y: number
+  p2x: number
+  p2y: number
   deltaX: number
   deltaY: number
   lengthSquared: number
@@ -31,12 +34,157 @@ type ForceVia = {
 
 type ForceGeometry = {
   segments: ForceSegment[]
+  segmentsByLayer: ForceSegment[][]
+  layerMask: number
+  hasUnbucketedLayer: boolean
   vias: ForceVia[]
 }
 
 type ForceWorkspace = {
   netForces: NetForce[][]
   geometry: ForceGeometry[]
+}
+
+const FORCE_MAGNITUDE = 0.02
+const VIA_FORCE_MULTIPLIER = 2.0
+const INSIDE_VIA_FORCE_MULTIPLIER = 4.0
+const SEGMENT_FORCE_MULTIPLIER = 1.0
+const FORCE_DECAY_RATE = 6
+const BOUNDARY_FORCE_STRENGTH = 0.008
+const FORCE_EPSILON = 1e-6
+
+function applySegmentEndpointForce(
+  epX: number,
+  epY: number,
+  epIdx: number,
+  otherSeg: ForceSegment,
+  targetLine: number,
+  targetForce: NetForce | undefined,
+): void {
+  let fx: number
+  let fy: number
+  // Adjacent segments share an endpoint. Geometry stays fixed until all
+  // forces have been summed, and each segment belongs to one opposite line.
+  if (
+    otherSeg.lastTargetLine === targetLine &&
+    otherSeg.lastEndpointIndex === epIdx
+  ) {
+    if (!otherSeg.lastForceActive) return
+    fx = otherSeg.lastFx
+    fy = otherSeg.lastFy
+  } else {
+    let closestX = otherSeg.p1x
+    let closestY = otherSeg.p1y
+    const lengthSquared = otherSeg.lengthSquared
+    if (lengthSquared !== 0) {
+      const deltaX = otherSeg.deltaX
+      const deltaY = otherSeg.deltaY
+      const projectionRatio = Math.max(
+        0,
+        Math.min(
+          1,
+          ((epX - closestX) * deltaX + (epY - closestY) * deltaY) /
+            lengthSquared,
+        ),
+      )
+      closestX += projectionRatio * deltaX
+      closestY += projectionRatio * deltaY
+    }
+    const dx = epX - closestX
+    const dy = epY - closestY
+    const dSq = dx * dx + dy * dy
+    otherSeg.lastTargetLine = targetLine
+    otherSeg.lastEndpointIndex = epIdx
+    if (dSq <= FORCE_EPSILON) {
+      otherSeg.lastForceActive = false
+      return
+    }
+    const dist = Math.sqrt(dSq)
+    const mag =
+      SEGMENT_FORCE_MULTIPLIER *
+      FORCE_MAGNITUDE *
+      Math.exp(-FORCE_DECAY_RATE * dist)
+    fx = (dx / dist) * mag
+    fy = (dy / dist) * mag
+    otherSeg.lastFx = fx
+    otherSeg.lastFy = fy
+    otherSeg.lastForceActive = true
+  }
+
+  // push this endpoint
+  if (targetForce) {
+    targetForce.fx += fx
+    targetForce.fy += fy
+  }
+  // equal & opposite distributed onto the two endpoints of the other seg
+  const halfNegFx = -fx * 0.5
+  const halfNegFy = -fy * 0.5
+  const p1Force = otherSeg.p1Force
+  if (p1Force) {
+    p1Force.fx += halfNegFx
+    p1Force.fy += halfNegFy
+  }
+  const p2Force = otherSeg.p2Force
+  if (p2Force) {
+    p2Force.fx += halfNegFx
+    p2Force.fy += halfNegFy
+  }
+}
+
+function applyViaSegmentForce(
+  via: ForceVia,
+  seg: ForceSegment,
+  viaRadius: number,
+): void {
+  let closestX = seg.p1.x
+  let closestY = seg.p1.y
+  if (seg.lengthSquared !== 0) {
+    const projectionRatio = Math.max(
+      0,
+      Math.min(
+        1,
+        ((via.point.x - seg.p1.x) * seg.deltaX +
+          (via.point.y - seg.p1.y) * seg.deltaY) /
+          seg.lengthSquared,
+      ),
+    )
+    closestX += projectionRatio * seg.deltaX
+    closestY += projectionRatio * seg.deltaY
+  }
+  const dx = via.point.x - closestX
+  const dy = via.point.y - closestY
+  const dSq = dx * dx + dy * dy
+  if (!(dSq > FORCE_EPSILON)) return
+
+  const dist = Math.sqrt(dSq)
+  let forceMultiplier = VIA_FORCE_MULTIPLIER
+  let effectiveDistance: number
+  if (dist < viaRadius) {
+    forceMultiplier *= INSIDE_VIA_FORCE_MULTIPLIER
+    effectiveDistance = Math.max(FORCE_EPSILON, dist)
+  } else {
+    effectiveDistance = Math.max(FORCE_EPSILON, dist - viaRadius)
+  }
+
+  const forceMag =
+    forceMultiplier *
+    FORCE_MAGNITUDE *
+    Math.exp(-FORCE_DECAY_RATE * effectiveDistance)
+  const fx = (dx / dist) * forceMag
+  const fy = (dy / dist) * forceMag
+
+  if (via.force) {
+    via.force.fx += fx
+    via.force.fy += fy
+  }
+  if (seg.p1Force) {
+    seg.p1Force.fx += -fx / 2
+    seg.p1Force.fy += -fy / 2
+  }
+  if (seg.p2Force) {
+    seg.p2Force.fx += -fx / 2
+    seg.p2Force.fy += -fy / 2
+  }
 }
 
 export class MultiHeadPolyLineIntraNodeSolver2 extends MultiHeadPolyLineIntraNodeSolver {
@@ -66,10 +214,27 @@ export class MultiHeadPolyLineIntraNodeSolver2 extends MultiHeadPolyLineIntraNod
       }
       let lineGeometry = geometry[lineIndex]
       if (!lineGeometry) {
-        lineGeometry = { segments: [], vias: [] }
+        lineGeometry = {
+          segments: [],
+          segmentsByLayer: [],
+          layerMask: 0,
+          hasUnbucketedLayer: false,
+          vias: [],
+        }
         geometry[lineIndex] = lineGeometry
+      } else {
+        lineGeometry.layerMask = 0
+        lineGeometry.hasUnbucketedLayer = false
+        for (
+          let layerIdx = 0;
+          layerIdx < lineGeometry.segmentsByLayer.length;
+          layerIdx++
+        ) {
+          const bucket = lineGeometry.segmentsByLayer[layerIdx]
+          if (bucket) bucket.length = 0
+        }
       }
-      const { segments, vias } = lineGeometry
+      const { segments, segmentsByLayer, vias } = lineGeometry
       const lastPointIndex = polyLine.mPoints.length + 1
       segments.length = lastPointIndex
       let viaCount = 0
@@ -92,6 +257,10 @@ export class MultiHeadPolyLineIntraNodeSolver2 extends MultiHeadPolyLineIntraNod
             segment = {
               p1: point,
               p2: nextPoint,
+              p1x: point.x,
+              p1y: point.y,
+              p2x: nextPoint.x,
+              p2y: nextPoint.y,
               deltaX,
               deltaY,
               lengthSquared: deltaX * deltaX + deltaY * deltaY,
@@ -110,6 +279,10 @@ export class MultiHeadPolyLineIntraNodeSolver2 extends MultiHeadPolyLineIntraNod
           } else {
             segment.p1 = point
             segment.p2 = nextPoint
+            segment.p1x = point.x
+            segment.p1y = point.y
+            segment.p2x = nextPoint.x
+            segment.p2y = nextPoint.y
             segment.deltaX = deltaX
             segment.deltaY = deltaY
             segment.lengthSquared = deltaX * deltaX + deltaY * deltaY
@@ -123,6 +296,18 @@ export class MultiHeadPolyLineIntraNodeSolver2 extends MultiHeadPolyLineIntraNod
             segment.lastFx = 0
             segment.lastFy = 0
             segment.lastForceActive = false
+          }
+          const segLayer = point.z2
+          if (Number.isInteger(segLayer) && segLayer >= 0 && segLayer < 31) {
+            lineGeometry.layerMask |= 1 << segLayer
+            let bucket = segmentsByLayer[segLayer]
+            if (!bucket) {
+              bucket = []
+              segmentsByLayer[segLayer] = bucket
+            }
+            bucket.push(segment)
+          } else {
+            lineGeometry.hasUnbucketedLayer = true
           }
         }
         if (point.z1 !== point.z2) {
@@ -245,239 +430,149 @@ export class MultiHeadPolyLineIntraNodeSolver2 extends MultiHeadPolyLineIntraNod
   } {
     let magForceApplied = 0
     const numPolyLines = polyLines.length
-    const FORCE_MAGNITUDE = 0.02 // Tunable parameter for force strength
-    const VIA_FORCE_MULTIPLIER = 2.0 // Vias push harder
-    const INSIDE_VIA_FORCE_MULTIPLIER = 4.0 // Extra multiplier when inside a via
-    const SEGMENT_FORCE_MULTIPLIER = 1.0
-    // const FORCE_DECAY_RATE = 1.0 / this.cellSize // Controls how quickly force falls off with distance (adjust as needed)
-    const FORCE_DECAY_RATE = 6
-    const BOUNDARY_FORCE_STRENGTH = 0.008 // How strongly points are pushed back into bounds
-    const EPSILON = 1e-6 // To avoid division by zero
+    const EPSILON = FORCE_EPSILON
+    const viaDiameter = this.viaDiameter
+    const viaRadius = viaDiameter / 2
 
     // 1. Initialize net forces structure: netForces[lineIdx][mPointIdx] = {fx, fy}
     const { netForces, geometry } = this.prepareForceWorkspace(polyLines)
 
     // 2. Calculate forces between all pairs of polylines
-
-    // Helper to process one endpoint against the opposite segment
-    const endpointForce = (
-      ep: MHPoint2,
-      epIdx: number,
-      otherSeg: ForceSegment,
-      targetLine: number,
-      targetForce: NetForce | undefined,
-    ): void => {
-      let fx: number
-      let fy: number
-      // Adjacent segments share an endpoint. Geometry stays fixed until all
-      // forces have been summed, and each segment belongs to one opposite line.
-      if (
-        otherSeg.lastTargetLine === targetLine &&
-        otherSeg.lastEndpointIndex === epIdx
-      ) {
-        if (!otherSeg.lastForceActive) return
-        fx = otherSeg.lastFx
-        fy = otherSeg.lastFy
-      } else {
-        let closestX = otherSeg.p1.x
-        let closestY = otherSeg.p1.y
-        if (otherSeg.lengthSquared !== 0) {
-          const projectionRatio = Math.max(
-            0,
-            Math.min(
-              1,
-              ((ep.x - otherSeg.p1.x) * otherSeg.deltaX +
-                (ep.y - otherSeg.p1.y) * otherSeg.deltaY) /
-                otherSeg.lengthSquared,
-            ),
-          )
-          closestX += projectionRatio * otherSeg.deltaX
-          closestY += projectionRatio * otherSeg.deltaY
-        }
-        const dx = ep.x - closestX
-        const dy = ep.y - closestY
-        const dSq = dx * dx + dy * dy
-        otherSeg.lastTargetLine = targetLine
-        otherSeg.lastEndpointIndex = epIdx
-        if (dSq <= EPSILON) {
-          otherSeg.lastForceActive = false
-          return
-        }
-        const dist = Math.sqrt(dSq)
-        const mag =
-          SEGMENT_FORCE_MULTIPLIER *
-          FORCE_MAGNITUDE *
-          Math.exp(-FORCE_DECAY_RATE * dist)
-        fx = (dx / dist) * mag
-        fy = (dy / dist) * mag
-        otherSeg.lastFx = fx
-        otherSeg.lastFy = fy
-        otherSeg.lastForceActive = true
-      }
-
-      // push this endpoint
-      if (targetForce) {
-        targetForce.fx += fx
-        targetForce.fy += fy
-      }
-      // equal & opposite distributed onto the two endpoints of the other seg
-      if (otherSeg.p1Force) {
-        otherSeg.p1Force.fx += -fx / 2
-        otherSeg.p1Force.fy += -fy / 2
-      }
-      if (otherSeg.p2Force) {
-        otherSeg.p2Force.fx += -fx / 2
-        otherSeg.p2Force.fy += -fy / 2
-      }
-    }
-
     // Points move only after all forces have been accumulated.
     for (let i = 0; i < numPolyLines; i++) {
+      const geom1 = geometry[i]!
+      const { segments: segments1, vias: vias1 } = geom1
       for (let j = i + 1; j < numPolyLines; j++) {
-        const { segments: segments1, vias: vias1 } = geometry[i]!
-        const { segments: segments2, vias: vias2 } = geometry[j]!
+        const geom2 = geometry[j]!
+        const { segments: segments2, vias: vias2 } = geom2
 
         // --- Interaction Calculations ---
 
         // a) Segment <-> Segment
-        for (const seg1 of segments1) {
-          for (const seg2 of segments2) {
-            if (seg1.layer === seg2.layer) {
-              // endpoints of s1 against s2
-              endpointForce(seg1.p1, seg1.p1Idx, seg2, i, seg1.p1Force)
-              endpointForce(seg1.p2, seg1.p2Idx, seg2, i, seg1.p2Force)
-              // endpoints of s2 against s1
-              endpointForce(seg2.p1, seg2.p1Idx, seg1, j, seg2.p1Force)
-              endpointForce(seg2.p2, seg2.p2Idx, seg1, j, seg2.p2Force)
+        if (geom1.hasUnbucketedLayer || geom2.hasUnbucketedLayer) {
+          for (let s1Idx = 0; s1Idx < segments1.length; s1Idx++) {
+            const seg1 = segments1[s1Idx]!
+            for (let s2Idx = 0; s2Idx < segments2.length; s2Idx++) {
+              const seg2 = segments2[s2Idx]!
+              if (seg1.layer === seg2.layer) {
+                applySegmentEndpointForce(
+                  seg1.p1x,
+                  seg1.p1y,
+                  seg1.p1Idx,
+                  seg2,
+                  i,
+                  seg1.p1Force,
+                )
+                applySegmentEndpointForce(
+                  seg1.p2x,
+                  seg1.p2y,
+                  seg1.p2Idx,
+                  seg2,
+                  i,
+                  seg1.p2Force,
+                )
+                applySegmentEndpointForce(
+                  seg2.p1x,
+                  seg2.p1y,
+                  seg2.p1Idx,
+                  seg1,
+                  j,
+                  seg2.p1Force,
+                )
+                applySegmentEndpointForce(
+                  seg2.p2x,
+                  seg2.p2y,
+                  seg2.p2Idx,
+                  seg1,
+                  j,
+                  seg2.p2Force,
+                )
+              }
+            }
+          }
+        } else if ((geom1.layerMask & geom2.layerMask) !== 0) {
+          const segments2ByLayer = geom2.segmentsByLayer
+          for (let s1Idx = 0; s1Idx < segments1.length; s1Idx++) {
+            const seg1 = segments1[s1Idx]!
+            const matchingSegments2 = segments2ByLayer[seg1.layer]
+            if (!matchingSegments2 || matchingSegments2.length === 0) continue
+            for (let s2Idx = 0; s2Idx < matchingSegments2.length; s2Idx++) {
+              const seg2 = matchingSegments2[s2Idx]!
+              applySegmentEndpointForce(
+                seg1.p1x,
+                seg1.p1y,
+                seg1.p1Idx,
+                seg2,
+                i,
+                seg1.p1Force,
+              )
+              applySegmentEndpointForce(
+                seg1.p2x,
+                seg1.p2y,
+                seg1.p2Idx,
+                seg2,
+                i,
+                seg1.p2Force,
+              )
+              applySegmentEndpointForce(
+                seg2.p1x,
+                seg2.p1y,
+                seg2.p1Idx,
+                seg1,
+                j,
+                seg2.p1Force,
+              )
+              applySegmentEndpointForce(
+                seg2.p2x,
+                seg2.p2y,
+                seg2.p2Idx,
+                seg1,
+                j,
+                seg2.p2Force,
+              )
             }
           }
         }
 
         // b) Via <-> Segment
-        for (const via1 of vias1) {
-          for (const seg2 of segments2) {
-            if (via1.layers.includes(seg2.layer)) {
-              const closestPointOnSeg = pointToSegmentClosestPoint(
-                via1.point,
-                seg2.p1,
-                seg2.p2,
-              )
-              const dx = via1.point.x - closestPointOnSeg.x
-              const dy = via1.point.y - closestPointOnSeg.y
-              const dSq = dx * dx + dy * dy
-
-              if (dSq > EPSILON) {
-                const dist = Math.sqrt(dSq)
-                let forceMultiplier = VIA_FORCE_MULTIPLIER
-                let effectiveDistance = dist
-
-                if (dist < this.viaDiameter / 2) {
-                  // Point is inside the via radius
-                  forceMultiplier *= INSIDE_VIA_FORCE_MULTIPLIER // Apply stronger force
-                  // Use distance from center directly for decay calculation
-                  effectiveDistance = Math.max(EPSILON, dist)
-                } else {
-                  // Point is outside the via radius
-                  // Calculate distance from the edge
-                  effectiveDistance = Math.max(
-                    EPSILON,
-                    dist - this.viaDiameter / 2,
-                  )
-                }
-
-                // Force applied ONLY to the via (i) by the segment (j) - Exponential falloff
-                const forceMag =
-                  forceMultiplier *
-                  FORCE_MAGNITUDE *
-                  Math.exp(-FORCE_DECAY_RATE * effectiveDistance)
-                const fx_j_on_i = (dx / dist) * forceMag // Direction is still based on center-to-point vector
-                const fy_j_on_i = (dy / dist) * forceMag
-
-                // Force applied ONLY to the via (i) by the segment (j)
-                if (via1.force) {
-                  via1.force.fx += fx_j_on_i
-                  via1.force.fy += fy_j_on_i
-                }
-
-                // Force from via1 (i) onto seg2 (j) - Apply opposite force to segment endpoints
-                if (seg2.p1Force) {
-                  seg2.p1Force.fx += -fx_j_on_i / 2
-                  seg2.p1Force.fy += -fy_j_on_i / 2
-                }
-                if (seg2.p2Force) {
-                  seg2.p2Force.fx += -fx_j_on_i / 2
-                  seg2.p2Force.fy += -fy_j_on_i / 2
-                }
-              }
+        for (let v1Idx = 0; v1Idx < vias1.length; v1Idx++) {
+          const via1 = vias1[v1Idx]!
+          const z1 = via1.layers[0]!
+          const z2 = via1.layers[1]!
+          for (let s2Idx = 0; s2Idx < segments2.length; s2Idx++) {
+            const seg2 = segments2[s2Idx]!
+            if (seg2.layer === z1 || seg2.layer === z2) {
+              applyViaSegmentForce(via1, seg2, viaRadius)
             }
           }
         }
-        for (const via2 of vias2) {
-          for (const seg1 of segments1) {
-            if (via2.layers.includes(seg1.layer)) {
-              const closestPointOnSeg = pointToSegmentClosestPoint(
-                via2.point,
-                seg1.p1,
-                seg1.p2,
-              )
-              const dx = via2.point.x - closestPointOnSeg.x
-              const dy = via2.point.y - closestPointOnSeg.y
-              const dSq = dx * dx + dy * dy
-
-              if (dSq > EPSILON) {
-                const dist = Math.sqrt(dSq)
-                let forceMultiplier = VIA_FORCE_MULTIPLIER
-                let effectiveDistance = dist
-
-                if (dist < this.viaDiameter / 2) {
-                  // Point is inside the via radius
-                  forceMultiplier *= INSIDE_VIA_FORCE_MULTIPLIER // Apply stronger force
-                  // Use distance from center directly for decay calculation
-                  effectiveDistance = Math.max(EPSILON, dist)
-                } else {
-                  // Point is outside the via radius
-                  // Calculate distance from the edge
-                  effectiveDistance = Math.max(
-                    EPSILON,
-                    dist - this.viaDiameter / 2,
-                  )
-                }
-
-                // Force applied ONLY to the via (j) by the segment (i) - Exponential falloff
-                const forceMag =
-                  forceMultiplier *
-                  FORCE_MAGNITUDE *
-                  Math.exp(-FORCE_DECAY_RATE * effectiveDistance)
-                const fx_i_on_j = (dx / dist) * forceMag // Direction is still based on center-to-point vector
-                const fy_i_on_j = (dy / dist) * forceMag
-
-                // Force applied ONLY to the via (j) by the segment (i)
-                if (via2.force) {
-                  via2.force.fx += fx_i_on_j
-                  via2.force.fy += fy_i_on_j
-                }
-
-                // Force from via2 (j) onto seg1 (i) - Apply opposite force to segment endpoints
-                if (seg1.p1Force) {
-                  seg1.p1Force.fx += -fx_i_on_j / 2
-                  seg1.p1Force.fy += -fy_i_on_j / 2
-                }
-                if (seg1.p2Force) {
-                  seg1.p2Force.fx += -fx_i_on_j / 2
-                  seg1.p2Force.fy += -fy_i_on_j / 2
-                }
-              }
+        for (let v2Idx = 0; v2Idx < vias2.length; v2Idx++) {
+          const via2 = vias2[v2Idx]!
+          const z1 = via2.layers[0]!
+          const z2 = via2.layers[1]!
+          for (let s1Idx = 0; s1Idx < segments1.length; s1Idx++) {
+            const seg1 = segments1[s1Idx]!
+            if (seg1.layer === z1 || seg1.layer === z2) {
+              applyViaSegmentForce(via2, seg1, viaRadius)
             }
           }
         }
 
         // c) Via <-> Via
-        for (const via1 of vias1) {
-          for (const via2 of vias2) {
-            const commonLayers = via1.layers.filter((z) =>
-              via2.layers.includes(z),
-            )
-            if (commonLayers.length > 0) {
+        for (let v1Idx = 0; v1Idx < vias1.length; v1Idx++) {
+          const via1 = vias1[v1Idx]!
+          const v1z0 = via1.layers[0]!
+          const v1z1 = via1.layers[1]!
+          for (let v2Idx = 0; v2Idx < vias2.length; v2Idx++) {
+            const via2 = vias2[v2Idx]!
+            const v2z0 = via2.layers[0]!
+            const v2z1 = via2.layers[1]!
+            if (
+              v1z0 === v2z0 ||
+              v1z0 === v2z1 ||
+              v1z1 === v2z0 ||
+              v1z1 === v2z1
+            ) {
               const dx = via1.point.x - via2.point.x
               const dy = via1.point.y - via2.point.y
               const dSq = dx * dx + dy * dy
@@ -487,7 +582,7 @@ export class MultiHeadPolyLineIntraNodeSolver2 extends MultiHeadPolyLineIntraNod
                 let forceMultiplier = VIA_FORCE_MULTIPLIER
                 let effectiveDistance = dist
 
-                if (dist < this.viaDiameter) {
+                if (dist < viaDiameter) {
                   // Vias overlap
                   forceMultiplier *= INSIDE_VIA_FORCE_MULTIPLIER // Apply stronger force
                   // Use center-to-center distance directly for decay calculation
@@ -495,7 +590,7 @@ export class MultiHeadPolyLineIntraNodeSolver2 extends MultiHeadPolyLineIntraNod
                 } else {
                   // Vias do not overlap
                   // Calculate distance between edges
-                  effectiveDistance = Math.max(EPSILON, dist - this.viaDiameter)
+                  effectiveDistance = Math.max(EPSILON, dist - viaDiameter)
                 }
 
                 // Exponential falloff

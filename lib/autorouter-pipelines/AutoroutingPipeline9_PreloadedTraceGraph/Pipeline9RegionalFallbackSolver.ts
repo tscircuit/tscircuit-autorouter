@@ -1,4 +1,5 @@
 import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
+import Flatbush from "flatbush"
 import type { GraphicsObject } from "graphics-debug"
 import { RegionalForceImproveSolver } from "high-density-repair01"
 import { BaseSolver } from "lib/solvers/BaseSolver"
@@ -42,6 +43,114 @@ type Pipeline9RegionalFallbackSolverParams = {
   layerCount: number
   allowBlindAndBuriedVias?: boolean
   captureSearchDebug?: boolean
+}
+
+type CachedObstacleSpatialIndex = {
+  length: number
+  lastObstacle: Obstacle | undefined
+  index: Flatbush | null
+  indexedObstacles: Obstacle[]
+  unindexedObstacles: Obstacle[]
+}
+
+const obstacleSpatialIndexCache = new WeakMap<
+  Obstacle[],
+  CachedObstacleSpatialIndex
+>()
+
+const getObstacleSpatialIndex = (
+  obstacles: Obstacle[],
+): CachedObstacleSpatialIndex => {
+  const cached = obstacleSpatialIndexCache.get(obstacles)
+  if (
+    cached &&
+    cached.length === obstacles.length &&
+    cached.lastObstacle === obstacles[obstacles.length - 1]
+  ) {
+    return cached
+  }
+  const indexedObstacles: Obstacle[] = []
+  const unindexedObstacles: Obstacle[] = []
+  const boxes: number[] = []
+  for (let i = 0; i < obstacles.length; i++) {
+    const obstacle = obstacles[i]!
+    const halfWidth =
+      obstacle.shape === "circle"
+        ? obstacle.width / 2
+        : (() => {
+            const radians = ((obstacle.ccwRotationDegrees ?? 0) * Math.PI) / 180
+            const cos = Math.abs(Math.cos(radians))
+            const sin = Math.abs(Math.sin(radians))
+            return (obstacle.width / 2) * cos + (obstacle.height / 2) * sin
+          })()
+    const halfHeight =
+      obstacle.shape === "circle"
+        ? obstacle.width / 2
+        : (() => {
+            const radians = ((obstacle.ccwRotationDegrees ?? 0) * Math.PI) / 180
+            const cos = Math.abs(Math.cos(radians))
+            const sin = Math.abs(Math.sin(radians))
+            return (obstacle.width / 2) * sin + (obstacle.height / 2) * cos
+          })()
+    const minX = obstacle.center.x - halfWidth
+    const maxX = obstacle.center.x + halfWidth
+    const minY = obstacle.center.y - halfHeight
+    const maxY = obstacle.center.y + halfHeight
+    if (Number.isFinite(minX + minY + maxX + maxY)) {
+      indexedObstacles.push(obstacle)
+      boxes.push(minX, minY, maxX, maxY)
+    } else {
+      unindexedObstacles.push(obstacle)
+    }
+  }
+  let index: Flatbush | null = null
+  if (indexedObstacles.length > 0) {
+    index = new Flatbush(indexedObstacles.length)
+    for (let i = 0; i < indexedObstacles.length; i++) {
+      const offset = i * 4
+      index.add(
+        boxes[offset]!,
+        boxes[offset + 1]!,
+        boxes[offset + 2]!,
+        boxes[offset + 3]!,
+      )
+    }
+    index.finish()
+  }
+  const entry: CachedObstacleSpatialIndex = {
+    length: obstacles.length,
+    lastObstacle: obstacles[obstacles.length - 1],
+    index,
+    indexedObstacles,
+    unindexedObstacles,
+  }
+  obstacleSpatialIndexCache.set(obstacles, entry)
+  return entry
+}
+
+const queryObstaclesInRect = (
+  obstacles: Obstacle[],
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+): Obstacle[] => {
+  if (obstacles.length === 0) return []
+  const spatial = getObstacleSpatialIndex(obstacles)
+  const results: Obstacle[] = []
+  if (spatial.index && Number.isFinite(minX + minY + maxX + maxY)) {
+    const ids = spatial.index.search(minX, minY, maxX, maxY)
+    if (ids.length > 1) ids.sort((a, b) => a - b)
+    for (let i = 0; i < ids.length; i++) {
+      results.push(spatial.indexedObstacles[ids[i]!]!)
+    }
+  } else {
+    results.push(...spatial.indexedObstacles)
+  }
+  if (spatial.unindexedObstacles.length > 0) {
+    results.push(...spatial.unindexedObstacles)
+  }
+  return results
 }
 
 const getPointToObstacleDistance = (
@@ -122,8 +231,9 @@ const hasPreloadedViaToBoardObstacleConflict = ({
   layerCount: number
   viaToPadClearance: number
   allowBlindAndBuriedVias?: boolean
-}): boolean =>
-  routes.some((route) => {
+}): boolean => {
+  if (boardObstacles.length === 0) return false
+  return routes.some((route) => {
     if (!movablePreloadedConnectionNames.has(route.connectionName)) {
       return false
     }
@@ -131,8 +241,16 @@ const hasPreloadedViaToBoardObstacleConflict = ({
       layerCount,
       allowBlindAndBuriedVias,
     }).viaSpans
-    return viaSpans.some((via) =>
-      boardObstacles.some((obstacle) => {
+    return viaSpans.some((via) => {
+      const clearanceRadius = via.diameter / 2 + viaToPadClearance
+      const candidates = queryObstaclesInRect(
+        boardObstacles,
+        via.center.x - clearanceRadius - 1e-6,
+        via.center.y - clearanceRadius - 1e-6,
+        via.center.x + clearanceRadius + 1e-6,
+        via.center.y + clearanceRadius + 1e-6,
+      )
+      return candidates.some((obstacle) => {
         if (isPipeline9ObstacleConnectedToRoute({ obstacle, route, connMap }))
           return false
         const obstacleZLayers = getObstacleZLayers(obstacle, layerCount)
@@ -140,12 +258,12 @@ const hasPreloadedViaToBoardObstacleConflict = ({
           return false
         }
         return (
-          getPointToObstacleDistance(via.center, obstacle) <
-          via.diameter / 2 + viaToPadClearance
+          getPointToObstacleDistance(via.center, obstacle) < clearanceRadius
         )
-      }),
-    )
+      })
+    })
   })
+}
 
 /** Runs the regular high-density cleanup pipeline for a B01 fallback region. */
 export class Pipeline9RegionalFallbackSolver extends BaseSolver {
@@ -276,13 +394,37 @@ export class Pipeline9RegionalFallbackSolver extends BaseSolver {
         Number(this.stats.forceImproveCandidateRejectionCount ?? 0) + 1
       return false
     }
+    const repairNode = this.params.nodeWithPortPoints
+    let repairMinX = repairNode.center.x - repairNode.width / 2
+    let repairMaxX = repairNode.center.x + repairNode.width / 2
+    let repairMinY = repairNode.center.y - repairNode.height / 2
+    let repairMaxY = repairNode.center.y + repairNode.height / 2
+    for (const route of forceImprovedRoutes) {
+      for (const point of route.route) {
+        if (point.x < repairMinX) repairMinX = point.x
+        if (point.x > repairMaxX) repairMaxX = point.x
+        if (point.y < repairMinY) repairMinY = point.y
+        if (point.y > repairMaxY) repairMaxY = point.y
+      }
+    }
+    const repairPadding =
+      Math.max(this.params.obstacleMargin, 0.2) +
+      Math.max(this.params.traceWidth, this.params.viaDiameter) +
+      2
+    const localRepairObstacles = queryObstaclesInRect(
+      this.params.obstacles,
+      repairMinX - repairPadding,
+      repairMinY - repairPadding,
+      repairMaxX + repairPadding,
+      repairMaxY + repairPadding,
+    )
     const repairSolver = new Pipeline4HighDensityRepairSolver({
-      nodeWithPortPoints: [this.params.nodeWithPortPoints],
+      nodeWithPortPoints: [repairNode],
       hdRoutes: forceImprovedRoutes,
       fixedHdRoutes,
       layerCount: this.params.layerCount,
       allowBlindAndBuriedVias: this.params.allowBlindAndBuriedVias,
-      obstacles: this.params.obstacles,
+      obstacles: localRepairObstacles,
       colorMap: this.params.colorMap,
       repairMargin: this.params.obstacleMargin,
       minimumTraceWidth: this.params.traceWidth,

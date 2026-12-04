@@ -1,4 +1,5 @@
 import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
+import Flatbush from "flatbush"
 import { isObstacleConnectedToRoute } from "lib/solvers/TraceWidthSolver/isObstacleConnectedToRoute"
 import type {
   HighDensityRoute,
@@ -18,6 +19,42 @@ type PreloadedTerminalInput = {
   layerCount: number
 }
 
+type RectangularPadIndex = {
+  pads: Obstacle[]
+  spatialIndex: Flatbush | null
+}
+
+const PAD_SEARCH_EPSILON_MM = 1e-6
+
+const buildRectangularPadIndex = (
+  obstacles: Obstacle[],
+): RectangularPadIndex => {
+  const pads: Obstacle[] = []
+  for (let i = 0; i < obstacles.length; i++) {
+    const obstacle = obstacles[i]!
+    if (obstacle.type === "rect" && !obstacle.shape) {
+      pads.push(obstacle)
+    }
+  }
+  if (pads.length === 0) {
+    return { pads, spatialIndex: null }
+  }
+  const spatialIndex = new Flatbush(pads.length)
+  for (let i = 0; i < pads.length; i++) {
+    const pad = pads[i]!
+    const halfWidth = pad.width / 2
+    const halfHeight = pad.height / 2
+    spatialIndex.add(
+      pad.center.x - halfWidth,
+      pad.center.y - halfHeight,
+      pad.center.x + halfWidth,
+      pad.center.y + halfHeight,
+    )
+  }
+  spatialIndex.finish()
+  return { pads, spatialIndex }
+}
+
 // Match board-world points in mm (+X right, +Y up) to physical terminals.
 export const addTerminalPcbPortIds = <Route extends HighDensityRoute>({
   routes,
@@ -28,9 +65,19 @@ export const addTerminalPcbPortIds = <Route extends HighDensityRoute>({
   portPoints: PortPoint[]
   connMap: ConnectivityMap
 }): Route[] => {
-  const terminalPorts = portPoints.filter(
-    (port) => port.pcb_port_id !== undefined,
-  )
+  const terminalPortsByNet = new Map<string, PortPoint[]>()
+  for (let i = 0; i < portPoints.length; i++) {
+    const port = portPoints[i]!
+    if (port.pcb_port_id === undefined) continue
+    const netId =
+      connMap.getNetConnectedToId(port.connectionName) ??
+      port.rootConnectionName ??
+      port.connectionName
+    const bucket = terminalPortsByNet.get(netId)
+    if (bucket) bucket.push(port)
+    else terminalPortsByNet.set(netId, [port])
+  }
+  if (terminalPortsByNet.size === 0) return routes.slice()
   return routes.map((route): Route => {
     const start = route.route[0]
     const end = route.route.at(-1)
@@ -38,12 +85,8 @@ export const addTerminalPcbPortIds = <Route extends HighDensityRoute>({
       connMap.getNetConnectedToId(route.connectionName) ??
       route.rootConnectionName ??
       route.connectionName
-    const sameNetTerminals = terminalPorts.filter(
-      (terminal) =>
-        (connMap.getNetConnectedToId(terminal.connectionName) ??
-          terminal.rootConnectionName ??
-          terminal.connectionName) === netId,
-    )
+    const sameNetTerminals = terminalPortsByNet.get(netId)
+    if (!sameNetTerminals) return route
     const startTerminal = sameNetTerminals.find(
       (terminal) =>
         start !== undefined &&
@@ -73,21 +116,35 @@ export const addTerminalPcbPortIds = <Route extends HighDensityRoute>({
 
 function isRouteInsideConnectedPad(
   route: PreloadedHighDensityRoute,
-  { connMap, obstacles, layerCount }: PreloadedTerminalInput,
+  { connMap, layerCount }: PreloadedTerminalInput,
+  padIndex: RectangularPadIndex,
 ): boolean {
   const hasTerminal =
     route.startPcbPortId !== undefined || route.endPcbPortId !== undefined
-  if (!hasTerminal || route.vias.length > 0) return false
-  for (const obstacle of obstacles) {
-    const isRectangularPad = obstacle.type === "rect" && !obstacle.shape
-    if (!isRectangularPad) continue
-    if (!isObstacleConnectedToRoute(obstacle, route, connMap)) continue
+  if (!hasTerminal || route.vias.length > 0 || !padIndex.spatialIndex) {
+    return false
+  }
+  if (route.route.length === 0) {
+    return padIndex.pads.some((pad) =>
+      isObstacleConnectedToRoute(pad, route, connMap),
+    )
+  }
+  const firstPoint = route.route[0]!
+  const candidatePadIndices = padIndex.spatialIndex.search(
+    firstPoint.x - PAD_SEARCH_EPSILON_MM,
+    firstPoint.y - PAD_SEARCH_EPSILON_MM,
+    firstPoint.x + PAD_SEARCH_EPSILON_MM,
+    firstPoint.y + PAD_SEARCH_EPSILON_MM,
+  )
+  for (let i = 0; i < candidatePadIndices.length; i++) {
+    const obstacle = padIndex.pads[candidatePadIndices[i]!]!
     const isInsidePad = route.route.every(
       (point) =>
         obstacle.layers.includes(mapZToLayerName(point.z, layerCount)) &&
         isPointInRect(point, obstacle),
     )
-    if (isInsidePad) return true
+    if (!isInsidePad) continue
+    if (isObstacleConnectedToRoute(obstacle, route, connMap)) return true
   }
   return false
 }
@@ -100,8 +157,10 @@ export function preparePreloadedTerminalRoutes(
     portPoints: input.nodePortPoints.flatMap((node) => node.portPoints),
     connMap: input.connMap,
   })
+  const padIndex = buildRectangularPadIndex(input.obstacles)
+  if (!padIndex.spatialIndex) return routes
   return routes.map((route): PreloadedHighDensityRoute => {
-    if (!isRouteInsideConnectedPad(route, input)) return route
+    if (!isRouteInsideConnectedPad(route, input, padIndex)) return route
     // This path is component copper; regional repair must preserve it.
     return { ...route, isThroughObstacle: true }
   })

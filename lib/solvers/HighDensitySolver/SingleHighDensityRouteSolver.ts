@@ -39,6 +39,16 @@ const connectionLabel = (
     .filter(Boolean)
     .join("\n")
 
+const VIA_STATIC_CLEARANCE_CACHE_SLOTS = 1024
+const VIA_STATIC_CLEARANCE_CACHE_MASK = VIA_STATIC_CLEARANCE_CACHE_SLOTS - 1
+const FREE_PLANAR_CACHE_SLOTS = 2048
+const FREE_PLANAR_CACHE_MASK = FREE_PLANAR_CACHE_SLOTS - 1
+const DIRECT_SEGMENT_SCAN_THRESHOLD = 12
+const DIRECT_VIA_SCAN_THRESHOLD = 16
+const EMPTY_VIA_LIST: { x: number; y: number }[] = []
+const EMPTY_SEGMENT_LIST: IndexedObstacleSegment[] = []
+const EMPTY_INDEX_LIST: number[] = []
+
 export class SingleHighDensityRouteSolver extends BaseSolver {
   override getSolverName(): string {
     return "SingleHighDensityRouteSolver"
@@ -93,9 +103,26 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
   obstacleSegmentIndexByLayer = new Map<number, Flatbush>()
   obstacleVias: IndexedObstacleVia[] = []
   obstacleViaIndex: Flatbush | null = null
-  freePlanarObstaclePoints = new Map<number, FreePlanarObstaclePoint>()
+  private readonly freePlanarCacheCoords = new Float64Array(
+    FREE_PLANAR_CACHE_SLOTS * 3,
+  )
+  private readonly freePlanarCacheValid = new Uint8Array(
+    FREE_PLANAR_CACHE_SLOTS,
+  )
+  private readonly sharedSegmentIdsScratch: number[] = []
+  private readonly sharedViaIdsScratch: number[] = []
   cachedPlanarTraceProximity: number | undefined
   cachedPlanarViaProximity: number | undefined
+  private readonly viaStaticClearanceCoords = new Float64Array(
+    VIA_STATIC_CLEARANCE_CACHE_SLOTS * 2,
+  )
+  private readonly viaStaticClearanceResults = new Int8Array(
+    VIA_STATIC_CLEARANCE_CACHE_SLOTS,
+  ).fill(-1)
+  private cachedViaStaticTraceProximity: number | undefined
+  private cachedViaStaticViaProximity: number | undefined
+  private cachedViaStaticViaDiameter: number | undefined
+  private cachedViaStaticPadCount = -1
 
   /** For debugging/animating the exploration */
   debug_exploredNodesOrdered: Array<{
@@ -378,8 +405,12 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
 
     if (isVia && node.parent) {
       const viasInMyRoute = this.getViasInNodePath(node.parent)
-      for (const via of viasInMyRoute) {
-        if (distance(node, via) < this.viaDiameter / 2 + margin) {
+      const selfViaMinDist = this.viaDiameter / 2 + margin
+      for (let i = 0; i < viasInMyRoute.length; i++) {
+        const via = viasInMyRoute[i]!
+        const dx = node.x - via.x
+        const dy = node.y - via.y
+        if (Math.sqrt(dx * dx + dy * dy) < selfViaMinDist) {
           return true
         }
       }
@@ -387,6 +418,41 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
 
     const traceProximity = this.traceThickness + margin
     const viaProximity = this.viaDiameter / 2 + this.traceThickness / 2 + margin
+
+    // Through-via static obstacle clearance depends only on (x, y) and clearance
+    // parameters, not on destination z or the ancestor path.
+    let viaCacheSlot = -1
+    if (isVia && !planarObstacleQuery && this.gridWidth !== undefined) {
+      if (
+        this.cachedViaStaticTraceProximity !== traceProximity ||
+        this.cachedViaStaticViaProximity !== viaProximity ||
+        this.cachedViaStaticViaDiameter !== this.viaDiameter ||
+        this.cachedViaStaticPadCount !== this.padObstacles.length
+      ) {
+        this.viaStaticClearanceResults.fill(-1)
+        this.cachedViaStaticTraceProximity = traceProximity
+        this.cachedViaStaticViaProximity = viaProximity
+        this.cachedViaStaticViaDiameter = this.viaDiameter
+        this.cachedViaStaticPadCount = this.padObstacles.length
+      }
+      const xIndex = Math.round(node.x / this.cellStep) - this.gridMinXIndex
+      const yIndex = Math.round(node.y / this.cellStep) - this.gridMinYIndex
+      const xyKey = yIndex * this.gridWidth + xIndex
+      if (Number.isSafeInteger(xyKey)) {
+        viaCacheSlot = xyKey & VIA_STATIC_CLEARANCE_CACHE_MASK
+        const cached = this.viaStaticClearanceResults[viaCacheSlot]!
+        if (cached >= 0) {
+          const coordIndex = viaCacheSlot * 2
+          if (
+            this.viaStaticClearanceCoords[coordIndex] === node.x &&
+            this.viaStaticClearanceCoords[coordIndex + 1] === node.y
+          ) {
+            return cached === 1
+          }
+        }
+      }
+    }
+
     // Planar point clearance is independent of the parent. Supplied queries
     // must cover the full point rectangle before their result can be reused.
     const canCachePlanarPoint =
@@ -399,24 +465,27 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
     const pointKey = canCachePlanarPoint
       ? (planarObstacleQuery?.pointKey ?? this.getNodeKey(node))
       : undefined
-    if (pointKey !== undefined) {
+    let freePlanarSlot = -1
+    if (pointKey !== undefined && Number.isSafeInteger(pointKey)) {
       if (
         this.cachedPlanarTraceProximity !== traceProximity ||
         this.cachedPlanarViaProximity !== viaProximity
       ) {
-        this.freePlanarObstaclePoints.clear()
+        this.freePlanarCacheValid.fill(0)
         this.cachedPlanarTraceProximity = traceProximity
         this.cachedPlanarViaProximity = viaProximity
       }
-      const freePoint = this.freePlanarObstaclePoints.get(pointKey)
-      // A rounded grid key can represent different floating-point coordinates.
-      if (
-        freePoint &&
-        freePoint.x === node.x &&
-        freePoint.y === node.y &&
-        freePoint.z === node.z
-      ) {
-        return false
+      freePlanarSlot = pointKey & FREE_PLANAR_CACHE_MASK
+      if (this.freePlanarCacheValid[freePlanarSlot] === 1) {
+        const coordIndex = freePlanarSlot * 3
+        // A rounded grid key can represent different floating-point coordinates.
+        if (
+          this.freePlanarCacheCoords[coordIndex] === node.x &&
+          this.freePlanarCacheCoords[coordIndex + 1] === node.y &&
+          this.freePlanarCacheCoords[coordIndex + 2] === node.z
+        ) {
+          return false
+        }
       }
     }
     const indexedSegments =
@@ -438,8 +507,8 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
       []
     const queryBounds = planarObstacleQuery?.segmentBounds
     if (indexedSegments) {
-      for (const segmentId of nearbySegmentIds) {
-        const segment = indexedSegments[segmentId]
+      for (let i = 0; i < nearbySegmentIds.length; i++) {
+        const segment = indexedSegments[nearbySegmentIds[i]!]
         if (!segment || segment.connectedToCurrentConnection) continue
         if (!isVia && segment.z !== node.z) continue
         if (
@@ -471,21 +540,49 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
             ),
           ) < traceProximity
         ) {
+          if (viaCacheSlot >= 0) {
+            const coordIndex = viaCacheSlot * 2
+            this.viaStaticClearanceCoords[coordIndex] = node.x
+            this.viaStaticClearanceCoords[coordIndex + 1] = node.y
+            this.viaStaticClearanceResults[viaCacheSlot] = 1
+          }
           return true
         }
       }
     }
 
     if (this.obstacleViaIndex) {
-      const nearbyViaIds = this.obstacleViaIndex.search(
-        node.x - viaProximity,
-        node.y - viaProximity,
-        node.x + viaProximity,
-        node.y + viaProximity,
-      )
-      for (const viaId of nearbyViaIds) {
-        const via = this.obstacleVias[viaId]
-        if (via && distance(node, via) < viaProximity) {
+      const useSharedViaQuery =
+        !isVia &&
+        planarObstacleQuery?.viaIds !== undefined &&
+        planarObstacleQuery.viaQueryProximity === viaProximity
+      const nearbyViaIds = useSharedViaQuery
+        ? planarObstacleQuery!.viaIds!
+        : this.obstacleViaIndex.search(
+            node.x - viaProximity,
+            node.y - viaProximity,
+            node.x + viaProximity,
+            node.y + viaProximity,
+          )
+      const obstacleVias = this.obstacleVias
+      for (let i = 0; i < nearbyViaIds.length; i++) {
+        const via = obstacleVias[nearbyViaIds[i]!]
+        if (!via) continue
+        const dx = node.x - via.x
+        const dy = node.y - via.y
+        if (
+          useSharedViaQuery &&
+          (Math.abs(dx) > viaProximity || Math.abs(dy) > viaProximity)
+        ) {
+          continue
+        }
+        if (Math.sqrt(dx * dx + dy * dy) < viaProximity) {
+          if (viaCacheSlot >= 0) {
+            const coordIndex = viaCacheSlot * 2
+            this.viaStaticClearanceCoords[coordIndex] = node.x
+            this.viaStaticClearanceCoords[coordIndex + 1] = node.y
+            this.viaStaticClearanceResults[viaCacheSlot] = 1
+          }
           return true
         }
       }
@@ -495,15 +592,28 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
       this.numRoutes === 0 &&
       this.doesSegmentIntersectPad({ start: node, end: node }, isVia)
     ) {
+      if (viaCacheSlot >= 0) {
+        const coordIndex = viaCacheSlot * 2
+        this.viaStaticClearanceCoords[coordIndex] = node.x
+        this.viaStaticClearanceCoords[coordIndex + 1] = node.y
+        this.viaStaticClearanceResults[viaCacheSlot] = 1
+      }
       return true
     }
 
-    if (pointKey !== undefined) {
-      this.freePlanarObstaclePoints.set(pointKey, {
-        x: node.x,
-        y: node.y,
-        z: node.z,
-      })
+    if (viaCacheSlot >= 0) {
+      const coordIndex = viaCacheSlot * 2
+      this.viaStaticClearanceCoords[coordIndex] = node.x
+      this.viaStaticClearanceCoords[coordIndex + 1] = node.y
+      this.viaStaticClearanceResults[viaCacheSlot] = 0
+    }
+
+    if (freePlanarSlot >= 0) {
+      const coordIndex = freePlanarSlot * 3
+      this.freePlanarCacheCoords[coordIndex] = node.x
+      this.freePlanarCacheCoords[coordIndex + 1] = node.y
+      this.freePlanarCacheCoords[coordIndex + 2] = node.z
+      this.freePlanarCacheValid[freePlanarSlot] = 1
     }
     return false
   }
@@ -519,10 +629,15 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
       node.y > this.bounds.maxY - margin
     if (tooClose && !isVia) {
       // If it's close to B or A it's an exception
-      if (
-        distance(node, this.B) < margin * 2 ||
-        distance(node, this.A) < margin * 2
-      ) {
+      const exceptionRadius = margin * 2
+      const dxB = node.x - this.B.x
+      const dyB = node.y - this.B.y
+      if (Math.sqrt(dxB * dxB + dyB * dyB) < exceptionRadius) {
+        return false
+      }
+      const dxA = node.x - this.A.x
+      const dyA = node.y - this.A.y
+      if (Math.sqrt(dxA * dxA + dyA * dyA) < exceptionRadius) {
         return false
       }
     }
@@ -624,14 +739,36 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
   ): PlanarObstacleQuery | undefined {
     const parent = node.parent
     if (!parent) return undefined
-    const segmentIndex = sharedQuery
-      ? undefined
-      : this.obstacleSegmentIndexByLayer.get(node.z)
-    const segments =
-      sharedQuery?.segments ?? this.obstacleSegmentsByLayer.get(node.z)
-    if (!segments || (!sharedQuery && !segmentIndex)) return undefined
-
     const traceProximity = this.traceThickness + this.obstacleMargin
+    if (sharedQuery) {
+      if (sharedQuery.segments.length > 0) {
+        const clearance =
+          node.z === parent.z && this.obstacleSegments.length > 0
+            ? this.NEARBY_SEGMENT_CLEARANCE
+            : 0
+        const minX = Math.min(node.x - traceProximity, parent.x - clearance)
+        const minY = Math.min(node.y - traceProximity, parent.y - clearance)
+        const maxX = Math.max(node.x + traceProximity, parent.x + clearance)
+        const maxY = Math.max(node.y + traceProximity, parent.y + clearance)
+        const queryBounds = (sharedQuery.segmentBounds ??= {
+          minX,
+          minY,
+          maxX,
+          maxY,
+        })
+        queryBounds.minX = minX
+        queryBounds.minY = minY
+        queryBounds.maxX = maxX
+        queryBounds.maxY = maxY
+      }
+      sharedQuery.pointQueryProximity = traceProximity
+      sharedQuery.pointKey = pointKey
+      return sharedQuery
+    }
+    const segmentIndex = this.obstacleSegmentIndexByLayer.get(node.z)
+    const segments = this.obstacleSegmentsByLayer.get(node.z)
+    if (!segments || !segmentIndex) return undefined
+
     const clearance =
       node.z === parent.z && this.obstacleSegments.length > 0
         ? this.NEARBY_SEGMENT_CLEARANCE
@@ -641,24 +778,9 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
     const minY = Math.min(node.y - traceProximity, parent.y - clearance)
     const maxX = Math.max(node.x + traceProximity, parent.x + clearance)
     const maxY = Math.max(node.y + traceProximity, parent.y + clearance)
-    if (sharedQuery) {
-      const queryBounds = (sharedQuery.segmentBounds ??= {
-        minX,
-        minY,
-        maxX,
-        maxY,
-      })
-      queryBounds.minX = minX
-      queryBounds.minY = minY
-      queryBounds.maxX = maxX
-      queryBounds.maxY = maxY
-      sharedQuery.pointQueryProximity = traceProximity
-      sharedQuery.pointKey = pointKey
-      return sharedQuery
-    }
     return {
       segments,
-      segmentIds: segmentIndex!.search(minX, minY, maxX, maxY),
+      segmentIds: segmentIndex.search(minX, minY, maxX, maxY),
       pointQueryProximity: traceProximity,
       pointKey,
     }
@@ -667,7 +789,8 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
   getPlanarNeighborObstacleQuery(node: Node): PlanarObstacleQuery | undefined {
     const segmentIndex = this.obstacleSegmentIndexByLayer.get(node.z)
     const segments = this.obstacleSegmentsByLayer.get(node.z)
-    if (!segmentIndex || !segments) return undefined
+    const viaIndex = this.obstacleViaIndex
+    if ((!segmentIndex || !segments) && !viaIndex) return undefined
     const traceProximity = this.traceThickness + this.obstacleMargin
     const clearance =
       this.obstacleSegments.length > 0 ? this.NEARBY_SEGMENT_CLEARANCE : 0
@@ -676,19 +799,89 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
     const minimumNeighborY = clamp(node.y - this.cellStep, minY, maxY)
     const maximumNeighborX = clamp(node.x + this.cellStep, minX, maxX)
     const maximumNeighborY = clamp(node.y + this.cellStep, minY, maxY)
+    let segmentIds: number[] | undefined
+    if (segmentIndex && segments) {
+      const segMinX = Math.min(
+        minimumNeighborX - traceProximity,
+        node.x - clearance,
+      )
+      const segMinY = Math.min(
+        minimumNeighborY - traceProximity,
+        node.y - clearance,
+      )
+      const segMaxX = Math.max(
+        maximumNeighborX + traceProximity,
+        node.x + clearance,
+      )
+      const segMaxY = Math.max(
+        maximumNeighborY + traceProximity,
+        node.y + clearance,
+      )
+      if (
+        segments.length <= DIRECT_SEGMENT_SCAN_THRESHOLD &&
+        segmentIndex.search === Flatbush.prototype.search
+      ) {
+        const scratch = this.sharedSegmentIdsScratch
+        scratch.length = 0
+        for (let i = 0; i < segments.length; i++) {
+          const seg = segments[i]!
+          if (
+            segMaxX >= seg.minX &&
+            segMinX <= seg.maxX &&
+            segMaxY >= seg.minY &&
+            segMinY <= seg.maxY
+          ) {
+            scratch.push(i)
+          }
+        }
+        segmentIds = scratch
+      } else {
+        segmentIds = segmentIndex.search(segMinX, segMinY, segMaxX, segMaxY)
+      }
+    }
+    let viaIds: number[] | undefined
+    let viaQueryProximity: number | undefined
+    if (viaIndex) {
+      viaQueryProximity =
+        this.viaDiameter / 2 + this.traceThickness / 2 + this.obstacleMargin
+      const viaMinX = minimumNeighborX - viaQueryProximity
+      const viaMinY = minimumNeighborY - viaQueryProximity
+      const viaMaxX = maximumNeighborX + viaQueryProximity
+      const viaMaxY = maximumNeighborY + viaQueryProximity
+      const obstacleVias = this.obstacleVias
+      if (
+        obstacleVias.length <= DIRECT_VIA_SCAN_THRESHOLD &&
+        viaIndex.search === Flatbush.prototype.search
+      ) {
+        const scratch = this.sharedViaIdsScratch
+        scratch.length = 0
+        for (let i = 0; i < obstacleVias.length; i++) {
+          const via = obstacleVias[i]!
+          if (
+            via.x >= viaMinX &&
+            via.x <= viaMaxX &&
+            via.y >= viaMinY &&
+            via.y <= viaMaxY
+          ) {
+            scratch.push(i)
+          }
+        }
+        viaIds = scratch
+      } else {
+        viaIds = viaIndex.search(viaMinX, viaMinY, viaMaxX, viaMaxY)
+      }
+    }
     return {
-      segments,
-      segmentIds: segmentIndex.search(
-        Math.min(minimumNeighborX - traceProximity, node.x - clearance),
-        Math.min(minimumNeighborY - traceProximity, node.y - clearance),
-        Math.max(maximumNeighborX + traceProximity, node.x + clearance),
-        Math.max(maximumNeighborY + traceProximity, node.y + clearance),
-      ),
+      segments: segments ?? EMPTY_SEGMENT_LIST,
+      segmentIds: segmentIds ?? EMPTY_INDEX_LIST,
+      viaIds,
+      viaQueryProximity,
     }
   }
 
   buildObstacleIndexes() {
-    this.freePlanarObstaclePoints.clear()
+    this.freePlanarCacheValid.fill(0)
+    this.viaStaticClearanceResults.fill(-1)
     if (this.obstacleRoutes.length === 0) {
       this.obstacleSegmentIndex = null
       this.obstacleSegmentsByLayer.clear()
@@ -775,18 +968,23 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
   }
 
   computeH(node: Node) {
+    const dx = node.x - this.B.x
+    const dy = node.y - this.B.y
     return (
-      distance(node, this.B) +
+      Math.sqrt(dx * dx + dy * dy) +
       // via penalty (one via can reach any layer, so just check if layers differ)
       (node.z !== this.B.z ? this.viaPenaltyDistance : 0)
     )
   }
 
   computeG(node: Node) {
+    const parent = node.parent!
+    const dx = node.x - parent.x
+    const dy = node.y - parent.y
     return (
-      (node.parent?.g ?? 0) +
-      (node.z === node.parent?.z ? 0 : this.viaPenaltyDistance) +
-      distance(node, node.parent!)
+      (parent?.g ?? 0) +
+      (node.z === parent?.z ? 0 : this.viaPenaltyDistance) +
+      Math.sqrt(dx * dx + dy * dy)
     )
   }
 
@@ -794,10 +992,19 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
     return g + h * this.GREEDY_MULTIPLER
   }
 
-  setNodeCosts(node: Node) {
+  setNodeCosts(node: Node, _nodeKey?: number) {
     node.g = this.computeG(node)
     node.h = this.computeH(node)
     node.f = this.computeF(node.g, node.h)
+  }
+
+  protected hasNativePlanarObstacleChecks(): boolean {
+    return (
+      this.isNodeTooCloseToObstacle ===
+        SingleHighDensityRouteSolver.prototype.isNodeTooCloseToObstacle &&
+      this.doesPathToParentIntersectObstacle ===
+        SingleHighDensityRouteSolver.prototype.doesPathToParentIntersectObstacle
+    )
   }
 
   getNodeKey(node: Node) {
@@ -810,28 +1017,41 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
     const neighbors: Node[] = []
     let sharedPlanarObstacleQuery: PlanarObstacleQuery | undefined
     let queriedPlanarNeighbors = false
+    let neighborhoodEmpty = false
+    const canFastSkipEmpty =
+      this.numRoutes > 0 && this.hasNativePlanarObstacleChecks()
+    const hasNoLayerObstacles =
+      canFastSkipEmpty &&
+      !this.obstacleSegmentIndexByLayer.has(node.z) &&
+      this.obstacleViaIndex === null
 
     const { maxX, minX, maxY, minY } = this.bounds
-    const lowerY = clamp(node.y - this.cellStep, minY, maxY)
+    const cellStep = this.cellStep
+    const gridMinXIndex = this.gridMinXIndex
+    const gridMinYIndex = this.gridMinYIndex
+    const gridWidth = this.gridWidth
+    const zOffset = node.z * this.gridHeight
+    const lowerY = clamp(node.y - cellStep, minY, maxY)
     const centerY = clamp(node.y, minY, maxY)
-    const upperY = clamp(node.y + this.cellStep, minY, maxY)
-    const lowerYIndex = Math.round(lowerY / this.cellStep) - this.gridMinYIndex
-    const centerYIndex =
-      Math.round(centerY / this.cellStep) - this.gridMinYIndex
-    const upperYIndex = Math.round(upperY / this.cellStep) - this.gridMinYIndex
+    const upperY = clamp(node.y + cellStep, minY, maxY)
+    const lowerYIndex = Math.round(lowerY / cellStep) - gridMinYIndex
+    const centerYIndex = Math.round(centerY / cellStep) - gridMinYIndex
+    const upperYIndex = Math.round(upperY / cellStep) - gridMinYIndex
+    const exploredNodes = this.exploredNodes
 
     for (let x = -1; x <= 1; x++) {
-      const neighborX = clamp(node.x + x * this.cellStep, minX, maxX)
-      const xIndex = Math.round(neighborX / this.cellStep) - this.gridMinXIndex
+      const neighborX = clamp(node.x + x * cellStep, minX, maxX)
+      const xIndex = Math.round(neighborX / cellStep) - gridMinXIndex
       for (let y = -1; y <= 1; y++) {
         if (x === 0 && y === 0) continue
 
         const neighborY = y < 0 ? lowerY : y === 0 ? centerY : upperY
         const yIndex =
           y < 0 ? lowerYIndex : y === 0 ? centerYIndex : upperYIndex
-        const neighborKey =
-          (node.z * this.gridHeight + yIndex) * this.gridWidth + xIndex
-        if (this.exploredNodes.has(neighborKey)) continue
+        const neighborKey = (zOffset + yIndex) * gridWidth + xIndex
+        if (exploredNodes.has(neighborKey)) {
+          continue
+        }
         const neighbor: Node = {
           x: neighborX,
           y: neighborY,
@@ -842,79 +1062,123 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
           parent: node,
         }
 
-        if (!queriedPlanarNeighbors) {
-          sharedPlanarObstacleQuery = this.getPlanarNeighborObstacleQuery(node)
-          queriedPlanarNeighbors = true
+        if (!this.debugEnabled && this.isNodeTooCloseToEdge(neighbor, false)) {
+          exploredNodes.add(neighborKey)
+          continue
         }
-        const planarObstacleQuery = this.getPlanarObstacleQuery(
-          neighbor,
-          sharedPlanarObstacleQuery,
-          neighborKey,
-        )
-        if (
-          this.isNodeTooCloseToObstacle(
-            neighbor,
-            undefined,
-            false,
-            planarObstacleQuery,
-          )
-        ) {
-          if (this.debugEnabled) {
-            this.debug_nodesTooCloseToObstacle.add(neighborKey)
+
+        if (!hasNoLayerObstacles) {
+          if (!queriedPlanarNeighbors) {
+            sharedPlanarObstacleQuery =
+              this.getPlanarNeighborObstacleQuery(node)
+            queriedPlanarNeighbors = true
+            neighborhoodEmpty =
+              canFastSkipEmpty &&
+              sharedPlanarObstacleQuery !== undefined &&
+              (sharedPlanarObstacleQuery.segmentIds === undefined ||
+                sharedPlanarObstacleQuery.segmentIds.length === 0) &&
+              (sharedPlanarObstacleQuery.viaIds === undefined ||
+                sharedPlanarObstacleQuery.viaIds.length === 0)
           }
-          this.exploredNodes.add(neighborKey)
-          continue
-        }
+          if (!neighborhoodEmpty) {
+            const planarObstacleQuery = this.getPlanarObstacleQuery(
+              neighbor,
+              sharedPlanarObstacleQuery,
+              neighborKey,
+            )
+            if (
+              this.isNodeTooCloseToObstacle(
+                neighbor,
+                undefined,
+                false,
+                planarObstacleQuery,
+              )
+            ) {
+              if (this.debugEnabled) {
+                this.debug_nodesTooCloseToObstacle.add(neighborKey)
+              }
+              exploredNodes.add(neighborKey)
+              continue
+            }
 
-        if (this.isNodeTooCloseToEdge(neighbor, false)) {
-          this.exploredNodes.add(neighborKey)
-          continue
-        }
+            if (
+              this.debugEnabled &&
+              this.isNodeTooCloseToEdge(neighbor, false)
+            ) {
+              exploredNodes.add(neighborKey)
+              continue
+            }
 
-        if (
-          this.doesPathToParentIntersectObstacle(neighbor, planarObstacleQuery)
-        ) {
-          if (this.debugEnabled) {
-            this.debug_nodePathToParentIntersectsObstacle.add(neighborKey)
+            if (
+              this.doesPathToParentIntersectObstacle(
+                neighbor,
+                planarObstacleQuery,
+              )
+            ) {
+              if (this.debugEnabled) {
+                this.debug_nodePathToParentIntersectsObstacle.add(neighborKey)
+              }
+              exploredNodes.add(neighborKey)
+              continue
+            }
+          } else if (
+            this.debugEnabled &&
+            this.isNodeTooCloseToEdge(neighbor, false)
+          ) {
+            exploredNodes.add(neighborKey)
+            continue
           }
-          this.exploredNodes.add(neighborKey)
+        } else if (
+          this.debugEnabled &&
+          this.isNodeTooCloseToEdge(neighbor, false)
+        ) {
+          exploredNodes.add(neighborKey)
           continue
         }
 
-        this.setNodeCosts(neighbor)
+        this.setNodeCosts(neighbor, neighborKey)
 
         neighbors.push(neighbor)
       }
     }
 
     // A through-via uses the same XY clearance on every destination layer.
-    let viaIsClear: boolean | undefined
-    for (const newZ of this.availableZ) {
-      if (newZ === node.z) continue
+    if (this.availableZ.length > 1 && !this.isNodeTooCloseToEdge(node, true)) {
+      const viaXIndex = Math.round(node.x / cellStep) - gridMinXIndex
+      const viaYIndex = Math.round(node.y / cellStep) - gridMinYIndex
+      const viaLayerStride = this.gridHeight * gridWidth
+      const viaXYOffset = viaYIndex * gridWidth + viaXIndex
+      const viaMargin = this.viaDiameter / 2 + this.obstacleMargin / 2
+      let viaIsClear: boolean | undefined
+      for (let i = 0; i < this.availableZ.length; i++) {
+        const newZ = this.availableZ[i]!
+        if (newZ === node.z) continue
+        const viaKey = newZ * viaLayerStride + viaXYOffset
+        if (exploredNodes.has(viaKey)) {
+          continue
+        }
 
-      const viaNeighbor: Node = {
-        x: node.x,
-        y: node.y,
-        z: newZ,
-        g: node.g,
-        h: node.h,
-        f: node.f,
-        parent: node,
-      }
+        const viaNeighbor: Node = {
+          x: node.x,
+          y: node.y,
+          z: newZ,
+          g: node.g,
+          h: node.h,
+          f: node.f,
+          parent: node,
+        }
 
-      if (this.exploredNodes.has(this.getNodeKey(viaNeighbor))) continue
-      if (viaIsClear === undefined) {
-        viaIsClear =
-          !this.isNodeTooCloseToEdge(viaNeighbor, true) &&
-          !this.isNodeTooCloseToObstacle(
+        if (viaIsClear === undefined) {
+          viaIsClear = !this.isNodeTooCloseToObstacle(
             viaNeighbor,
-            this.viaDiameter / 2 + this.obstacleMargin / 2,
+            viaMargin,
             true,
           )
+        }
+        if (!viaIsClear) break
+        this.setNodeCosts(viaNeighbor, viaKey)
+        neighbors.push(viaNeighbor)
       }
-      if (!viaIsClear) break
-      this.setNodeCosts(viaNeighbor)
-      neighbors.push(viaNeighbor)
     }
 
     return neighbors
@@ -932,16 +1196,32 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
   getViasInNodePath(node: Node): { x: number; y: number }[] {
     const cachedVias = this.viasInPathByNode.get(node)
     if (cachedVias) return cachedVias
+    if (!node.parent) return EMPTY_VIA_LIST
 
-    const parent = node.parent
-    const parentVias: { x: number; y: number }[] = parent
-      ? this.getViasInNodePath(parent)
-      : []
-    const vias: { x: number; y: number }[] =
-      parent && node.z !== parent.z
-        ? [{ x: node.x, y: node.y }, ...parentVias]
-        : parentVias
-    this.viasInPathByNode.set(node, vias)
+    const chain: Node[] = []
+    let current: Node | null = node
+    let baseVias: { x: number; y: number }[] = EMPTY_VIA_LIST
+    while (current) {
+      const cached = this.viasInPathByNode.get(current)
+      if (cached) {
+        baseVias = cached
+        break
+      }
+      if (!current.parent) {
+        baseVias = EMPTY_VIA_LIST
+        break
+      }
+      chain.push(current)
+      current = current.parent
+    }
+    let vias = baseVias
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const chainNode = chain[i]!
+      if (chainNode.z !== chainNode.parent!.z) {
+        vias = [{ x: chainNode.x, y: chainNode.y }, ...vias]
+      }
+      this.viasInPathByNode.set(chainNode, vias)
+    }
     return vias
   }
 
@@ -992,14 +1272,11 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
   }
 
   _step() {
+    const exploredNodes = this.exploredNodes
     let currentNode = this.candidates.dequeue()
     let currentNodeKey = currentNode ? this.getNodeKey(currentNode) : undefined
 
-    while (
-      currentNode &&
-      currentNodeKey &&
-      this.exploredNodes.has(currentNodeKey)
-    ) {
+    while (currentNode && currentNodeKey && exploredNodes.has(currentNodeKey)) {
       currentNode = this.candidates.dequeue()
       currentNodeKey = currentNode ? this.getNodeKey(currentNode) : undefined
     }
@@ -1009,7 +1286,7 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
       this.error = "Ran out of candidate nodes to explore"
       return
     }
-    this.exploredNodes.add(currentNodeKey)
+    exploredNodes.add(currentNodeKey)
     if (this.debugEnabled) {
       this.debug_exploredNodesOrdered.push({
         key: currentNodeKey,
@@ -1023,7 +1300,9 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
       })
     }
 
-    const goalDist = distance(currentNode, this.B)
+    const goalDx = currentNode.x - this.B.x
+    const goalDy = currentNode.y - this.B.y
+    const goalDist = Math.sqrt(goalDx * goalDx + goalDy * goalDy)
 
     this.progress = this.computeProgress(
       currentNode,
@@ -1048,8 +1327,8 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
     }
 
     const neighbors = this.getNeighbors(currentNode)
-    for (const neighbor of neighbors) {
-      this.candidates.enqueue(neighbor)
+    for (let i = 0; i < neighbors.length; i++) {
+      this.candidates.enqueue(neighbors[i]!)
     }
   }
 
@@ -1253,6 +1532,8 @@ type PlanarObstacleQuery = {
   segments: IndexedObstacleSegment[]
   segmentIds: number[]
   segmentBounds?: { minX: number; minY: number; maxX: number; maxY: number }
+  viaIds?: number[]
+  viaQueryProximity?: number
   pointQueryProximity?: number
   pointKey?: number
 }
