@@ -18,6 +18,7 @@ import { checkViaPairClearance } from "lib/utils/autorouting-drc/checkViaPairCle
 import { createTraceObstacleClearanceEvaluator } from "lib/utils/autorouting-drc/createTraceObstacleClearanceEvaluator"
 import { createViaPadClearanceEvaluator } from "lib/utils/autorouting-drc/createViaPadClearanceEvaluator"
 import { combinePreloadedAndRoutedTraces } from "lib/utils/combinePreloadedAndRoutedTraces"
+import { getConnectivityMapFromSimpleRouteJson } from "lib/utils/getConnectivityMapFromSimpleRouteJson"
 import { getViaToPadClearance } from "lib/utils/getViaToPadClearance"
 import { createPipeline9FixedCopperDrcEvaluator } from "./createPipeline9FixedCopperDrcEvaluator"
 
@@ -95,6 +96,18 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
     traceClearance: drcOptions.traceClearance,
     viaClearance: drcOptions.viaToPadClearance,
   })
+  const copperPourObstacles = inputSrj.obstacles.filter(
+    (obstacle) => obstacle.isCopperPour === true,
+  )
+  const continuityOptions =
+    copperPourObstacles.length > 0
+      ? {
+          copperPourObstacles,
+          srjConnectivityMap:
+            connectivityMaps?.source ??
+            getConnectivityMapFromSimpleRouteJson(inputSrj),
+        }
+      : undefined
   const evaluate = (
     routedTraces: SimplifiedPcbTrace[],
     options: { includeTraceContinuity?: boolean } = {},
@@ -119,7 +132,7 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
       ...((options.includeTraceContinuity ??
         drcOptions.includeTraceContinuity) === false
         ? []
-        : checkTraceContinuity(circuitJson)),
+        : checkTraceContinuity(circuitJson, continuityOptions)),
       ...(drcOptions.includeTypedTraceClearance === false
         ? []
         : [...obstacleErrors.viaErrors, ...obstacleErrors.padErrors]),

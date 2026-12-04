@@ -3,8 +3,10 @@ import {
   copperPolygonsTouch,
   getPcbElementBounds,
   getPlatedHolePolygon,
-  getTraceSegmentPolygon,
+  getPourPolygon,
   getPrimaryId,
+  getSmtPadPolygon,
+  getTraceSegmentPolygon,
 } from "@tscircuit/circuit-json-util"
 import {
   type Point,
@@ -28,7 +30,13 @@ import {
   getDrcReadablePortName,
   getDrcReadableTraceName,
 } from "./drcReadableNames"
+import type { Obstacle } from "lib/types"
 import RBush from "rbush"
+
+export type CheckTraceContinuityOptions = {
+  copperPourObstacles?: ReadonlyArray<Obstacle>
+  srjConnectivityMap?: ConnectivityMap
+}
 
 type Pad = PcbSmtPad | PcbPlatedHole
 type RoutePoint = PcbTrace["route"][number]
@@ -362,9 +370,70 @@ const getMissingConnectionCenter = (
   }
 }
 
+const getSrjCopperPourPolygon = (
+  obstacle: Obstacle,
+): ReturnType<typeof circlePolygon> => {
+  if (obstacle.shape === "circle") {
+    return circlePolygon(obstacle.center, obstacle.width / 2)
+  }
+  const rotation = obstacle.ccwRotationDegrees
+  if (
+    typeof rotation === "number" &&
+    Number.isFinite(rotation) &&
+    rotation !== 0
+  ) {
+    return getSmtPadPolygon({
+      type: "pcb_smtpad",
+      pcb_smtpad_id: "",
+      layer: "top",
+      shape: "rotated_rect",
+      x: obstacle.center.x,
+      y: obstacle.center.y,
+      width: obstacle.width,
+      height: obstacle.height,
+      ccw_rotation: rotation,
+    })
+  }
+  return getSmtPadPolygon({
+    type: "pcb_smtpad",
+    pcb_smtpad_id: "",
+    layer: "top",
+    shape: "rect",
+    x: obstacle.center.x,
+    y: obstacle.center.y,
+    width: obstacle.width,
+    height: obstacle.height,
+  })
+}
+
+const getPourConnectivityNetIds = (
+  obstacle: Obstacle,
+  fullConnectivity: ConnectivityMap,
+  srjConnectivityMap?: ConnectivityMap,
+): Set<string> => {
+  const netIds = new Set<string>()
+  const addNetForAlias = (alias: string): void => {
+    const netId = fullConnectivity.getNetConnectedToId(alias)
+    if (netId) netIds.add(netId)
+  }
+  for (const connectedId of obstacle.connectedTo) {
+    addNetForAlias(connectedId)
+    if (!srjConnectivityMap) continue
+    const srjNetId =
+      srjConnectivityMap.getNetConnectedToId(connectedId) ??
+      (srjConnectivityMap.netMap[connectedId] ? connectedId : undefined)
+    if (!srjNetId) continue
+    for (const alias of srjConnectivityMap.netMap[srjNetId] ?? []) {
+      addNetForAlias(alias)
+    }
+  }
+  return netIds
+}
+
 /** Validates routed endpoints and via alignment without invoking board-wide checks. */
 export const checkTraceContinuity = (
   circuitJson: AnyCircuitElement[],
+  options: CheckTraceContinuityOptions = {},
 ): Record<string, unknown>[] => {
   const errors: Record<string, unknown>[] = []
   const ports = circuitJson.filter((element) => element.type === "pcb_port")
@@ -579,6 +648,7 @@ export const checkTraceContinuity = (
     }
     return connectedPorts.has(portId)
   }
+  const pourTouchedPortsByPourId = new Map<string, Set<string>>()
   let physicalConnectivity: ConnectivityMap | undefined
   const getPhysicalConnectivity = (): ConnectivityMap => {
     if (physicalConnectivity) return physicalConnectivity
@@ -640,6 +710,7 @@ export const checkTraceContinuity = (
     }
     type Conductor = {
       id: string
+      netId?: string
       layers: string[]
       geometry:
         | { kind: "polygon"; polygon: ReturnType<typeof circlePolygon> }
@@ -662,12 +733,14 @@ export const checkTraceContinuity = (
       polygon: ReturnType<typeof circlePolygon>,
       bridge: boolean,
       platedPort = false,
+      netId?: string,
     ): void => {
       if (polygon.isEmpty()) return
       const scaled = polygon.scale(1e6, 1e6)
       const box = scaled.box
       conductors.push({
         id,
+        netId,
         layers,
         geometry: { kind: "polygon", polygon: scaled },
         bridge,
@@ -680,16 +753,39 @@ export const checkTraceContinuity = (
     }
     for (const via of viaContacts) {
       if (via.radius === undefined) continue
-      addConductor(via.id, via.layers, circlePolygon(via, via.radius), true)
+      const viaNetId = fullConnectivity.getNetConnectedToId(
+        via.ownerTraceId ?? via.id,
+      )
+      addConductor(
+        via.id,
+        via.layers,
+        circlePolygon(via, via.radius),
+        true,
+        false,
+        viaNetId,
+      )
       if (via.ownerTraceId) connections.push([via.id, via.ownerTraceId])
     }
     for (const pad of pads) {
       if (pad.type !== "pcb_plated_hole" || !pad.pcb_port_id) continue
+      const padNetId =
+        fullConnectivity.getNetConnectedToId(pad.pcb_port_id) ??
+        fullConnectivity.getNetConnectedToId(pad.pcb_plated_hole_id)
       addConductor(
         pad.pcb_port_id,
         pad.layers,
         getPlatedHolePolygon(pad),
         true,
+        true,
+        padNetId,
+      )
+    }
+    for (const element of circuitJson) {
+      if (element.type !== "pcb_copper_pour") continue
+      addConductor(
+        element.pcb_copper_pour_id,
+        [element.layer],
+        getPourPolygon(element),
         true,
       )
     }
@@ -699,6 +795,9 @@ export const checkTraceContinuity = (
         (segment.start.x === segment.end.x && segment.start.y === segment.end.y)
       )
         continue
+      const segmentNetId = fullConnectivity.getNetConnectedToId(
+        segment.trace.pcb_trace_id,
+      )
       const radius = segment.start.width / 2
       if (!Number.isFinite(radius) || radius <= 0) {
         addConductor(
@@ -710,12 +809,15 @@ export const checkTraceContinuity = (
             segment.start.width,
           ),
           false,
+          false,
+          segmentNetId,
         )
         continue
       }
       // Construct copper polygons only for segments near a layer bridge.
       conductors.push({
         id: segment.trace.pcb_trace_id,
+        netId: segmentNetId,
         layers: [segment.start.layer],
         geometry: { kind: "segment", segment },
         bridge: false,
@@ -770,6 +872,138 @@ export const checkTraceContinuity = (
           continue
         if (copperPolygonsTouch(getConductorPolygon(conductor), polygon, 0.1))
           connections.push([conductor.id, candidate.id])
+      }
+    }
+    const srjCopperPours = options.copperPourObstacles ?? []
+    const indexedSrjPours: Array<{
+      id: string
+      layers: string[]
+      netIds: Set<string>
+      polygon: ReturnType<typeof circlePolygon>
+      box: ReturnType<typeof circlePolygon>["box"]
+    }> = []
+    for (const [pourIndex, pour] of srjCopperPours.entries()) {
+      const pourNetIds = getPourConnectivityNetIds(
+        pour,
+        fullConnectivity,
+        options.srjConnectivityMap,
+      )
+      if (pourNetIds.size === 0) continue
+      const pourPolygon = getSrjCopperPourPolygon(pour)
+      if (pourPolygon.isEmpty()) continue
+      const scaledPour = pourPolygon.scale(1e6, 1e6)
+      const pourBox = scaledPour.box
+      const pourId = `srj_copper_pour_${pourIndex}`
+      indexedSrjPours.push({
+        id: pourId,
+        layers: pour.layers,
+        netIds: pourNetIds,
+        polygon: scaledPour,
+        box: pourBox,
+      })
+      const pourTouchedPorts = new Set<string>()
+      pourTouchedPortsByPourId.set(pourId, pourTouchedPorts)
+      // Un-cutout SRJ plane obstacles bridge only same-net copper on their layers.
+      for (const candidate of conductorIndex.search({
+        minX: pourBox.xmin - 0.1,
+        minY: pourBox.ymin - 0.1,
+        maxX: pourBox.xmax + 0.1,
+        maxY: pourBox.ymax + 0.1,
+      })) {
+        if (
+          !candidate.netId ||
+          !pourNetIds.has(candidate.netId) ||
+          !candidate.layers.some((layer) => pour.layers.includes(layer))
+        )
+          continue
+        const polygon = getConductorPolygon(candidate)
+        const box = polygon.box
+        if (
+          polygon.isEmpty() ||
+          box.xmax < pourBox.xmin - 0.1 ||
+          box.ymax < pourBox.ymin - 0.1 ||
+          box.xmin > pourBox.xmax + 0.1 ||
+          box.ymin > pourBox.ymax + 0.1
+        )
+          continue
+        if (!copperPolygonsTouch(scaledPour, polygon, 0.1)) continue
+        if (candidate.platedPort) {
+          pourTouchedPorts.add(candidate.id)
+          for (const traceId of traceIdsByTouchedPort.get(candidate.id) ?? []) {
+            connections.push([pourId, traceId])
+          }
+        } else {
+          connections.push([pourId, candidate.id])
+        }
+      }
+      for (const via of viaContacts) {
+        if (via.radius !== undefined) continue
+        const viaNetId = fullConnectivity.getNetConnectedToId(
+          via.ownerTraceId ?? via.id,
+        )
+        if (
+          !viaNetId ||
+          !pourNetIds.has(viaNetId) ||
+          !via.layers.some((layer) => pour.layers.includes(layer))
+        )
+          continue
+        const viaPointPolygon = circlePolygon(via, 1e-6).scale(1e6, 1e6)
+        if (copperPolygonsTouch(scaledPour, viaPointPolygon, 0.1)) {
+          connections.push([pourId, via.ownerTraceId ?? via.id])
+        }
+      }
+      for (const pad of pads) {
+        if (
+          pad.type !== "pcb_smtpad" ||
+          !pad.pcb_port_id ||
+          !pour.layers.includes(pad.layer)
+        )
+          continue
+        const padNetId =
+          fullConnectivity.getNetConnectedToId(pad.pcb_port_id) ??
+          fullConnectivity.getNetConnectedToId(pad.pcb_smtpad_id)
+        if (!padNetId || !pourNetIds.has(padNetId)) continue
+        const padPolygon = getSmtPadPolygon(pad).scale(1e6, 1e6)
+        const box = padPolygon.box
+        if (
+          padPolygon.isEmpty() ||
+          box.xmax < pourBox.xmin - 0.1 ||
+          box.ymax < pourBox.ymin - 0.1 ||
+          box.xmin > pourBox.xmax + 0.1 ||
+          box.ymin > pourBox.ymax + 0.1
+        )
+          continue
+        if (!copperPolygonsTouch(scaledPour, padPolygon, 0.1)) continue
+        pourTouchedPorts.add(pad.pcb_port_id)
+        for (const traceId of traceIdsByTouchedPort.get(pad.pcb_port_id) ??
+          []) {
+          connections.push([pourId, traceId])
+        }
+      }
+    }
+    for (let leftIndex = 0; leftIndex < indexedSrjPours.length; leftIndex++) {
+      const left = indexedSrjPours[leftIndex]!
+      for (
+        let rightIndex = leftIndex + 1;
+        rightIndex < indexedSrjPours.length;
+        rightIndex++
+      ) {
+        const right = indexedSrjPours[rightIndex]!
+        if (
+          right.box.xmax < left.box.xmin - 0.1 ||
+          right.box.ymax < left.box.ymin - 0.1 ||
+          right.box.xmin > left.box.xmax + 0.1 ||
+          right.box.ymin > left.box.ymax + 0.1
+        )
+          continue
+        if (!left.layers.some((layer) => right.layers.includes(layer))) continue
+        const sharesNet = [...left.netIds].some((netId) =>
+          right.netIds.has(netId),
+        )
+        if (!sharesNet) continue
+        if (copperPolygonsTouch(left.polygon, right.polygon, 0.1)) {
+          connections.push([left.id, right.id])
+        }
       }
     }
     map.addConnections(connections)
@@ -931,8 +1165,10 @@ export const checkTraceContinuity = (
         physicalNet !== undefined &&
         physical
           .getIdsConnectedToNet(physicalNet)
-          .some((traceId) =>
-            touchedPortsByTrace.get(traceId)?.has(port.pcb_port_id),
+          .some(
+            (conductorId) =>
+              touchedPortsByTrace.get(conductorId)?.has(port.pcb_port_id) ||
+              pourTouchedPortsByPourId.get(conductorId)?.has(port.pcb_port_id),
           )
       if (connectedBySibling) continue
       const portName = getDrcReadablePortName(circuitJson, port.pcb_port_id)
