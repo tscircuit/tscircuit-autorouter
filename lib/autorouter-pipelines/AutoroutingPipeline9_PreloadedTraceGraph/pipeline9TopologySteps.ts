@@ -19,6 +19,7 @@ import { PreloadedTraceGraphSolver } from "./PreloadedTraceGraphSolver"
 import { MergedComponentTopologyView } from "../AutoroutingPipeline7_MultiGraph/MergedComponentTopologyView"
 import { definePipeline9Step } from "./definePipeline9Step"
 import { cutNodesAlongFixedCopper } from "./cutNodesAlongFixedCopper"
+import { ViaInPadRingSolver } from "./ViaInPadRingSolver"
 
 function getComponentCapacityMeshNodeIds(
   capacityMeshNodes: CapacityMeshNode[] | null,
@@ -156,6 +157,21 @@ export const pipeline9TopologySteps = [
     },
     onSolved: (pipeline) => {
       pipeline.capacityNodes = pipeline.topologyMergingSolver!.getOutput()
+    },
+  }),
+  definePipeline9Step({
+    solverName: "viaInPadRingSolver",
+    solverClass: ViaInPadRingSolver,
+    getConstructorParams: (pipeline) => [
+      {
+        nodes: pipeline.capacityNodes!,
+        obstacles: pipeline.srj.obstacles,
+        minTraceWidth: pipeline.minTraceWidth,
+        connMap: pipeline.connMap,
+      },
+    ],
+    onSolved: (pipeline) => {
+      pipeline.capacityNodes = pipeline.viaInPadRingSolver!.outputNodes
     },
   }),
   definePipeline9Step({
