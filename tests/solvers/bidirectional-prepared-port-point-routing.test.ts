@@ -244,11 +244,12 @@ function getSolvedObjectiveCost(
   let totalRegionCost = 0
   let totalDistanceCost = 0
   for (let regionId = 0; regionId < solver.topology.regionCount; regionId++) {
+    const regionSegments = solver.state.regionSegments[regionId] ?? []
     totalRegionCost +=
-      solver.state.regionIntersectionCaches[regionId]?.existingRegionCost ?? 0
-    for (const [, fromPortId, toPortId] of solver.state.regionSegments[
-      regionId
-    ] ?? []) {
+      (solver.state.regionIntersectionCaches[regionId]?.existingRegionCost ??
+        0) +
+      regionSegments.length * solver.state.regionCongestionCost[regionId]!
+    for (const [, fromPortId, toPortId] of regionSegments) {
       const dx =
         solver.topology.portX[fromPortId]! - solver.topology.portX[toPortId]!
       const dy =
@@ -264,6 +265,55 @@ function getSolvedObjectiveCost(
   }
   return totalRegionCost + totalDistanceCost + totalPortPenalty
 }
+
+test("preserves bit-for-bit PreparedPortPointRoutingSolver parity below MIN_AUTO_ACTIVATION_PORT_COUNT", () => {
+  const grid = createGridMesh(24)
+  const startPortId = grid.addPort(8, 24, 0, [grid.regionIdAt(4, 12)], {
+    sectionMask: 0,
+  })
+  const goalPortId = grid.addPort(40, 24, 0, [grid.regionIdAt(20, 12)], {
+    sectionMask: 0,
+    penalty: 150,
+  })
+
+  const { topology, problem } = grid.finalizeTopologyAndProblem([
+    { startPortId, endPortId: goalPortId, netId: 0 },
+  ])
+  expect(topology.portCount).toBeLessThan(250_000)
+
+  const setCongestionWall = (solver: PreparedPortPointRoutingSolver) => {
+    for (let gy = 9; gy <= 15; gy++) {
+      solver.state.regionCongestionCost[grid.regionIdAt(12, gy)] = 10
+    }
+  }
+
+  const baseline = new PreparedPortPointRoutingSolver(
+    topology,
+    problem,
+    SOLVER_OPTIONS,
+  )
+  setCongestionWall(baseline)
+  baseline.solve()
+
+  const bidirectionalDefault = new BidirectionalPreparedPortPointRoutingSolver(
+    topology,
+    problem,
+    SOLVER_OPTIONS,
+  )
+  setCongestionWall(bidirectionalDefault)
+  bidirectionalDefault.solve()
+
+  expect(baseline.solved).toBe(true)
+  expect(bidirectionalDefault.solved).toBe(true)
+  expect(
+    bidirectionalDefault.getBidirectionalRoutingStats()
+      .bidirectionalActivationCount,
+  ).toBe(0)
+  expect(bidirectionalDefault.iterations).toBe(baseline.iterations)
+  expect(bidirectionalDefault.state.regionSegments).toEqual(
+    baseline.state.regionSegments,
+  )
+})
 
 test("resolves a short hop behind 150-penalty boxed-in ports without flooding the mesh and matches optimal cost", () => {
   const grid = createGridMesh(40)
@@ -307,6 +357,7 @@ test("resolves a short hop behind 150-penalty boxed-in ports without flooding th
     problem,
     SOLVER_OPTIONS,
   )
+  bidirectionalDefault.MIN_AUTO_ACTIVATION_PORT_COUNT = 0
   bidirectionalDefault.solve()
 
   const bidirectionalLowThreshold =
@@ -315,7 +366,9 @@ test("resolves a short hop behind 150-penalty boxed-in ports without flooding th
       problem,
       SOLVER_OPTIONS,
     )
+  bidirectionalLowThreshold.MIN_AUTO_ACTIVATION_PORT_COUNT = 0
   bidirectionalLowThreshold.STALL_STEP_THRESHOLD = 256
+  bidirectionalLowThreshold.POST_MEETING_EXPANSION_BUDGET = 64
   bidirectionalLowThreshold.solve()
 
   expect(baseline.solved).toBe(true)
@@ -323,7 +376,7 @@ test("resolves a short hop behind 150-penalty boxed-in ports without flooding th
   expect(bidirectionalLowThreshold.solved).toBe(true)
 
   expect(baseline.iterations).toBeGreaterThan(20_000)
-  expect(bidirectionalDefault.iterations).toBeLessThan(4_300)
+  expect(bidirectionalDefault.iterations).toBeLessThan(3_500)
   expect(bidirectionalLowThreshold.iterations).toBeLessThan(350)
 
   const baselineCost = getSolvedObjectiveCost(baseline)
@@ -407,6 +460,7 @@ test("exhausts dynamically sealed single-layer goal pockets quickly to trigger s
     problem,
     SOLVER_OPTIONS,
   )
+  bidirectionalDefault.MIN_AUTO_ACTIVATION_PORT_COUNT = 0
   bidirectionalDefault.solve()
 
   const bidirectionalLowThreshold =
@@ -415,6 +469,7 @@ test("exhausts dynamically sealed single-layer goal pockets quickly to trigger s
       problem,
       SOLVER_OPTIONS,
     )
+  bidirectionalLowThreshold.MIN_AUTO_ACTIVATION_PORT_COUNT = 0
   bidirectionalLowThreshold.STALL_STEP_THRESHOLD = 256
   bidirectionalLowThreshold.solve()
 
@@ -423,7 +478,7 @@ test("exhausts dynamically sealed single-layer goal pockets quickly to trigger s
   expect(bidirectionalLowThreshold.solved).toBe(true)
 
   expect(baseline.iterations).toBeGreaterThan(18_000)
-  expect(bidirectionalDefault.iterations).toBeLessThan(4_300)
+  expect(bidirectionalDefault.iterations).toBeLessThan(3_000)
   expect(bidirectionalLowThreshold.iterations).toBeLessThan(350)
 
   const biStats = bidirectionalDefault.getBidirectionalRoutingStats()
@@ -478,6 +533,7 @@ test("preserves exact minimum-cost detour around congested regions when bidirect
     problem,
     SOLVER_OPTIONS,
   )
+  bidirectional.MIN_AUTO_ACTIVATION_PORT_COUNT = 0
   bidirectional.STALL_STEP_THRESHOLD = 16
   setCongestionWall(bidirectional)
   bidirectional.solve()
@@ -499,6 +555,98 @@ test("preserves exact minimum-cost detour around congested regions when bidirect
       bidirectional.state.regionSegments[grid.regionIdAt(12, gy)]?.length ?? 0
   }
   expect(wallSegments).toBe(0)
+})
+
+test("final-route fallback solver rips movable initial assignments cleanly when bidirectional routing is active", () => {
+  const pocket = { gx: 12, gy: 10 }
+  const grid = createGridMesh(20, { blockedPocketCoords: pocket })
+  const pocketRegionId = grid.regionIdAt(pocket.gx, pocket.gy)
+  grid.mesh.regionAvailableZMask[pocketRegionId] = 1
+
+  const blockerStartRegionId = grid.regionIdAt(pocket.gx, pocket.gy - 1)
+  const blockerEndRegionId = grid.regionIdAt(pocket.gx, pocket.gy + 1)
+  const blockerStartPortId = grid.addPort(
+    pocket.gx * 2,
+    (pocket.gy - 1) * 2 - 0.5,
+    0,
+    [blockerStartRegionId],
+    { sectionMask: 0 },
+  )
+  const blockerEndPortId = grid.addPort(
+    pocket.gx * 2,
+    (pocket.gy + 1) * 2 + 0.5,
+    0,
+    [blockerEndRegionId],
+    { sectionMask: 0 },
+  )
+
+  const shortStartRegionId = grid.regionIdAt(4, pocket.gy)
+  const shortStartPortId = grid.addPort(
+    8,
+    pocket.gy * 2,
+    0,
+    [shortStartRegionId],
+    { sectionMask: 0 },
+  )
+  const shortGoalPortId = grid.addPort(
+    pocket.gx * 2 + 0.5,
+    pocket.gy * 2,
+    0,
+    [pocketRegionId],
+    { sectionMask: 0 },
+  )
+
+  const southBoundaryPortId = grid.verticalBoundaryPorts.get(
+    `${pocket.gx},${pocket.gy - 1}`,
+  )![0]!
+  const northBoundaryPortId = grid.verticalBoundaryPorts.get(
+    `${pocket.gx},${pocket.gy}`,
+  )![0]!
+
+  const { topology, problem } = grid.finalizeTopologyAndProblem([
+    { startPortId: blockerStartPortId, endPortId: blockerEndPortId, netId: 0 },
+    { startPortId: shortStartPortId, endPortId: shortGoalPortId, netId: 1 },
+  ])
+  problem.initialAssignments = [
+    {
+      routeId: 0,
+      regionId: blockerStartRegionId,
+      fromPortId: blockerStartPortId,
+      toPortId: southBoundaryPortId,
+    },
+    {
+      routeId: 0,
+      regionId: pocketRegionId,
+      fromPortId: southBoundaryPortId,
+      toPortId: northBoundaryPortId,
+    },
+    {
+      routeId: 0,
+      regionId: blockerEndRegionId,
+      fromPortId: northBoundaryPortId,
+      toPortId: blockerEndPortId,
+    },
+  ]
+
+  const solver = new BidirectionalPreparedPortPointRoutingSolver(
+    topology,
+    problem,
+    {
+      ...SOLVER_OPTIONS,
+      MAX_ITERATIONS: 5,
+      GREEDY_FINAL_ROUTE_ITERS: 4,
+      ACCEPT_BEST_SOLUTION_ON_TIMEOUT: true,
+    },
+  )
+  solver.MIN_AUTO_ACTIVATION_PORT_COUNT = 0
+  solver.STALL_STEP_THRESHOLD = 16
+  solver.solve()
+
+  expect(solver.solved).toBe(true)
+  expect(solver.failed).toBe(false)
+  expect(solver.stats.acceptedGreedyFinalRouteOnTimeout).toBe(true)
+  expect(solver.stats.finalRoutingStrategy).toBe("congestion-aware")
+  expect(solver.state.unroutedRoutes).toHaveLength(0)
 })
 
 test("TinyHypergraphPortPointPathingSolver solves pipeline inputs with bidirectional prepared routing", () => {
