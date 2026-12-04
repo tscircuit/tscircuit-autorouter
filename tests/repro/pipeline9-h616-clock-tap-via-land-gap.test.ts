@@ -6,7 +6,7 @@ import type { SimpleRouteJson } from "lib/types"
 // An H616 DRAM clock ball (0.4 mm pad) holds a 0.35 mm via-in-pad land, which
 // leaves a 0.025 mm gap around the land on the inner layers. The termination
 // capacitor pad is 0.77 mm away.
-test("H616 clock tap detours around the DRAM instead of leaving its via-in-pad land", async (): Promise<void> => {
+test("H616 clock tap leaves its via-in-pad land through the gap to the pad edge", async (): Promise<void> => {
   const fixtureUrl = new URL(
     "../fixtures/assets/h616-clock-tap-via-land-gap.srj.json.gz",
     import.meta.url,
@@ -38,7 +38,7 @@ test("H616 clock tap detours around the DRAM instead of leaving its via-in-pad l
       tapLength += Math.hypot(current.x - previous.x, current.y - previous.y)
     }
   }
-  expect(tapLength).toBeGreaterThan(10)
+  expect(tapLength).toBeLessThan(1.5)
 
   const svg = getBugReportSnapshotSvg({
     inputSrj,

@@ -56,11 +56,14 @@ test("routes H616 signals and power beside eight layers of completed DDR copper"
       viaToPadClearance: inputSrj.minViaEdgeToPadEdgeClearance,
     },
   }
-  // Core drills a via-in-pad terminal after routing. One trace ends on top of
-  // a bottom pad's land, which reads as an open connection until then.
+  // Core drills a via-in-pad terminal after routing. Traces that end on a
+  // pad's land on another layer (on top of a bottom pad, and two on a layer
+  // under a top pad) read as open connections until then.
   expect(
     evaluateRelaxedDrc(snapshotInput).errors.map((error) => error.message),
   ).toEqual([
+    "Trace [unnamed trace] is missing a connection to SMD pad unnamed port",
+    "Trace [unnamed trace] is missing a connection to SMD pad unnamed port",
     "Trace [unnamed trace] is missing a connection to SMD pad unnamed port",
   ])
   const svg = getBugReportSnapshotSvg(snapshotInput, {

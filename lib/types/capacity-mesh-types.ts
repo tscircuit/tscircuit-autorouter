@@ -40,6 +40,12 @@ export interface CapacityMeshNode {
 
   _qfpRegionType?: "center" | "pad" | "pad-gap" | "corner"
   _isNarrowQfpPadGap?: boolean
+  /**
+   * Inside the ring between a via-in-pad land and its pad edge, where that
+   * ring is thinner than a trace (ViaInPadRingSolver). Routes only cross it,
+   * so its long-side edges are not cramped.
+   */
+  _isViaInPadRing?: boolean
   _soicRegionType?: "center" | "pad" | "pad-gap"
   _isComponentTopologyNode?: boolean
   _connectedTo?: string[]
