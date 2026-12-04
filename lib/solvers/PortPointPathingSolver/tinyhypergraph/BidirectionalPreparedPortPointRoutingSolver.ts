@@ -22,6 +22,11 @@ type ReverseCandidate = {
   nextTowardGoal: ReverseCandidate | undefined
 }
 
+type HopGEntry = {
+  hopId: HopId
+  g: number
+}
+
 type BidirectionalRouteSearch = {
   routeId: RouteId
   netId: number
@@ -35,12 +40,12 @@ type BidirectionalRouteSearch = {
   reverseSettledByPortId: Map<PortId, ReverseCandidate>
   reverseSettledByRegionId: Map<RegionId, ReverseCandidate[]>
   reverseHeap: ReverseMinHeap
+  forwardGHeap: HopGMinHeap
+  reverseGHeap: HopGMinHeap
   reverseBestCostByHopId: Map<HopId, number>
   reverseClosedHopIds: Set<HopId>
   bestJoinedCandidate: Candidate | undefined
   bestJoinedCost: number
-  postMeetingExpansionsRemaining: number
-  hasStartedPostMeetingCountdown: boolean
 }
 
 export type BidirectionalPreparedRoutingStats = {
@@ -115,6 +120,67 @@ class ReverseMinHeap {
   }
 }
 
+class HopGMinHeap {
+  private items: HopGEntry[] = []
+
+  get length(): number {
+    return this.items.length
+  }
+
+  peek(): HopGEntry | undefined {
+    return this.items[0]
+  }
+
+  push(entry: HopGEntry): void {
+    this.items.push(entry)
+    this.siftUp(this.items.length - 1)
+  }
+
+  pop(): HopGEntry | undefined {
+    const top = this.items[0]
+    if (!top) return undefined
+    const last = this.items.pop()!
+    if (this.items.length > 0) {
+      this.items[0] = last
+      this.siftDown(0)
+    }
+    return top
+  }
+
+  private siftUp(startIndex: number): void {
+    const entry = this.items[startIndex]!
+    let index = startIndex
+    while (index > 0) {
+      const parentIndex = (index - 1) >> 1
+      const parent = this.items[parentIndex]!
+      if (parent.g <= entry.g) break
+      this.items[index] = parent
+      index = parentIndex
+    }
+    this.items[index] = entry
+  }
+
+  private siftDown(startIndex: number): void {
+    const entry = this.items[startIndex]!
+    let index = startIndex
+    while (true) {
+      const leftIndex = index * 2 + 1
+      if (leftIndex >= this.items.length) break
+      const rightIndex = leftIndex + 1
+      const smallestChildIndex =
+        rightIndex < this.items.length &&
+        this.items[rightIndex]!.g < this.items[leftIndex]!.g
+          ? rightIndex
+          : leftIndex
+      const smallestChild = this.items[smallestChildIndex]!
+      if (entry.g <= smallestChild.g) break
+      this.items[index] = smallestChild
+      index = smallestChildIndex
+    }
+    this.items[index] = entry
+  }
+}
+
 const compareReverseCandidates = (
   left: ReverseCandidate,
   right: ReverseCandidate,
@@ -123,15 +189,12 @@ const compareReverseCandidates = (
   return left.g - right.g
 }
 
-const DEFAULT_STALL_STEP_THRESHOLD = 256
-const DEFAULT_POST_MEETING_EXPANSION_BUDGET = 128
-const MAX_SETTLED_CANDIDATES_PER_REGION = 32
+const DEFAULT_STALL_STEP_THRESHOLD = 4_096
 
 class BidirectionalPreparedFinalRouteSolver extends PreparedPortPointRoutingSolver {
   private readonly innerHelper = new BidirectionalHelperState()
   remainingReripBudget = 0
   STALL_STEP_THRESHOLD = DEFAULT_STALL_STEP_THRESHOLD
-  POST_MEETING_EXPANSION_BUDGET = DEFAULT_POST_MEETING_EXPANSION_BUDGET
 
   hasPartialRipPlan(routeId: RouteId): boolean {
     return this.partialRipRoutePlans.has(routeId)
@@ -201,7 +264,6 @@ class BidirectionalHelperState {
 
 type HostSolver = PreparedPortPointRoutingSolver & {
   STALL_STEP_THRESHOLD: number
-  POST_MEETING_EXPANSION_BUDGET: number
   hasPartialRipPlan(routeId: RouteId): boolean
   getRouteStartPortForBidirectional(routeId: RouteId): PortId
   usesSegmentDistanceInG(): boolean
@@ -261,7 +323,6 @@ export class BidirectionalPreparedPortPointRoutingSolver extends PreparedPortPoi
   private readonly bidirectionalState = new BidirectionalHelperState()
 
   STALL_STEP_THRESHOLD = DEFAULT_STALL_STEP_THRESHOLD
-  POST_MEETING_EXPANSION_BUDGET = DEFAULT_POST_MEETING_EXPANSION_BUDGET
 
   getBidirectionalRoutingStats(): BidirectionalPreparedRoutingStats {
     return { ...this.bidirectionalState.stats }
@@ -326,7 +387,6 @@ export class BidirectionalPreparedPortPointRoutingSolver extends PreparedPortPoi
       },
     )
     solver.STALL_STEP_THRESHOLD = this.STALL_STEP_THRESHOLD
-    solver.POST_MEETING_EXPANSION_BUDGET = this.POST_MEETING_EXPANSION_BUDGET
     solver.remainingReripBudget =
       this.costAwareFinalReripBudget - this.state.ripCount
     return solver
@@ -436,8 +496,13 @@ function initializeBidirectionalSearch(
 
   let bestJoinedCandidate: Candidate | undefined
   let bestJoinedCost = Number.POSITIVE_INFINITY
+  const forwardGHeap = new HopGMinHeap()
 
   for (const item of openItems) {
+    const itemHopId =
+      item.hopId ?? solver.getHopId(item.portId, item.nextRegionId)
+    forwardGHeap.push({ hopId: itemHopId, g: item.g })
+
     if (item.portId === goalPortId && item.g < bestJoinedCost) {
       const validated = validateCandidateToGoal(solver, item, bestJoinedCost)
       if (validated && validated.g < bestJoinedCost) {
@@ -461,6 +526,7 @@ function initializeBidirectionalSearch(
   const startX = topology.portX[startPortId]!
   const startY = topology.portY[startPortId]!
   const reverseHeap = new ReverseMinHeap()
+  const reverseGHeap = new HopGMinHeap()
   const reverseBestCostByHopId = new Map<HopId, number>()
   const initialGoalH =
     Math.hypot(
@@ -474,6 +540,7 @@ function initializeBidirectionalSearch(
     const existingBest = reverseBestCostByHopId.get(hopId)
     if (existingBest !== undefined && existingBest <= 0) continue
     reverseBestCostByHopId.set(hopId, 0)
+    reverseGHeap.push({ hopId, g: 0 })
     reverseHeap.push({
       hopId,
       portId: goalPortId,
@@ -512,12 +579,12 @@ function initializeBidirectionalSearch(
     reverseSettledByPortId: new Map(),
     reverseSettledByRegionId: new Map(),
     reverseHeap,
+    forwardGHeap,
+    reverseGHeap,
     reverseBestCostByHopId,
     reverseClosedHopIds: new Set(),
     bestJoinedCandidate,
     bestJoinedCost,
-    postMeetingExpansionsRemaining: solver.POST_MEETING_EXPANSION_BUDGET,
-    hasStartedPostMeetingCountdown: bestJoinedCandidate !== undefined,
   }
 }
 
@@ -551,18 +618,45 @@ function advanceBidirectionalSearch(
   }
 
   if (search.bestJoinedCandidate) {
-    if (!search.hasStartedPostMeetingCountdown) {
-      search.hasStartedPostMeetingCountdown = true
-      search.postMeetingExpansionsRemaining =
-        solver.POST_MEETING_EXPANSION_BUDGET
-    } else {
-      search.postMeetingExpansionsRemaining -= 1
-    }
-
-    if (search.postMeetingExpansionsRemaining <= 0) {
+    const minForwardG = peekMinForwardOpenG(solver, search)
+    const minReverseG = peekMinReverseOpenG(search)
+    if (minForwardG + minReverseG >= search.bestJoinedCost - 1e-12) {
       solver.onPathFound(search.bestJoinedCandidate)
     }
   }
+}
+
+function peekMinForwardOpenG(
+  solver: HostSolver,
+  search: BidirectionalRouteSearch,
+): number {
+  const { state } = solver
+  while (search.forwardGHeap.length > 0) {
+    const top = search.forwardGHeap.peek()!
+    const isClosed = state.candidateQueue.isClosedHopId
+      ? state.candidateQueue.isClosedHopId(top.hopId)
+      : false
+    if (isClosed || top.g > solver.getCandidateBestCost(top.hopId)) {
+      search.forwardGHeap.pop()
+      continue
+    }
+    return top.g
+  }
+  return Number.POSITIVE_INFINITY
+}
+
+function peekMinReverseOpenG(search: BidirectionalRouteSearch): number {
+  while (search.reverseGHeap.length > 0) {
+    const top = search.reverseGHeap.peek()!
+    const best =
+      search.reverseBestCostByHopId.get(top.hopId) ?? Number.POSITIVE_INFINITY
+    if (search.reverseClosedHopIds.has(top.hopId) || top.g > best) {
+      search.reverseGHeap.pop()
+      continue
+    }
+    return top.g
+  }
+  return Number.POSITIVE_INFINITY
 }
 
 function finishSearchWhenFrontierExhausted(
@@ -668,6 +762,7 @@ function expandReverseStep(
       const h = Math.hypot(dx, dy) * solver.DISTANCE_TO_COST
 
       search.reverseBestCostByHopId.set(hopId, newG)
+      search.reverseGHeap.push({ hopId, g: newG })
       search.reverseHeap.push({
         hopId,
         portId: neighborPortId,
@@ -749,6 +844,7 @@ function expandForwardStep(
             prevCandidate: current,
           }
           solver.setCandidateBestCost(goalHopId, goalG)
+          search.forwardGHeap.push({ hopId: goalHopId, g: goalG })
           state.candidateQueue.queue(goalCandidate)
           if (goalG < search.bestJoinedCost) {
             const validated = validateCandidateToGoal(
@@ -806,6 +902,7 @@ function expandForwardStep(
 
       const h = solver.computeH(neighborPortId)
       solver.setCandidateBestCost(candidateHopId, g)
+      search.forwardGHeap.push({ hopId: candidateHopId, g })
       state.candidateQueue.queue({
         hopId: candidateHopId,
         prevRegionId: regionId,
@@ -850,9 +947,6 @@ function recordSettledForward(
     inRegion.push(candidate)
   }
   inRegion.sort((left, right) => left.g - right.g)
-  if (inRegion.length > MAX_SETTLED_CANDIDATES_PER_REGION) {
-    inRegion.length = MAX_SETTLED_CANDIDATES_PER_REGION
-  }
 }
 
 function recordSettledReverse(
@@ -881,9 +975,6 @@ function recordSettledReverse(
     inRegion.push(candidate)
   }
   inRegion.sort((left, right) => left.g - right.g)
-  if (inRegion.length > MAX_SETTLED_CANDIDATES_PER_REGION) {
-    inRegion.length = MAX_SETTLED_CANDIDATES_PER_REGION
-  }
 }
 
 function considerJoinsFromReverse(
