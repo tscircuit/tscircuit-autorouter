@@ -209,6 +209,11 @@ export class AvailableSegmentPointSolver extends BaseSolver {
     const edgeTouchesNarrowQfpPadGap = Boolean(
       node1._isNarrowQfpPadGap || node2._isNarrowQfpPadGap,
     )
+    // Crossing a thin via-in-pad ring (along its long side) is the only way
+    // out of the land on an inner layer, so that edge is not cramped. Its
+    // short ends still are: running along the ring would hug the land.
+    const crossesViaInPadRing =
+      crossesRingLongSide(node1, overlap) || crossesRingLongSide(node2, overlap)
 
     // Apply edge margin to avoid placing points too close to corners
     // The margin is half the port spacing to ensure points are at least that far from edges
@@ -218,7 +223,8 @@ export class AvailableSegmentPointSolver extends BaseSolver {
     if (
       effectiveLength <= 0 &&
       !node1._containsTarget &&
-      !node2._containsTarget
+      !node2._containsTarget &&
+      !crossesViaInPadRing
     ) {
       if (!this.shouldReturnCrampedPortPoints) {
         return null
@@ -587,4 +593,14 @@ export class AvailableSegmentPointSolver extends BaseSolver {
 
     return graphics
   }
+}
+
+function crossesRingLongSide(
+  node: CapacityMeshNode,
+  overlap: { start: { x: number; y: number }; end: { x: number; y: number } },
+): boolean {
+  if (!node._isViaInPadRing) return false
+  const alongX = Math.abs(overlap.end.x - overlap.start.x)
+  const alongY = Math.abs(overlap.end.y - overlap.start.y)
+  return node.height > node.width ? alongY > alongX : alongX > alongY
 }

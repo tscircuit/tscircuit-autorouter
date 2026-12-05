@@ -9,6 +9,11 @@ export interface TopologyGeneratorSolverParams {
   detectedComponent: DetectedComponent
   viaDiameter?: number
   obstacleMargin?: number
+  /**
+   * Make every gap between four BGA pads whose centre holds a via a
+   * layer-change region, also the gaps just under the usual size threshold.
+   */
+  offerEveryClearBgaGapViaCenter?: boolean
 }
 
 /** Shared output collected from each component-specific topology generator. */

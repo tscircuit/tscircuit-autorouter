@@ -1,7 +1,11 @@
 import { createFixedObstacleViolationEvaluator } from "@tscircuit/repair04"
+import { doBoundsOverlap } from "@tscircuit/math-utils"
 import type { SolverRuntimeExecutor } from "@tscircuit/solver-utils"
 import { HighDensityForceImproveSolver } from "high-density-repair01/lib/HighDensityForceImproveSolver"
+import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
 import type { SimpleRouteJson } from "lib/types"
+import type { HighDensityRoute } from "lib/types/high-density-types"
+import { getConnectivityMapFromSimpleRouteJson } from "lib/utils/getConnectivityMapFromSimpleRouteJson"
 import { convertToCircuitJson } from "lib/utils/convertToCircuitJson"
 import { RELAXED_DRC_OPTIONS } from "lib/utils/drcPresets"
 import { getViaToPadClearance } from "lib/utils/getViaToPadClearance"
@@ -10,19 +14,28 @@ import {
   type Pipeline9HighDensityForceImproveSampleOutput,
 } from "./Pipeline9HighDensityForceImproveSampleSolver"
 import { getFixedCopperObstacleIndexes } from "./getFixedCopperObstacleIndexes"
+import { getPipeline9PadClearanceDeficit } from "./getPipeline9PadClearanceDeficit"
+import { getPipeline9RouteBounds } from "./getPipeline9RouteBounds"
 
 type ForceImproveParams = ConstructorParameters<
   typeof HighDensityForceImproveSolver
->[0] & { inputSrj: SimpleRouteJson }
+>[0] & {
+  inputSrj: SimpleRouteJson
+  /** Also reject samples that move a route closer to a pad. */
+  strictFixedCopperClearance?: boolean
+}
 type ForceImproveConstructorParams = ReturnType<
   HighDensityForceImproveSolver["getConstructorParams"]
->[0] & { inputSrj: SimpleRouteJson }
+>[0] & { inputSrj: SimpleRouteJson; strictFixedCopperClearance?: boolean }
 type ViaClearanceViolationKey = string
 
 export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImproveSolver {
   private asyncRunning = false
   private completedSample?: Pipeline9HighDensityForceImproveSampleOutput
   private readonly inputSrj: SimpleRouteJson
+  private readonly strictFixedCopperClearance: boolean
+  /** Only strict mode checks pad clearance, which needs the nets. */
+  private readonly connMap: ConnectivityMap | null
   private readonly fixedViaObstacleIndexes: ReadonlySet<number>
   private readonly evaluateFixedObstacles: ReturnType<
     typeof createFixedObstacleViolationEvaluator
@@ -31,6 +44,10 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
   constructor(params: ForceImproveParams) {
     super(params)
     this.inputSrj = params.inputSrj
+    this.strictFixedCopperClearance = params.strictFixedCopperClearance === true
+    this.connMap = this.strictFixedCopperClearance
+      ? getConnectivityMapFromSimpleRouteJson(params.inputSrj)
+      : null
     const representedPadObstacleIndexes = new Set<number>()
     convertToCircuitJson(params.inputSrj, [], {
       originalSrj: params.inputSrj,
@@ -73,12 +90,67 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
       {
         ...super.getConstructorParams()[0],
         inputSrj: this.inputSrj,
+        // Only strict mode differs from the plain force-improve stage.
+        ...(this.strictFixedCopperClearance
+          ? { strictFixedCopperClearance: true }
+          : {}),
       },
     ]
   }
 
+  /**
+   * Between pads at BGA pitch a legal trace or via has a few microns of
+   * slack, so a push toward a pad of another net breaks it.
+   */
+  private worsensPadClearance(
+    originalRoutes: HighDensityRoute[],
+    candidateRoutes: HighDensityRoute[],
+  ): boolean {
+    return candidateRoutes.some(
+      (candidate, index) =>
+        this.getPadClearanceDeficit(candidate) >
+        this.getPadClearanceDeficit(originalRoutes[index]!) + 1e-9,
+    )
+  }
+
+  /** How far (mm) the route reaches into the clearance of nearby pads. */
+  private getPadClearanceDeficit(route: HighDensityRoute): number {
+    if (!this.connMap) {
+      throw new Error("Pad clearance is only checked in strict mode")
+    }
+    const traceClearance =
+      this.inputSrj.minTraceToPadEdgeClearance ??
+      this.inputSrj.defaultObstacleMargin ??
+      RELAXED_DRC_OPTIONS.traceClearance
+    const routeBounds = getPipeline9RouteBounds({
+      route,
+      margin: route.viaDiameter + traceClearance,
+    })
+    return getPipeline9PadClearanceDeficit({
+      route,
+      // A pad of any rotation stays inside this square around its centre.
+      obstacles: this.inputSrj.obstacles.filter((obstacle) =>
+        doBoundsOverlap(
+          {
+            minX: obstacle.center.x - obstacle.width / 2 - obstacle.height / 2,
+            maxX: obstacle.center.x + obstacle.width / 2 + obstacle.height / 2,
+            minY: obstacle.center.y - obstacle.width / 2 - obstacle.height / 2,
+            maxY: obstacle.center.y + obstacle.width / 2 + obstacle.height / 2,
+          },
+          routeBounds,
+        ),
+      ),
+      connMap: this.connMap,
+      traceClearance,
+      viaToPadClearance: getViaToPadClearance(this.inputSrj) ?? traceClearance,
+      layerCount: this.inputSrj.layerCount,
+      allowBlindAndBuriedVias: this.inputSrj.allowBlindAndBuriedVias === true,
+    })
+  }
+
   private validateImprovedSample(routeIndexes: number[]): void {
-    if (this.fixedViaObstacleIndexes.size === 0) return
+    const checksPadClearance = this.strictFixedCopperClearance
+    if (this.fixedViaObstacleIndexes.size === 0 && !checksPadClearance) return
     const originalRoutes = routeIndexes.map(
       (routeIndex) => this.originalHdRoutes[routeIndex],
     )
@@ -105,7 +177,15 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
         this.fixedViaObstacleIndexes.has(violation.obstacleIndex) &&
         violation.severity > (originalSeverityByKey.get(violation.key) ?? 0),
     )
-    if (!worsensViaClearance) return
+    if (
+      !worsensViaClearance &&
+      !(
+        checksPadClearance &&
+        this.worsensPadClearance(originalRoutes, candidateRoutes)
+      )
+    ) {
+      return
+    }
     // A node's routes move together; accepting only some can introduce peer shorts.
     for (const routeIndex of routeIndexes) {
       this.improvedRoutesByIndex.delete(routeIndex)

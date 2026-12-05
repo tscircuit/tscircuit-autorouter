@@ -3,6 +3,7 @@ import { AutoroutingPipelineSolver7_MultiGraph } from "lib/autorouter-pipelines/
 import { AutoroutingPipelineSolver9_PreloadedTraceGraph } from "lib/autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/AutoroutingPipelineSolver9_PreloadedTraceGraph"
 import { Pipeline9HighDensityForceImproveSolver } from "lib/autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/Pipeline9HighDensityForceImproveSolver"
 import { Pipeline9HighDensitySolver } from "lib/autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/Pipeline9HighDensitySolver"
+import { ViaInPadTerminalSolver } from "lib/autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/ViaInPadTerminalSolver"
 import { TraceSimplificationSolver } from "@tscircuit/trace-simplification-solver"
 import type { SimpleRouteJson } from "lib/types"
 import scenario from "./preexisting-connected-traces/srj/preexisting-connected-traces06.srj.json" with {
@@ -106,7 +107,7 @@ test("Pipeline9 owns copied stages with minimal preloaded-trace changes", () => 
   const pipeline7SharedStageCount = pipeline7.pipelineDef.filter(
     (step) => step.solverName !== "exactGeometryDrcForceImproveSolver",
   ).length
-  expect(solver.pipelineDef).toHaveLength(pipeline7SharedStageCount + 4)
+  expect(solver.pipelineDef).toHaveLength(pipeline7SharedStageCount + 7)
   for (const stageName of [
     "highDensityRepairSolver",
     "highDensityStitchSolver",
@@ -118,6 +119,7 @@ test("Pipeline9 owns copied stages with minimal preloaded-trace changes", () => 
         ?.solverClass as unknown,
     ).toBe(pipeline7Stages.get(stageName))
   }
+  expect(solver.pipelineDef[0]?.solverClass).toBe(ViaInPadTerminalSolver)
   expect(
     solver.pipelineDef.find(
       (step) => step.solverName === "highDensityRouteSolver",
@@ -129,8 +131,11 @@ test("Pipeline9 owns copied stages with minimal preloaded-trace changes", () => 
     )?.solverClass,
   ).toBe(Pipeline9HighDensityForceImproveSolver)
   const pipeline9StageNames = solver.pipelineDef.map((step) => step.solverName)
-  expect(pipeline9StageNames.indexOf("effortCleanupSolver")).toBe(
+  expect(pipeline9StageNames.indexOf("exactRerouteSolver")).toBe(
     pipeline9StageNames.indexOf("pipeline9JointDrcRepairSolver") + 1,
+  )
+  expect(pipeline9StageNames.indexOf("effortCleanupSolver")).toBe(
+    pipeline9StageNames.indexOf("exactRerouteSolver") + 1,
   )
   expect(pipeline9StageNames.indexOf("effortCleanupSolver")).toBe(
     pipeline9StageNames.indexOf("lengthMatchingPostProcessingSolver") - 1,
