@@ -1,3 +1,5 @@
+import { addViaInPadVias } from "./addViaInPadVias"
+import { ViaInPadTerminalSolver } from "./ViaInPadTerminalSolver"
 import type { SolverRuntimeExecutor } from "@tscircuit/solver-utils"
 import type { Pipeline9EffortCleanupSolver } from "./Pipeline9EffortCleanupSolver"
 import type { RectDiffPipeline } from "@tscircuit/rectdiff"
@@ -104,6 +106,12 @@ interface CapacityMeshSolverOptions {
    * nothing from it.
    */
   strictFixedCopperClearance?: boolean
+  /**
+   * On a board that allows via-in-pad, offer each terminal pad that can hold
+   * a via as a terminal on every copper layer, and drill the pads that routes
+   * enter from another layer (ViaInPadTerminalSolver). Off by default.
+   */
+  landViaInPadTerminals?: boolean
 }
 export type AutoroutingPipelineSolverOptions = CapacityMeshSolverOptions
 
@@ -120,6 +128,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     return "AutoroutingPipelineSolver9_PreloadedTraceGraph"
   }
 
+  viaInPadTerminalSolver?: ViaInPadTerminalSolver
   preprocessSimpleRouteJsonSolver?: PreprocessSimpleRouteJsonWithoutTraceObstaclesSolver
   escapeViaLocationSolver?: EscapeViaLocationSolver
   netToPointPairsSolver?: NetToPointPairsSolver
@@ -189,6 +198,23 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   cacheProvider: CacheProvider | null = null
   /** Each instance owns its stage definitions so networked routing can replace a stage. */
   pipelineDef = [
+    definePipeline9Step({
+      solverName: "viaInPadTerminalSolver",
+      solverClass: ViaInPadTerminalSolver,
+      getConstructorParams: (pipeline) => [
+        {
+          srj: pipeline.originalSrj,
+          landViaInPadTerminals: pipeline.opts.landViaInPadTerminals === true,
+        },
+      ],
+      onSolved: (pipeline) => {
+        const srjWithViaLands = createSrjWithBoardValidObstacleLayers(
+          pipeline.viaInPadTerminalSolver!.getOutputSimpleRouteJson(),
+        )
+        pipeline.originalSrj = srjWithViaLands
+        pipeline.setSimpleRouteJson(srjWithViaLands)
+      },
+    }),
     definePipeline9Step({
       solverName: "preprocessSimpleRouteJsonSolver",
       solverClass: PreprocessSimpleRouteJsonWithoutTraceObstaclesSolver,
@@ -659,12 +685,15 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
         "Pipeline9 invariant violated: solved pipeline is missing the unconditional power-trace expansion solver",
       )
     }
-    return [
-      ...this.getPowerTraceExpansionFixedTraces().filter(
-        (trace) => trace.__replaces_pcb_trace_id !== undefined,
-      ),
-      ...this.powerTraceExpansionSolver.getOutput(),
-    ]
+    return addViaInPadVias(
+      [
+        ...this.getPowerTraceExpansionFixedTraces().filter(
+          (trace) => trace.__replaces_pcb_trace_id !== undefined,
+        ),
+        ...this.powerTraceExpansionSolver.getOutput(),
+      ],
+      this.viaInPadTerminalSolver!.viaInPadTerminals,
+    )
   }
 
   getOutputSimpleRouteJson(): SimpleRouteJson {
@@ -676,10 +705,13 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
         "Pipeline9 invariant violated: solved pipeline is missing the unconditional power-trace expansion solver",
       )
     }
-    const traces = [
-      ...this.getPowerTraceExpansionFixedTraces(),
-      ...this.powerTraceExpansionSolver.getOutput(),
-    ]
+    const traces = addViaInPadVias(
+      [
+        ...this.getPowerTraceExpansionFixedTraces(),
+        ...this.powerTraceExpansionSolver.getOutput(),
+      ],
+      this.viaInPadTerminalSolver!.viaInPadTerminals,
+    )
     return {
       ...this.originalSrj,
       traces,
