@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test"
 import { AutoroutingPipelineSolver9_PreloadedTraceGraph } from "lib/autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/AutoroutingPipelineSolver9_PreloadedTraceGraph"
+import { evaluateRelaxedDrc } from "lib/testing/evaluate-relaxed-drc"
 import { getBugReportSnapshotSvg } from "lib/testing/getBugReportSnapshotSvg"
 import type { SimpleRouteJson } from "lib/types"
 
 // The same handoff as h616-eight-layer-ddr-handoff, before Core added a via
 // land for each via-in-pad terminal: the router gets only `allowViaInPad`.
-test("H616 signals and power find no path when via-in-pad terminals have no via land", async (): Promise<void> => {
+test("routes H616 signals and power through via-in-pad terminals the router lands itself", async (): Promise<void> => {
   const fixtureUrl = new URL(
     "../fixtures/assets/h616-eight-layer-ddr-handoff-without-via-lands.srj.json.gz",
     import.meta.url,
@@ -25,22 +26,50 @@ test("H616 signals and power find no path when via-in-pad terminals have no via 
 
   const solver = new AutoroutingPipelineSolver9_PreloadedTraceGraph(
     structuredClone(inputSrj),
-    { cacheProvider: null, strictFixedCopperClearance: true },
+    {
+      cacheProvider: null,
+      strictFixedCopperClearance: true,
+      landViaInPadTerminals: true,
+    },
   )
   solver.solve()
-  expect(solver.solved).toBeFalse()
-  expect(solver.error).toMatch(
-    /^No path for .+ after allowing movable routes to be rerouted$/,
-  )
+  expect(solver.error).toBeNull()
+  expect(solver.solved).toBeTrue()
 
   const connections = [...preloadedConnections, ...inputSrj.connections]
+  const routedTraces = solver.getOutputSimplifiedPcbTraces()
+  const routedNames = new Set(
+    [...inputSrj.traces!, ...routedTraces].map(
+      (trace) => trace.connection_name,
+    ),
+  )
+  expect(routedNames).toEqual(
+    new Set(connections.map((connection) => connection.name)),
+  )
+
+  // The board's own clearances, checked against the earlier copper as well.
+  // Every trace that ends on a pad's land on another layer now reaches the
+  // pad through the via the router drilled there.
   const snapshotInput = {
     inputSrj: { ...inputSrj, connections },
-    srjWithPointPairs: { ...inputSrj, connections },
-    routedTraces: [],
+    srjWithPointPairs: {
+      ...solver.srjWithPointPairs!,
+      connections: [
+        ...preloadedConnections,
+        ...solver.srjWithPointPairs!.connections,
+      ],
+    },
+    routedTraces,
+    drcOptions: {
+      traceClearance: inputSrj.minTraceToPadEdgeClearance,
+      viaToPadClearance: inputSrj.minViaEdgeToPadEdgeClearance,
+    },
   }
-  const svg = getBugReportSnapshotSvg(snapshotInput)
-  const caption = `<text x="320" y="622" text-anchor="middle" font-family="Arial, sans-serif" font-size="20" font-weight="600" fill="#172554" stroke="white" stroke-width="4" paint-order="stroke">H616 eight-layer DDR · ${preloadedConnections.length}/${connections.length} nets connected · no path</text>`
+  expect(evaluateRelaxedDrc(snapshotInput).errors).toEqual([])
+  const svg = getBugReportSnapshotSvg(snapshotInput, {
+    showErrorLocations: true,
+  })
+  const caption = `<text x="320" y="622" text-anchor="middle" font-family="Arial, sans-serif" font-size="20" font-weight="600" fill="#172554" stroke="white" stroke-width="4" paint-order="stroke">H616 eight-layer DDR · ${routedNames.size}/${connections.length} nets connected</text>`
   await expect(svg.replace("</svg>", `${caption}</svg>`)).toMatchSvgSnapshot(
     import.meta.path,
   )
