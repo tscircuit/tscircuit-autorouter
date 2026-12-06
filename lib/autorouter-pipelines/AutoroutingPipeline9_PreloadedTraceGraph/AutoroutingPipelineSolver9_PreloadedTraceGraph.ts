@@ -74,6 +74,10 @@ import { pipeline9HighDensitySteps } from "./pipeline9HighDensitySteps"
 import { pipeline9TraceRefinementSteps } from "./pipeline9TraceRefinementSteps"
 import { pipeline9PostProcessingSteps } from "./pipeline9PostProcessingSteps"
 import { getPreloadedTraceUpdatesAfterHighDensity } from "./pipeline9PreloadedTraceUpdates"
+import {
+  filterPipeline9ClearanceViolatingTraces,
+  type UnroutedConnectionReport,
+} from "./filterPipeline9ClearanceViolatingTraces"
 
 interface CapacityMeshSolverOptions {
   capacityDepth?: number
@@ -87,6 +91,11 @@ interface CapacityMeshSolverOptions {
   /** Retain low-level high-density search history for visualization. */
   captureSearchDebug?: boolean
   powerTraceExpansion?: PowerTraceExpanderOptions
+  /**
+   * When true, drop newly routed traces that still break requested clearances
+   * and record them in `unroutedConnections` with their violation locations.
+   */
+  rejectClearanceViolatingRoutes?: boolean
 }
 export type AutoroutingPipelineSolverOptions = CapacityMeshSolverOptions
 
@@ -153,6 +162,8 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   /** Available segment points after non-component cramped points are filtered. */
   sharedEdgeSegmentsWithNecessaryCrampedPortPoints?: SharedEdgeSegment[]
   highDensityNodePortPoints?: NodeWithPortPoints[]
+  unroutedConnections: UnroutedConnectionReport[] = []
+  private clearanceFilteredRoutedTraces?: SimplifiedPcbTraces
 
   cacheProvider: CacheProvider | null = null
   /** Each instance owns its stage definitions so networked routing can replace a stage. */
@@ -362,6 +373,21 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   _step() {
     const pipelineStepDef = this.pipelineDef[this.currentPipelineStepIndex]
     if (!pipelineStepDef) {
+      if (
+        this.opts.rejectClearanceViolatingRoutes &&
+        this.powerTraceExpansionSolver &&
+        this.srjWithPointPairs
+      ) {
+        const { acceptedTraces, unroutedConnections } =
+          filterPipeline9ClearanceViolatingTraces({
+            inputSrj: this.originalSrj,
+            srjWithPointPairs: this.srjWithPointPairs,
+            fixedTraces: this.getPowerTraceExpansionFixedTraces(),
+            routedTraces: this.powerTraceExpansionSolver.getOutput(),
+          })
+        this.clearanceFilteredRoutedTraces = acceptedTraces
+        this.unroutedConnections = unroutedConnections
+      }
       this.solved = true
       return
     }
@@ -575,6 +601,10 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     ).fixedTraces
   }
 
+  getUnroutedConnections(): UnroutedConnectionReport[] {
+    return this.unroutedConnections
+  }
+
   getOutputSimplifiedPcbTraces(): SimplifiedPcbTraces {
     if (!this.solved) {
       throw new Error("Cannot get output before solving is complete")
@@ -584,11 +614,14 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
         "Pipeline9 invariant violated: solved pipeline is missing the unconditional power-trace expansion solver",
       )
     }
+    const routedTraces =
+      this.clearanceFilteredRoutedTraces ??
+      this.powerTraceExpansionSolver.getOutput()
     return [
       ...this.getPowerTraceExpansionFixedTraces().filter(
         (trace) => trace.__replaces_pcb_trace_id !== undefined,
       ),
-      ...this.powerTraceExpansionSolver.getOutput(),
+      ...routedTraces,
     ]
   }
 
@@ -601,9 +634,12 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
         "Pipeline9 invariant violated: solved pipeline is missing the unconditional power-trace expansion solver",
       )
     }
+    const routedTraces =
+      this.clearanceFilteredRoutedTraces ??
+      this.powerTraceExpansionSolver.getOutput()
     const traces = [
       ...this.getPowerTraceExpansionFixedTraces(),
-      ...this.powerTraceExpansionSolver.getOutput(),
+      ...routedTraces,
     ]
     return {
       ...this.originalSrj,
