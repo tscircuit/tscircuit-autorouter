@@ -4,13 +4,12 @@ import type { CapacityMeshNode } from "lib/types"
 import { createRectFromCapacityNode } from "lib/utils/createRectFromCapacityNode"
 import { prepareTopologyMergingInput } from "./topology-merging-input"
 import {
-  createTopologyMergingOutputNodes,
   type TopologyMergingOutputProvenance,
+  createTopologyMergingOutputNodes,
   validateTopologyMergingOutput,
 } from "./topology-merging-output"
 import {
   compactTopologyMergingRegions,
-  doesBoundsContainPoint,
   getCanonicalCoordinates,
   getHorizontalMergeBucketKey,
   getLayerTopologiesForCoveredNodes,
@@ -38,9 +37,24 @@ type MaxY = TopologyMergingRegion["bounds"]["maxY"]
 type LayerTopologySelection = ReturnType<
   typeof getLayerTopologiesForCoveredNodes
 >
+type IndexedPreparedNode = {
+  preparedNode: PreparedTopologyMergingNode
+  preparedIndex: number
+}
+
+function areSortedStringArraysEqual(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
 
 export class TopologyMergingSolver extends BaseSolver {
   private readonly preparedNodes: PreparedTopologyMergingNode[]
+  private readonly preparedNodesByMinX: IndexedPreparedNode[]
+  private readonly activeXNodes: IndexedPreparedNode[] = []
+  private nextMinXNodeIndex = 0
   private readonly preparedNodeBySourceKey: Map<
     string,
     PreparedTopologyMergingNode
@@ -69,15 +83,26 @@ export class TopologyMergingSolver extends BaseSolver {
 
   constructor(public readonly inputProblem: TopologyMergingSolverParams) {
     super()
-    this.MAX_ITERATIONS = 100_000
 
     const { preparedNodes, preparedNodeBySourceKey } =
       prepareTopologyMergingInput(inputProblem)
     this.preparedNodes = preparedNodes
     this.preparedNodeBySourceKey = preparedNodeBySourceKey
-    this.xCoordinates = getCanonicalCoordinates(
-      this.preparedNodes.flatMap(({ bounds }) => [bounds.minX, bounds.maxX]),
-    )
+    this.preparedNodesByMinX = preparedNodes
+      .map((preparedNode, preparedIndex) => ({ preparedNode, preparedIndex }))
+      .sort(
+        (a, b) =>
+          a.preparedNode.bounds.minX - b.preparedNode.bounds.minX ||
+          a.preparedIndex - b.preparedIndex,
+      )
+    const xValues = new Array<number>(preparedNodes.length * 2)
+    for (let i = 0; i < preparedNodes.length; i++) {
+      const { bounds } = preparedNodes[i]!
+      xValues[i * 2] = bounds.minX
+      xValues[i * 2 + 1] = bounds.maxX
+    }
+    this.xCoordinates = getCanonicalCoordinates(xValues)
+    this.MAX_ITERATIONS = Math.max(100_000, this.xCoordinates.length + 10)
     this.stats = {
       inputNodeCount: this.preparedNodes.length,
       xSlabCount: Math.max(0, this.xCoordinates.length - 1),
@@ -206,6 +231,8 @@ export class TopologyMergingSolver extends BaseSolver {
     // Completed solvers stay attached to the pipeline. Keep the validated
     // output, original constructor input and stats; release temporary indexes.
     this.preparedNodes.length = 0
+    this.preparedNodesByMinX.length = 0
+    this.activeXNodes.length = 0
     this.preparedNodeBySourceKey.clear()
     this.xCoordinates.length = 0
     this.atomicRegions.length = 0
@@ -221,14 +248,34 @@ export class TopologyMergingSolver extends BaseSolver {
     if (maxX - minX <= TOPOLOGY_MERGING_EPSILON) return
 
     const x = (minX + maxX) / 2
-    const nodesInXSlab = this.preparedNodes.filter(
-      ({ bounds }) =>
-        x >= bounds.minX - TOPOLOGY_MERGING_EPSILON &&
-        x <= bounds.maxX + TOPOLOGY_MERGING_EPSILON,
-    )
-    const yCoordinates = getCanonicalCoordinates(
-      nodesInXSlab.flatMap(({ bounds }) => [bounds.minY, bounds.maxY]),
-    )
+    const xMaxBound = x + TOPOLOGY_MERGING_EPSILON
+    const xMinBound = x - TOPOLOGY_MERGING_EPSILON
+    let addedActiveXNodes = false
+    while (
+      this.nextMinXNodeIndex < this.preparedNodesByMinX.length &&
+      this.preparedNodesByMinX[this.nextMinXNodeIndex]!.preparedNode.bounds
+        .minX <= xMaxBound
+    ) {
+      this.activeXNodes.push(this.preparedNodesByMinX[this.nextMinXNodeIndex]!)
+      this.nextMinXNodeIndex += 1
+      addedActiveXNodes = true
+    }
+    let activeXWriteIndex = 0
+    for (let i = 0; i < this.activeXNodes.length; i++) {
+      const entry = this.activeXNodes[i]!
+      if (entry.preparedNode.bounds.maxX >= xMinBound) {
+        this.activeXNodes[activeXWriteIndex++] = entry
+      }
+    }
+    this.activeXNodes.length = activeXWriteIndex
+    if (addedActiveXNodes && this.activeXNodes.length > 1) {
+      this.activeXNodes.sort(
+        (a, b) =>
+          a.preparedNode.bounds.minY - b.preparedNode.bounds.minY ||
+          a.preparedIndex - b.preparedIndex,
+      )
+    }
+
     const nextHorizontalRegionByBucket = new Map<
       HorizontalTopologyMergingBucketKey,
       TopologyMergingRegion
@@ -238,29 +285,76 @@ export class TopologyMergingSolver extends BaseSolver {
       LayerTopologySelection
     >()
 
+    if (this.activeXNodes.length === 0) {
+      this.horizontalRegionByBucket = nextHorizontalRegionByBucket
+      this.layerTopologiesBySources = nextLayerTopologiesBySources
+      return
+    }
+
+    const yValues = new Array<number>(this.activeXNodes.length * 2)
+    for (let i = 0; i < this.activeXNodes.length; i++) {
+      const { bounds } = this.activeXNodes[i]!.preparedNode
+      yValues[i * 2] = bounds.minY
+      yValues[i * 2 + 1] = bounds.maxY
+    }
+    const yCoordinates = getCanonicalCoordinates(yValues)
+    const activeXNodesByMinY = this.activeXNodes
+    const activeYNodes: IndexedPreparedNode[] = []
+    let nextMinYNodeIndex = 0
+
     for (let yIndex = 0; yIndex < yCoordinates.length - 1; yIndex++) {
       const minY = yCoordinates[yIndex]!
       const maxY = yCoordinates[yIndex + 1]!
       if (maxY - minY <= TOPOLOGY_MERGING_EPSILON) continue
 
-      const point = { x, y: (minY + maxY) / 2 }
-      const coveringNodes = nodesInXSlab.filter(({ bounds }) =>
-        doesBoundsContainPoint(bounds, point),
-      )
-      if (coveringNodes.length === 0) continue
+      const y = (minY + maxY) / 2
+      const yMaxBound = y + TOPOLOGY_MERGING_EPSILON
+      const yMinBound = y - TOPOLOGY_MERGING_EPSILON
+      while (
+        nextMinYNodeIndex < activeXNodesByMinY.length &&
+        activeXNodesByMinY[nextMinYNodeIndex]!.preparedNode.bounds.minY <=
+          yMaxBound
+      ) {
+        activeYNodes.push(activeXNodesByMinY[nextMinYNodeIndex]!)
+        nextMinYNodeIndex += 1
+      }
+      let activeYWriteIndex = 0
+      for (let i = 0; i < activeYNodes.length; i++) {
+        const entry = activeYNodes[i]!
+        if (entry.preparedNode.bounds.maxY >= yMinBound) {
+          activeYNodes[activeYWriteIndex++] = entry
+        }
+      }
+      activeYNodes.length = activeYWriteIndex
+      if (activeYNodes.length === 0) continue
 
-      const sourceSetKey: TopologyMergingSourceSetKey = JSON.stringify(
-        coveringNodes.map(({ groupIndex, sourceKey }): [number, string] => [
-          groupIndex,
-          sourceKey,
-        ]),
-      )
+      let sourceSetKey: TopologyMergingSourceSetKey
+      if (activeYNodes.length === 1) {
+        sourceSetKey = `${activeYNodes[0]!.preparedIndex}`
+      } else if (activeYNodes.length === 2) {
+        const a = activeYNodes[0]!.preparedIndex
+        const b = activeYNodes[1]!.preparedIndex
+        sourceSetKey = a < b ? `${a},${b}` : `${b},${a}`
+      } else {
+        const indexes = new Array<number>(activeYNodes.length)
+        for (let i = 0; i < activeYNodes.length; i++) {
+          indexes[i] = activeYNodes[i]!.preparedIndex
+        }
+        indexes.sort((a, b) => a - b)
+        sourceSetKey = indexes.join(",")
+      }
       // Neighboring X slabs often cover the same source nodes. Keep only
       // the current and previous slab's pure layer selections.
       let layerTopologySelection =
         nextLayerTopologiesBySources.get(sourceSetKey) ??
         this.layerTopologiesBySources.get(sourceSetKey)
       if (!layerTopologySelection) {
+        const coveringNodes = new Array<PreparedTopologyMergingNode>(
+          activeYNodes.length,
+        )
+        for (let i = 0; i < activeYNodes.length; i++) {
+          coveringNodes[i] = activeYNodes[i]!.preparedNode
+        }
         layerTopologySelection = getLayerTopologiesForCoveredNodes({
           coveringNodes,
           nodeGroups: this.inputProblem.nodeGroups,
@@ -296,9 +390,17 @@ export class TopologyMergingSolver extends BaseSolver {
           Math.abs(previousRegion.bounds.maxX - minX) <=
             TOPOLOGY_MERGING_EPSILON
         ) {
-          previousRegion.sourceKeys = [
-            ...new Set([...previousRegion.sourceKeys, ...region.sourceKeys]),
-          ].sort()
+          if (
+            previousRegion.sourceKeys !== region.sourceKeys &&
+            !areSortedStringArraysEqual(
+              previousRegion.sourceKeys,
+              region.sourceKeys,
+            )
+          ) {
+            previousRegion.sourceKeys = [
+              ...new Set([...previousRegion.sourceKeys, ...region.sourceKeys]),
+            ].sort()
+          }
           previousRegion.bounds.maxX = maxX
           nextHorizontalRegionByBucket.set(bucketKey, previousRegion)
         } else {
