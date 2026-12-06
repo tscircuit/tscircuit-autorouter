@@ -12,6 +12,7 @@ import type {
 } from "lib/types/high-density-types"
 import type { Obstacle } from "lib/types/srj-types"
 import { mapLayerNameToZ } from "lib/utils/mapLayerNameToZ"
+import RBush from "rbush"
 import { materializePipeline9HdRouteVias } from "./materializePipeline9HdRouteVias"
 import {
   arePipeline9RoutesOnSameNet,
@@ -106,10 +107,99 @@ export const isPipeline9ObstacleConnectedToRoute = ({
   })
 }
 
+type IndexedImmutableRoute = {
+  route: HighDensityRoute
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+}
+
+type IndexedBoardObstacle = {
+  obstacle: Obstacle
+  zLayers: number[]
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+}
+
+const getRouteCopperBounds = (
+  route: HighDensityRoute,
+  {
+    layerCount,
+    allowBlindAndBuriedVias,
+  }: { layerCount: number; allowBlindAndBuriedVias?: boolean },
+): { minX: number; minY: number; maxX: number; maxY: number } | undefined => {
+  const geometry = getPipeline9RouteCopperGeometry(route, {
+    layerCount,
+    allowBlindAndBuriedVias,
+  })
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const segment of geometry.wireSegments) {
+    const halfWidth = segment.width / 2
+    minX = Math.min(
+      minX,
+      segment.start.x - halfWidth,
+      segment.end.x - halfWidth,
+    )
+    maxX = Math.max(
+      maxX,
+      segment.start.x + halfWidth,
+      segment.end.x + halfWidth,
+    )
+    minY = Math.min(
+      minY,
+      segment.start.y - halfWidth,
+      segment.end.y - halfWidth,
+    )
+    maxY = Math.max(
+      maxY,
+      segment.start.y + halfWidth,
+      segment.end.y + halfWidth,
+    )
+  }
+  for (const via of geometry.viaSpans) {
+    const radius = via.diameter / 2
+    minX = Math.min(minX, via.center.x - radius)
+    maxX = Math.max(maxX, via.center.x + radius)
+    minY = Math.min(minY, via.center.y - radius)
+    maxY = Math.max(maxY, via.center.y + radius)
+  }
+  if (!Number.isFinite(minX)) return undefined
+  return { minX, minY, maxX, maxY }
+}
+
+const getObstacleBounds = (obstacle: Obstacle) => {
+  if (obstacle.shape === "circle") {
+    const radius = obstacle.width / 2
+    return {
+      minX: obstacle.center.x - radius,
+      maxX: obstacle.center.x + radius,
+      minY: obstacle.center.y - radius,
+      maxY: obstacle.center.y + radius,
+    }
+  }
+  const rotationRadians = ((obstacle.ccwRotationDegrees ?? 0) * Math.PI) / 180
+  const cos = Math.abs(Math.cos(rotationRadians))
+  const sin = Math.abs(Math.sin(rotationRadians))
+  const halfW = (cos * obstacle.width + sin * obstacle.height) / 2
+  const halfH = (sin * obstacle.width + cos * obstacle.height) / 2
+  return {
+    minX: obstacle.center.x - halfW,
+    maxX: obstacle.center.x + halfW,
+    minY: obstacle.center.y - halfH,
+    maxY: obstacle.center.y + halfH,
+  }
+}
+
 const hasPreloadedViaToBoardObstacleConflict = ({
   routes,
   movablePreloadedConnectionNames,
-  boardObstacles,
+  boardObstacleIndex,
   connMap,
   layerCount,
   viaToPadClearance,
@@ -117,7 +207,7 @@ const hasPreloadedViaToBoardObstacleConflict = ({
 }: {
   routes: HighDensityRoute[]
   movablePreloadedConnectionNames: ReadonlySet<string>
-  boardObstacles: Obstacle[]
+  boardObstacleIndex: RBush<IndexedBoardObstacle>
   connMap: ConnectivityMap
   layerCount: number
   viaToPadClearance: number
@@ -131,20 +221,23 @@ const hasPreloadedViaToBoardObstacleConflict = ({
       layerCount,
       allowBlindAndBuriedVias,
     }).viaSpans
-    return viaSpans.some((via) =>
-      boardObstacles.some((obstacle) => {
-        if (isPipeline9ObstacleConnectedToRoute({ obstacle, route, connMap }))
-          return false
-        const obstacleZLayers = getObstacleZLayers(obstacle, layerCount)
-        if (!obstacleZLayers.some((z) => z >= via.minZ && z <= via.maxZ)) {
+    return viaSpans.some((via) => {
+      const reach = via.diameter / 2 + viaToPadClearance
+      const candidates = boardObstacleIndex.search({
+        minX: via.center.x - reach - 1e-9,
+        maxX: via.center.x + reach + 1e-9,
+        minY: via.center.y - reach - 1e-9,
+        maxY: via.center.y + reach + 1e-9,
+      })
+      return candidates.some(({ obstacle, zLayers }) => {
+        if (!zLayers.some((z) => z >= via.minZ && z <= via.maxZ)) {
           return false
         }
-        return (
-          getPointToObstacleDistance(via.center, obstacle) <
-          via.diameter / 2 + viaToPadClearance
-        )
-      }),
-    )
+        if (isPipeline9ObstacleConnectedToRoute({ obstacle, route, connMap }))
+          return false
+        return getPointToObstacleDistance(via.center, obstacle) < reach
+      })
+    })
   })
 
 /** Runs the regular high-density cleanup pipeline for a B01 fallback region. */
@@ -154,10 +247,39 @@ export class Pipeline9RegionalFallbackSolver extends BaseSolver {
   forceImproveSolver?: RegionalForceImproveSolver
   repairSolver?: Pipeline4HighDensityRepairSolver
   private validatedRoutes?: HighDensityRoute[]
+  private readonly immutableRouteIndex?: RBush<IndexedImmutableRoute>
+  private readonly boardObstacleIndex?: RBush<IndexedBoardObstacle>
 
   constructor(params: Pipeline9RegionalFallbackSolverParams) {
     super()
     this.params = params
+    if (params.immutableHdRoutes && params.immutableHdRoutes.length > 0) {
+      const entries: IndexedImmutableRoute[] = []
+      for (const route of params.immutableHdRoutes) {
+        const bounds = getRouteCopperBounds(route, {
+          layerCount: params.layerCount,
+          allowBlindAndBuriedVias: params.allowBlindAndBuriedVias,
+        })
+        if (bounds) {
+          entries.push({ route, ...bounds })
+        }
+      }
+      if (entries.length > 0) {
+        this.immutableRouteIndex = new RBush<IndexedImmutableRoute>().load(
+          entries,
+        )
+      }
+    }
+    if (params.boardObstacles && params.boardObstacles.length > 0) {
+      const entries: IndexedBoardObstacle[] = params.boardObstacles.map(
+        (obstacle) => ({
+          obstacle,
+          zLayers: getObstacleZLayers(obstacle, params.layerCount),
+          ...getObstacleBounds(obstacle),
+        }),
+      )
+      this.boardObstacleIndex = new RBush<IndexedBoardObstacle>().load(entries)
+    }
     this.stats = {
       preloadedViaCandidateRejectionCount: 0,
       forceImproveCandidateRejectionCount: 0,
@@ -193,36 +315,46 @@ export class Pipeline9RegionalFallbackSolver extends BaseSolver {
   }
 
   private validateCandidateRoutes(routes: HighDensityRoute[]): boolean {
-    for (const route of routes) {
-      for (const fixedRoute of this.params.immutableHdRoutes ?? []) {
-        if (
-          arePipeline9RoutesOnSameNet(
-            { left: route, right: fixedRoute },
-            this.params.connMap,
-          )
-        ) {
-          continue
-        }
-        if (
-          doPipeline9RoutesHaveCopperConflict({
-            left: route,
-            right: fixedRoute,
-            clearance: this.params.obstacleMargin,
-            layerCount: this.params.layerCount,
-            allowBlindAndBuriedVias: this.params.allowBlindAndBuriedVias,
-          })
-        ) {
-          return false
+    if (this.immutableRouteIndex) {
+      const margin = this.params.obstacleMargin + 1e-9
+      for (const route of routes) {
+        const bounds = getRouteCopperBounds(route, {
+          layerCount: this.params.layerCount,
+          allowBlindAndBuriedVias: this.params.allowBlindAndBuriedVias,
+        })
+        if (!bounds) continue
+        const candidates = this.immutableRouteIndex.search({
+          minX: bounds.minX - margin,
+          maxX: bounds.maxX + margin,
+          minY: bounds.minY - margin,
+          maxY: bounds.maxY + margin,
+        })
+        for (const { route: fixedRoute } of candidates) {
+          if (
+            arePipeline9RoutesOnSameNet(
+              { left: route, right: fixedRoute },
+              this.params.connMap,
+            )
+          ) {
+            continue
+          }
+          if (
+            doPipeline9RoutesHaveCopperConflict({
+              left: route,
+              right: fixedRoute,
+              clearance: this.params.obstacleMargin,
+              layerCount: this.params.layerCount,
+              allowBlindAndBuriedVias: this.params.allowBlindAndBuriedVias,
+            })
+          ) {
+            return false
+          }
         }
       }
     }
-    const {
-      boardObstacles,
-      movablePreloadedConnectionNames,
-      viaToPadClearance,
-    } = this.params
+    const { movablePreloadedConnectionNames, viaToPadClearance } = this.params
     if (
-      !boardObstacles ||
+      !this.boardObstacleIndex ||
       !movablePreloadedConnectionNames ||
       viaToPadClearance === undefined
     ) {
@@ -231,7 +363,7 @@ export class Pipeline9RegionalFallbackSolver extends BaseSolver {
     const hasViaConflict = hasPreloadedViaToBoardObstacleConflict({
       routes,
       movablePreloadedConnectionNames,
-      boardObstacles,
+      boardObstacleIndex: this.boardObstacleIndex,
       connMap: this.params.connMap,
       layerCount: this.params.layerCount,
       allowBlindAndBuriedVias: this.params.allowBlindAndBuriedVias,
