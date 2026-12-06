@@ -184,12 +184,17 @@ class KDTree<T extends Point> {
 }
 
 // Disjoint Set (Union-Find) data structure for Kruskal's algorithm
-export class DisjointSet {
+export class DisjointSet<T extends Point = Point> {
   private parent: Map<PointKey, PointKey> = new Map()
   private rank: Map<PointKey, number> = new Map()
+  private readonly getPointKey: (point: T) => PointKey
   componentCount: number
 
-  constructor(points: Point[]) {
+  constructor(
+    points: T[],
+    getPointKey: (point: T) => PointKey = (point) => `${point.x},${point.y}`,
+  ) {
+    this.getPointKey = getPointKey
     // Initialize each point as a separate set
     for (const point of points) {
       const key = this.pointToKey(point)
@@ -199,11 +204,11 @@ export class DisjointSet {
     this.componentCount = this.parent.size
   }
 
-  private pointToKey(point: Point): PointKey {
-    return `${point.x},${point.y}`
+  private pointToKey(point: T): PointKey {
+    return this.getPointKey(point)
   }
 
-  find(point: Point): PointKey {
+  find(point: T): PointKey {
     const key = this.pointToKey(point)
     if (!this.parent.has(key)) {
       throw new Error(`Point ${key} not found in DisjointSet`)
@@ -225,7 +230,7 @@ export class DisjointSet {
     return root
   }
 
-  union(pointA: Point, pointB: Point): boolean {
+  union(pointA: T, pointB: T): boolean {
     const rootA = this.find(pointA)
     const rootB = this.find(pointB)
 
@@ -262,6 +267,8 @@ interface BuildMinimumSpanningTreeOptions<T extends Point> {
   extraEdges?: Edge<T>[]
   /** Nonnegative additional edge cost, in the same mm-equivalent units as XY distance. */
   getAdditionalEdgeCost?: (from: T, to: T) => number
+  /** Key identifying distinct vertices (defaults to XY coordinates). */
+  getPointKey?: (point: T) => PointKey
 }
 
 // Main function to build a minimum spanning tree using Kruskal's algorithm
@@ -272,6 +279,9 @@ export function buildMinimumSpanningTree<T extends Point>(
   if (points.length <= 1) {
     return []
   }
+
+  const getPointKey: (point: T) => PointKey =
+    opts.getPointKey ?? ((point) => `${point.x},${point.y}`)
 
   // Prevent in-place KD-tree sorting from mutating caller-owned arrays.
   const pointsCopy = [...points]
@@ -287,11 +297,12 @@ export function buildMinimumSpanningTree<T extends Point>(
   while (true) {
     const edges: Edge<T>[] = []
     for (const point of pointsCopy) {
+      const pointKey = getPointKey(point)
       const neighbors = kdTree.findKNearestNeighbors(point, k + 1) // +1 because it includes the point itself
 
       for (const neighbor of neighbors) {
-        // Skip self
-        if (point.x === neighbor.x && point.y === neighbor.y) {
+        // Skip self and points sharing the same vertex identity
+        if (pointKey === getPointKey(neighbor)) {
           continue
         }
 
@@ -315,15 +326,14 @@ export function buildMinimumSpanningTree<T extends Point>(
     edges.sort((a, b) => a.weight - b.weight)
 
     // Apply Kruskal's algorithm
-    const disjointSet = new DisjointSet(pointsCopy)
+    const disjointSet = new DisjointSet(pointsCopy, getPointKey)
     const mstEdges: Edge<T>[] = []
 
     for (const edge of edges) {
       if (disjointSet.union(edge.from, edge.to)) {
         mstEdges.push(edge)
 
-        // MST has n-1 edges for n points
-        if (mstEdges.length === pointsCopy.length - 1) {
+        if (disjointSet.componentCount === 1) {
           break
         }
       }

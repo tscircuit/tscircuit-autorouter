@@ -3,6 +3,7 @@ import { GraphicsObject } from "graphics-debug"
 import {
   ConnectionPoint,
   PointId,
+  PointKey,
   SimpleRouteConnection,
   SimpleRouteJson,
   getConnectionPointLayers,
@@ -27,6 +28,11 @@ type PathEdge = {
   to: ConnectionPoint
   weight: number
   hops: PathHop[]
+}
+
+function getConnectionPointKey(point: ConnectionPoint): PointKey {
+  const layers = [...new Set(getConnectionPointLayers(point))].sort()
+  return `${point.x},${point.y}:${layers.join(",")}`
 }
 
 function isSamePadLocation(a: ConnectionPoint, b: ConnectionPoint): boolean {
@@ -205,11 +211,13 @@ export class NetToPointPairsSolver extends BaseSolver {
     const layerChangeCost = this.ogSrj.minTraceWidth * 0.05
     const originalEdges = buildMinimumSpanningTree(connection.pointsToConnect, {
       extraEdges: [...pathEdges, ...zeroWeightEdges],
+      getPointKey: getConnectionPointKey,
     })
     const optimizedEdges = buildMinimumSpanningTree(
       connection.pointsToConnect,
       {
         extraEdges: [...pathEdges, ...zeroWeightEdges],
+        getPointKey: getConnectionPointKey,
         getAdditionalEdgeCost: (from, to): number =>
           getConnectionPointLayers(from).some((layer) =>
             getConnectionPointLayers(to).includes(layer),
