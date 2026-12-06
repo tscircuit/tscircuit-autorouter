@@ -57,6 +57,7 @@ test("TopologyMergingSolver avoids quadratic O(X*N + X*Y*M) slowdown on dense mu
   expect(solver.solved).toBe(true)
   expect(solver.failed).toBe(false)
   expect(solver.getOutput().length).toBeGreaterThan(globalNodes.length)
-  // Unoptimized O(X*N + X*Y*M) scan takes >4000ms here; sweep-line finishes in <1200ms.
-  expect(elapsedMs).toBeLessThan(1200)
+  // Unoptimized O(X*N + X*Y*M) scan takes >4000ms locally (>8000ms on CI);
+  // sweep-line finishes in <500ms locally (~1000ms on slower CI runners).
+  expect(elapsedMs).toBeLessThan(3000)
 })
