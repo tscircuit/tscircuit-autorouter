@@ -5,6 +5,7 @@ import { ConnectivityMap } from "circuit-json-to-connectivity-map"
 import { AutoroutingPipelineSolver9_PreloadedTraceGraph } from "lib"
 import { evaluateIntraNodeBoardCopperDrc } from "lib/solvers/HyperHighDensitySolver/evaluateIntraNodeBoardCopperDrc"
 import { GrowShrinkHighDensityIntraNodeSolver } from "lib/solvers/HyperHighDensitySolver/GrowShrinkHighDensityIntraNodeSolver/GrowShrinkHighDensityIntraNodeSolver"
+import { MultiHeadPolyLineIntraNodeSolver3WithDrcValidation } from "lib/solvers/HyperHighDensitySolver/MultiHeadPolyLineIntraNodeSolver3WithDrcValidation"
 import {
   allPolyLinesClearForeignCopper,
   buildForeignObstaclesByConnection,
@@ -248,6 +249,61 @@ test("foreign copper clearance respects same-net pads and full-stack vs blind/bu
       spilledOnly: true,
     }),
   ).toBe(true)
+})
+
+test("MultiHeadPolyLineIntraNodeSolver3WithDrcValidation rejects non-finite minGaps during final acceptance", () => {
+  const node: NodeWithPortPoints = {
+    capacityMeshNodeId: "cmn_nan_guard",
+    center: { x: 0, y: 0 },
+    width: 0.4,
+    height: 0.4,
+    availableZ: [0, 1],
+    portPoints: [
+      { x: -0.2, y: 0, z: 0, connectionName: "net_a" },
+      { x: 0.2, y: 0, z: 1, connectionName: "net_a" },
+      { x: 0, y: -0.2, z: 0, connectionName: "net_b" },
+      { x: 0, y: 0.2, z: 0, connectionName: "net_b" },
+    ],
+  }
+  const solver = new MultiHeadPolyLineIntraNodeSolver3WithDrcValidation({
+    nodeWithPortPoints: node,
+    hyperParameters: {
+      MULTI_HEAD_POLYLINE_SOLVER: true,
+      SEGMENTS_PER_POLYLINE: 6,
+      BOUNDARY_PADDING: -0.05,
+      MINIMUM_FINAL_ACCEPTANCE_GAP: 0.001,
+    },
+    viaDiameter: 0.4,
+    obstacles: [],
+    layerCount: 2,
+    boardTraceThickness: 0.15,
+    boardTraceMargin: 0.1,
+  })
+
+  solver.lastCandidate = {
+    polyLines: [
+      {
+        connectionName: "net_a",
+        start: { x: -0.2, y: 0, z1: 0, z2: 0 },
+        mPoints: [{ x: Number.NaN, y: 0, z1: 0, z2: 1 }],
+        end: { x: 0.2, y: 0, z1: 1, z2: 1 },
+      },
+      {
+        connectionName: "net_b",
+        start: { x: 0, y: -0.2, z1: 0, z2: 0 },
+        mPoints: [{ x: 0, y: 0, z1: 0, z2: 0 }],
+        end: { x: 0, y: 0.2, z1: 0, z2: 0 },
+      },
+    ],
+    g: 0,
+    h: 0,
+    f: 0,
+    viaCount: 1,
+    minGaps: [Number.NaN],
+  }
+
+  solver.tryFinalAcceptance()
+  expect(solver.solved).toBe(false)
 })
 
 test(
