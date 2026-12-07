@@ -32,6 +32,7 @@ import {
   SupervisedSolver,
 } from "../HyperParameterSupervisorSolver"
 import { HighDensitySolverA13WithDrcValidation } from "./HighDensitySolverA13WithDrcValidation"
+import { MultiHeadPolyLineIntraNodeSolver3WithDrcValidation } from "./MultiHeadPolyLineIntraNodeSolver3WithDrcValidation"
 import { repairDisconnectedSameRootPortPoints } from "./repairDisconnectedSameRootPortPoints"
 
 // Match the existing six-ordering portfolio used by the other intra-node
@@ -59,6 +60,7 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
   constructorParams: ConstructorParameters<
     typeof CachedIntraNodeRouteSolver
   >[0] & {
+    fallbackToInvalidGeometryOnFailure?: boolean
     boardGeometry?: HighDensityBoardGeometry
     preservePhysicalGeometry?: boolean
     solutionValidator?: (routes: HighDensityIntraNodeRoute[]) => boolean
@@ -133,6 +135,7 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
       gridSearchSegmentWork?: number
       gridSearchWorkScale?: number
       rejectOverlappingTerminals?: boolean
+      fallbackToInvalidGeometryOnFailure?: boolean
       boardGeometry?: HighDensityBoardGeometry
       preservePhysicalGeometry?: boolean
       solutionValidator?: (routes: HighDensityIntraNodeRoute[]) => boolean
@@ -758,6 +761,44 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
       }) as any
     }
     if (hyperParameters.MULTI_HEAD_POLYLINE_SOLVER) {
+      const boundaryPadding = hyperParameters.BOUNDARY_PADDING ?? 0
+      if (
+        boundaryPadding < 0 &&
+        !this.constructorParams.fallbackToInvalidGeometryOnFailure &&
+        !this.constructorParams.solutionValidator &&
+        (this.constructorParams.obstacles?.length ?? 0) > 0
+      ) {
+        const rawScale = this.constructorParams.priorityCoordinateScale ?? 1
+        const coordinateScale = preservePhysicalGeometry ? 1 : rawScale
+        const boardMetalScale = preservePhysicalGeometry ? rawScale : 1
+        const width = this.nodeWithPortPoints.width / coordinateScale
+        const height = this.nodeWithPortPoints.height / coordinateScale
+        const viaDiameter = this.constructorParams.viaDiameter ?? 0.3
+        if (
+          Math.min(width, height) >= viaDiameter - 1e-6 &&
+          Math.max(width, height) < 2 * (viaDiameter + boundaryPadding) - 1e-6
+        ) {
+          const inferredLayerCount = Math.max(
+            2,
+            ...(this.nodeWithPortPoints.availableZ ?? [0, 1]).map((z) => z + 1),
+          )
+          return new MultiHeadPolyLineIntraNodeSolver3WithDrcValidation({
+            nodeWithPortPoints: this.nodeWithPortPoints,
+            connMap: this.connMap,
+            hyperParameters,
+            viaDiameter: this.constructorParams.viaDiameter,
+            obstacles: this.constructorParams.obstacles ?? [],
+            layerCount: this.constructorParams.layerCount ?? inferredLayerCount,
+            boardTraceThickness: this.constructorParams.traceWidth ?? 0.15,
+            boardTraceMargin: traceMargin,
+            viaToPadClearance: Math.min(traceMargin, 0.1 * boardMetalScale),
+            coordinateScale,
+            allowBlindAndBuriedVias:
+              this.constructorParams.allowBlindAndBuriedVias,
+            boardGeometry: this.constructorParams.boardGeometry,
+          }) as any
+        }
+      }
       return new MultiHeadPolyLineIntraNodeSolver3({
         nodeWithPortPoints: this.nodeWithPortPoints,
         connMap: this.connMap,
