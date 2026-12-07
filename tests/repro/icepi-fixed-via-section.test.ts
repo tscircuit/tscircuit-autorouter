@@ -7,10 +7,12 @@ import type { SimpleRouteJson } from "lib/types"
 test("iCEPi clock branches fail when a fixed through-via section loses its layer loop", () => {
   const input: SimpleRouteJson = JSON.parse(
     gunzipSync(
-      readFileSync(
-        new URL(
-          "../fixtures/assets/icepi-fixed-via-section.srj.json.gz",
-          import.meta.url,
+      new Uint8Array(
+        readFileSync(
+          new URL(
+            "../fixtures/assets/icepi-fixed-via-section.srj.json.gz",
+            import.meta.url,
+          ),
         ),
       ),
     ).toString(),
