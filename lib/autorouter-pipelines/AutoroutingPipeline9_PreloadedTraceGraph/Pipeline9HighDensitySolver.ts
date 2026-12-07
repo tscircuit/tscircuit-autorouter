@@ -81,8 +81,6 @@ export type Pipeline9HighDensitySolverParams = {
     ConstructorParameters<typeof HighDensitySolverB01>[0],
     "lowResolutionCellSize" | "obstacleClearanceMargin"
   >
-  /** Route against immutable copper exactly; see the pipeline option. */
-  strictFixedCopperClearance?: boolean
   captureSearchDebug?: boolean
 }
 
@@ -878,10 +876,9 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       immutableHdRoutes: this.activeFallbackFixedObstacleRoutes.filter(
         (route) => route.isFixed === true || route.isThroughObstacle === true,
       ),
-      boardImmutableHdRoutes:
-        this.params.strictFixedCopperClearance === true
-          ? fixedHdRoutes.filter((route) => route.isFixed === true)
-          : [],
+      boardImmutableHdRoutes: fixedHdRoutes.filter(
+        (route) => route.isFixed === true,
+      ),
       movablePreloadedConnectionNames: movableFixedRouteConnectionNames,
       viaToPadClearance: this.viaToPadClearance,
       layerCount: this.layerCount,
@@ -1385,11 +1382,9 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     )
     this.stats.fixedObstacleUses =
       Number(this.stats.fixedObstacleUses ?? 0) + fixedObstacles.length
-    // Other boards keep the batched worker path, whose results must match
-    // this serial one node for node.
+    // Batched workers run this same step per node, so both paths match.
     if (
       !this.params.b01RepairOptions &&
-      this.params.strictFixedCopperClearance === true &&
       this.solveNodeDirectly(node, nearbyFixedRoutes)
     ) {
       return

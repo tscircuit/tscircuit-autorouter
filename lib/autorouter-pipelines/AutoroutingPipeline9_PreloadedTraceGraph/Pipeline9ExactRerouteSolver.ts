@@ -12,6 +12,7 @@ import {
   getPipeline9RouteCopperGeometry,
   type Pipeline9Bounds,
 } from "./pipeline9FixedRouteCopper"
+import { getPipeline9JunctionViaPoints } from "./getPipeline9JunctionViaPoints"
 import { getPipeline9GrownBounds } from "./getPipeline9RouteBounds"
 import {
   createPipeline9ExactPathKeepouts,
@@ -24,8 +25,8 @@ import {
 type Point = { x: number; y: number }
 type RoutePoint = HighDensityRoute["route"][number]
 
-/** Everything an enabled stage needs to reroute exactly. */
-type Pipeline9ExactRerouteProblem = {
+/** Everything the stage needs to reroute exactly. */
+export type Pipeline9ExactRerouteSolverParams = {
   /** The routes the solver may change. */
   hdRoutes: HighDensityRoute[]
   /** Copper that stays as it is, such as preloaded traces. */
@@ -44,11 +45,6 @@ type Pipeline9ExactRerouteProblem = {
   /** One entry per design-rule error; undefined where it has no location. */
   getDrcErrorCenters: (hdRoutes: HighDensityRoute[]) => (Point | undefined)[]
 }
-
-export type Pipeline9ExactRerouteSolverParams =
-  /** A disabled stage returns its routes unchanged. */
-  | { isEnabled: false; hdRoutes: HighDensityRoute[] }
-  | ({ isEnabled: true } & Pipeline9ExactRerouteProblem)
 
 /**
  * One route to cut inside a square window around an error and route anew,
@@ -161,9 +157,7 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
   constructor(readonly params: Pipeline9ExactRerouteSolverParams) {
     super()
     this.routes = params.hdRoutes
-    this.errorCenters = params.isEnabled
-      ? params.getDrcErrorCenters(this.routes)
-      : []
+    this.errorCenters = params.getDrcErrorCenters(this.routes)
     this.MAX_ITERATIONS = 1e6
     this.stats = {
       initialErrorCount: this.errorCenters.length,
@@ -175,14 +169,6 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
 
   override getSolverName(): string {
     return "Pipeline9ExactRerouteSolver"
-  }
-
-  /** The reroute problem. Only an enabled stage has errors to work on. */
-  private get problem(): Pipeline9ExactRerouteProblem {
-    if (!this.params.isEnabled) {
-      throw new Error("Pipeline9ExactRerouteSolver is disabled")
-    }
-    return this.params
   }
 
   getOutput(): HighDensityRoute[] {
@@ -203,7 +189,7 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
     if (!candidateRoutes) return
     this.stats.routedAttemptCount++
     const candidateErrorCenters =
-      this.problem.getDrcErrorCenters(candidateRoutes)
+      this.params.getDrcErrorCenters(candidateRoutes)
     if (candidateErrorCenters.length >= this.errorCenters.length) return
     this.stats.acceptedAttemptCount++
     this.routes = candidateRoutes
@@ -214,12 +200,16 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
   }
 
   private queueAttemptsForNextError(): boolean {
+    // Errors away from copper that the other repair stages cannot move are
+    // left to them: only here does a route have to bend around such copper.
+    const junctionViaPoints = getPipeline9JunctionViaPoints(this.routes)
     const errorCenter = this.errorCenters.find(
       (center): center is Point =>
         center !== undefined &&
         !this.triedErrorKeys.has(
           `${center.x.toFixed(3)},${center.y.toFixed(3)}`,
-        ),
+        ) &&
+        this.isNearImmovableCopper(center, junctionViaPoints),
     )
     if (!errorCenter) return false
     this.triedErrorKeys.add(
@@ -253,7 +243,7 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
                   left: this.routes[routeIndex]!,
                   right: this.routes[blockerIndex]!,
                 },
-                this.problem.connMap,
+                this.params.connMap,
               ),
           )
           .slice(0, MAX_BLOCKERS_PER_ROUTE)
@@ -268,6 +258,24 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
       }
     }
     return true
+  }
+
+  /**
+   * True when copper the other repair stages cannot move reaches near
+   * `point`: copper that stays as it is, or a via where several routes
+   * change layer together.
+   */
+  private isNearImmovableCopper(
+    point: Point,
+    junctionViaPoints: Point[],
+  ): boolean {
+    const isNearJunctionVia = junctionViaPoints.some(
+      (via) => Math.hypot(via.x - point.x, via.y - point.y) <= BLOCKER_REACH_MM,
+    )
+    if (isNearJunctionVia) return true
+    return this.params.fixedHdRoutes.some(
+      (route) => this.getDistanceToRoute(point, route) <= BLOCKER_REACH_MM,
+    )
   }
 
   /** Distance in mm from a point to the copper of a route on any layer. */
@@ -388,7 +396,7 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
     "wires" | "vias" | "pads"
   > {
     const route = routes[routeIndex]!
-    const { connMap, layerCount, allowBlindAndBuriedVias } = this.problem
+    const { connMap, layerCount, allowBlindAndBuriedVias } = this.params
     const nearWindow = getPipeline9GrownBounds({
       bounds: window,
       margin: OBSTACLE_REACH_MM,
@@ -405,7 +413,7 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
           { ...otherRoute, route: otherRoute.route.slice(lastIndex) },
         ]
       }),
-      ...this.problem.fixedHdRoutes,
+      ...this.params.fixedHdRoutes,
     ]
     for (const otherRoute of otherRoutes) {
       const isSameNet = arePipeline9RoutesOnSameNet(
@@ -429,7 +437,7 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
     }
     const routeName = route.rootConnectionName ?? route.connectionName
     const netId = connMap.getNetConnectedToId(routeName) ?? routeName
-    const pads = this.problem.obstacles
+    const pads = this.params.obstacles
       .filter((obstacle) =>
         isPointInsideBounds(
           obstacle.center,
@@ -473,13 +481,13 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
       start: section.start,
       end: section.end,
       bounds: window,
-      layerCount: this.problem.layerCount,
-      zLayers: Array.from({ length: this.problem.layerCount }, (_, z) => z),
+      layerCount: this.params.layerCount,
+      zLayers: Array.from({ length: this.params.layerCount }, (_, z) => z),
       traceWidth: section.traceWidth,
       viaDiameter: route.viaDiameter,
-      traceClearance: this.problem.traceClearance,
-      viaToPadClearance: this.problem.viaToPadClearance,
-      sameNetViaSpacing: this.problem.sameNetViaSpacing,
+      traceClearance: this.params.traceClearance,
+      viaToPadClearance: this.params.viaToPadClearance,
+      sameNetViaSpacing: this.params.sameNetViaSpacing,
       ...this.getPathObstacles({ routes, routeIndex, cutSections, window }),
     }
     const keepouts = createPipeline9ExactPathKeepouts(problem)
@@ -538,7 +546,7 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
     blockerIndex,
     windowSize,
   }: RerouteAttempt): HighDensityRoute[] | undefined {
-    const { bounds, boardEdgeClearance } = this.problem
+    const { bounds, boardEdgeClearance } = this.params
     const cutIndexes =
       blockerIndex === undefined ? [routeIndex] : [routeIndex, blockerIndex]
     const edgeInset =

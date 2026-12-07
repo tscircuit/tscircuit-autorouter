@@ -42,15 +42,11 @@ type FailedNodeReplanParams = {
  * same plan cannot repeat, and at most `MAX_FAILED_NODE_REPLANS` re-plans
  * run. Each one is recorded in the pipeline's stats, and once re-planning
  * stops the reported error says how many re-plans ran and why it stopped.
- * Only strict fixed-copper clearance re-plans; otherwise the error stands.
  */
 export function replanAroundFailedNode(
   pipeline: AutoroutingPipelineSolver9_PreloadedTraceGraph,
   { failedNode, error }: FailedNodeReplanParams,
 ): FailedNodeReplanResult {
-  if (!pipeline.opts.strictFixedCopperClearance) {
-    return { replanned: false, error }
-  }
   const capacityNode = pipeline.capacityNodes?.find(
     (node) => node.capacityMeshNodeId === failedNode?.capacityMeshNodeId,
   )

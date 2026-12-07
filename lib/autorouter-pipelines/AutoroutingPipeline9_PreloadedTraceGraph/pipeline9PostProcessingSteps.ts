@@ -51,21 +51,11 @@ function getCleanupTraces(
   )
 }
 
-/**
- * Input of the exact reroute stage for the routes of the stage before it.
- * The stage only runs in the pass that enforces immutable copper; otherwise
- * it gets just the routes, which it passes on unchanged.
- */
+/** Input of the exact reroute stage for the routes of the stage before it. */
 function getPipeline9ExactRerouteParams(
   pipeline: AutoroutingPipelineSolver9_PreloadedTraceGraph,
   hdRoutes: HighDensityRoute[],
 ): Pipeline9ExactRerouteSolverParams {
-  if (!pipeline.opts.strictFixedCopperClearance) {
-    return {
-      isEnabled: false,
-      hdRoutes: canonicalizePipeline9HdRoutes(hdRoutes),
-    }
-  }
   const preloadedTraces = pipeline.getUpdatedPreloadedTraces()
   const traceClearance =
     pipeline.originalSrj.minTraceToPadEdgeClearance ??
@@ -81,7 +71,6 @@ function getPipeline9ExactRerouteParams(
     drcOptions: { traceClearance, viaClearance: viaHoleClearance },
   })
   return {
-    isEnabled: true,
     hdRoutes: canonicalizePipeline9HdRoutes(hdRoutes),
     fixedHdRoutes: preloadedTraces.flatMap((trace, index) =>
       convertPreloadedTraceToHdRoutes(

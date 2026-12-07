@@ -24,6 +24,18 @@ const wall: Obstacle[] = [
   connectedTo: [`wall_${index}`],
 }))
 
+/** The lowest wall pad's preloaded trace, which the stage may not move. */
+const wallTrace: HighDensityRoute = {
+  connectionName: "wall_0",
+  traceThickness: traceWidth,
+  viaDiameter: 0.3,
+  route: [
+    { x: 0, y: -0.55, z: 0 },
+    { x: 0, y: -0.9, z: 0 },
+  ],
+  vias: [],
+}
+
 /** Midpoints of route segments that run too close to the wall or each other. */
 const getErrorCenters = (
   hdRoutes: HighDensityRoute[],
@@ -92,9 +104,8 @@ test("pipeline9 exact reroute moves the route that holds the only opening anothe
   expect(getErrorCenters(hdRoutes)).toEqual([{ x: 0, y: 0 }])
 
   const solver = new Pipeline9ExactRerouteSolver({
-    isEnabled: true,
     hdRoutes,
-    fixedHdRoutes: [],
+    fixedHdRoutes: [wallTrace],
     obstacles: wall,
     connMap: new ConnectivityMap({}),
     layerCount: 1,

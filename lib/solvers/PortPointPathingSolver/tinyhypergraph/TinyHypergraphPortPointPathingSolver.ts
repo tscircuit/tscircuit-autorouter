@@ -1016,6 +1016,8 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
   readonly useSelectiveReripRouting: boolean
   /** Iterations after which solveGraph accepts its best complete state. */
   private readonly solveGraphImprovementIterations: number
+  /** The greedy finish at the improvement budget runs at most once. */
+  private triedGreedyAtImprovementBudget = false
 
   constructor(
     inputProblem: TinyHyperGraphSectionPipelineInput,
@@ -1103,7 +1105,16 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
     // stat or the summary also mark the solve solved, which returns above.
     const hasCompleteState =
       solveGraphSolver.stats.bestMaxRegionCost !== undefined
-    if (hasCompleteState) solveGraphSolver.tryFinalAcceptance()
+    if (hasCompleteState) {
+      solveGraphSolver.tryFinalAcceptance()
+      return
+    }
+    // Without a complete state, finish once the way a timeout at this budget
+    // would: route the rest greedily. The search goes on into the extended
+    // budget only when that leaves the solve open.
+    if (this.triedGreedyAtImprovementBudget) return
+    this.triedGreedyAtImprovementBudget = true
+    solveGraphSolver.tryFinalAcceptance()
   }
 
   override getInitialVisualizationSolver() {

@@ -47,12 +47,8 @@ function getFailedCrossing(id: string, z: number): NodeWithPortPoints {
   }
 }
 
-function createPipeline(
-  strictFixedCopperClearance: boolean,
-): AutoroutingPipelineSolver9_PreloadedTraceGraph {
-  const pipeline = new AutoroutingPipelineSolver9_PreloadedTraceGraph(srj, {
-    strictFixedCopperClearance,
-  })
+function createPipeline(): AutoroutingPipelineSolver9_PreloadedTraceGraph {
+  const pipeline = new AutoroutingPipelineSolver9_PreloadedTraceGraph(srj)
   pipeline.capacityNodes = [
     getMeshNode("single", [1]),
     getMeshNode("stacked", [0, 1, 2]),
@@ -63,7 +59,7 @@ function createPipeline(
 
 test("pipeline9 closes the layers of a node that fails without a layer change and plans again", (): void => {
   const error = "node failed"
-  const pipeline = createPipeline(true)
+  const pipeline = createPipeline()
   const budget = pipeline.MAX_ITERATIONS
   pipeline.iterations = 1000
   // A single-layer node with no path for its planned crossing is removed,
@@ -95,16 +91,4 @@ test("pipeline9 closes the layers of a node that fails without a layer change an
   expect(
     pipeline.failedNodeReplans.map((replan) => replan.capacityMeshNodeId),
   ).toEqual(["single", "stacked"])
-
-  // Without strict fixed-copper clearance the failure stays a failure.
-  const defaultPipeline = createPipeline(false)
-  expect(
-    replanAroundFailedNode(defaultPipeline, {
-      failedNode: getFailedCrossing("single", 1),
-      error,
-    }),
-  ).toEqual({ replanned: false, error })
-  expect(
-    defaultPipeline.capacityNodes!.map((node) => node.capacityMeshNodeId),
-  ).toEqual(["single", "stacked", "other"])
 })

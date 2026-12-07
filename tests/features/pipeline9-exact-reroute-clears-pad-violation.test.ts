@@ -15,6 +15,17 @@ const pad: Obstacle = {
 }
 const traceWidth = 0.1
 const traceClearance = 0.1
+/** The pad's preloaded trace, which the stage may not move. */
+const padTrace: HighDensityRoute = {
+  connectionName: "other_net",
+  traceThickness: traceWidth,
+  viaDiameter: 0.3,
+  route: [
+    { x: 2, y: 0.2, z: 0 },
+    { x: 2, y: 2.5, z: 0 },
+  ],
+  vias: [],
+}
 
 /** Smallest gap in mm between the route's copper and the pad. */
 function getPadGap(hdRoute: HighDensityRoute): number {
@@ -46,9 +57,8 @@ test("pipeline9 exact reroute replaces the part of a trace that runs too close t
     vias: [],
   }
   const solver = new Pipeline9ExactRerouteSolver({
-    isEnabled: true,
     hdRoutes: [route],
-    fixedHdRoutes: [],
+    fixedHdRoutes: [padTrace],
     obstacles: [pad],
     connMap: new ConnectivityMap({}),
     layerCount: 2,

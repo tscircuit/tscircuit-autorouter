@@ -29,7 +29,13 @@ export function splitNarrowNodesBySingleViaLength({
     }
     const isHorizontal = node.width > node.height
     const length = Math.max(node.width, node.height)
-    const maxPieceLength = Math.sqrt(viaPitch ** 2 - narrowSide ** 2)
+    // Pieces of a corridor almost two vias wide would shrink towards zero
+    // length. Half a pitch is enough: two vias then share a piece only from
+    // opposite corners.
+    const maxPieceLength = Math.max(
+      Math.sqrt(viaPitch ** 2 - narrowSide ** 2),
+      viaPitch / 2,
+    )
     // Strictly shorter pieces keep the diagonal under the via pitch.
     const pieceCount = Math.floor(length / maxPieceLength) + 1
     const pieceLength = length / pieceCount

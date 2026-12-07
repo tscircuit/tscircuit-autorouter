@@ -23,7 +23,7 @@ test("routes H616 signals and power beside eight layers of completed DDR copper"
 
   const solver = new AutoroutingPipelineSolver9_PreloadedTraceGraph(
     structuredClone(inputSrj),
-    { cacheProvider: null, strictFixedCopperClearance: true },
+    { cacheProvider: null },
   )
   solver.solve()
   expect(solver.error).toBeNull()
@@ -56,14 +56,12 @@ test("routes H616 signals and power beside eight layers of completed DDR copper"
       viaToPadClearance: inputSrj.minViaEdgeToPadEdgeClearance,
     },
   }
-  // Core drills a via-in-pad terminal after routing. Traces that end on a
-  // pad's land on another layer (on top of a bottom pad, and two on a layer
-  // under a top pad) read as open connections until then.
+  // The router drills the via-in-pad lands it adds. Core drills the lands it
+  // drew itself after routing, so the trace that ends on top on Core's land
+  // of a bottom pad reads as an open connection until then.
   expect(
     evaluateRelaxedDrc(snapshotInput).errors.map((error) => error.message),
   ).toEqual([
-    "Trace [unnamed trace] is missing a connection to SMD pad unnamed port",
-    "Trace [unnamed trace] is missing a connection to SMD pad unnamed port",
     "Trace [unnamed trace] is missing a connection to SMD pad unnamed port",
   ])
   const svg = getBugReportSnapshotSvg(snapshotInput, {

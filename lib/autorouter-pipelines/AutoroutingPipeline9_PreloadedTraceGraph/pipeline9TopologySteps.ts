@@ -119,8 +119,7 @@ export const pipeline9TopologySteps = [
         obstacleMargin: pipeline.srj.defaultObstacleMargin ?? 0.15,
         // Between immutable lanes a pad field's own gaps are often the only
         // via sites left for its pads.
-        offerEveryClearBgaGapViaCenter:
-          pipeline.opts.strictFixedCopperClearance === true,
+        offerEveryClearBgaGapViaCenter: true,
       },
     ],
     onSolved: (pipeline) => {
@@ -185,10 +184,6 @@ export const pipeline9TopologySteps = [
     ],
     onSolved: (pipeline) => {
       const nodes = pipeline.nodeDimensionSubdivisionSolver!.outputNodes
-      if (!pipeline.opts.strictFixedCopperClearance) {
-        pipeline.capacityNodes = nodes
-        return
-      }
       const cut = cutNodesAlongFixedCopper({
         nodes,
         srj: pipeline.srj,

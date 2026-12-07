@@ -95,7 +95,6 @@ export const pipeline9HighDensitySteps = [
           obstacles: pipeline.srj.obstacles,
           layerCount: pipeline.srj.layerCount,
           allowBlindAndBuriedVias: pipeline.srj.allowBlindAndBuriedVias,
-          strictFixedCopperClearance: pipeline.opts.strictFixedCopperClearance,
           viaDiameter: pipeline.viaDiameter,
           viaHoleDiameter: pipeline.viaHoleDiameter,
           minViaHoleEdgeToViaHoleEdgeClearance:
@@ -119,7 +118,6 @@ export const pipeline9HighDensitySteps = [
     getConstructorParams: (pipeline) => [
       {
         inputSrj: pipeline.srj,
-        strictFixedCopperClearance: pipeline.opts.strictFixedCopperClearance,
         nodeWithPortPoints: pipeline.highDensityNodePortPoints ?? [],
         fixedHdRoutes: pipeline
           .highDensityRouteSolver!.getUpdatedFixedHdRoutes()

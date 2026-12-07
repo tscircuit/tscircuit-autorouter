@@ -99,19 +99,6 @@ interface CapacityMeshSolverOptions {
   /** Retain low-level high-density search history for visualization. */
   captureSearchDebug?: boolean
   powerTraceExpansion?: PowerTraceExpanderOptions
-  /**
-   * Route with immutable copper enforced from planning on: the mesh is cut
-   * along it, cells keep exact via capacity and detailed routes are checked
-   * against it. Off by default: boards without immutable traces gain
-   * nothing from it.
-   */
-  strictFixedCopperClearance?: boolean
-  /**
-   * On a board that allows via-in-pad, offer each terminal pad that can hold
-   * a via as a terminal on every copper layer, and drill the pads that routes
-   * enter from another layer (ViaInPadTerminalSolver). Off by default.
-   */
-  landViaInPadTerminals?: boolean
 }
 export type AutoroutingPipelineSolverOptions = CapacityMeshSolverOptions
 
@@ -204,7 +191,6 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
       getConstructorParams: (pipeline) => [
         {
           srj: pipeline.originalSrj,
-          landViaInPadTerminals: pipeline.opts.landViaInPadTerminals === true,
         },
       ],
       onSolved: (pipeline) => {
@@ -394,10 +380,6 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     // The provisional plan uses a physically impossible via. Rebuild the edges,
     // shared ports and path on the constrained mesh before exposing the plan.
     this.hasRefinedFixedWireViaSites = true
-    if (!this.opts.strictFixedCopperClearance) {
-      this.capacityNodes = refined
-      return true
-    }
     const cut = cutNodesAlongFixedCopper({
       nodes: refined,
       srj: this.srj,
@@ -412,17 +394,9 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
 
   private refinePortPointPlan(): boolean {
     const { clearanceGapsByPortId } = this.preloadedTraceGraphSolver!
-    const reservesSingleViaNodes = this.opts.strictFixedCopperClearance === true
     const checkViaSites =
       !this.hasRefinedFixedWireViaSites &&
       this.originalSrj.traces?.some((trace) => trace.isFixed)
-    if (
-      !checkViaSites &&
-      !reservesSingleViaNodes &&
-      clearanceGapsByPortId.size < 2
-    ) {
-      return false
-    }
 
     const { nodesWithPortPoints } = this.portPointPathingSolver!.getOutput()
     if (checkViaSites && this.refineFixedWireViaSites(nodesWithPortPoints)) {
@@ -438,7 +412,6 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
       })
       for (const gap of conflictingGaps) this.excludedGaps.add(gap)
       const hasReservedNodes =
-        reservesSingleViaNodes &&
         this.singleViaNodePassCount < MAX_SINGLE_VIA_NODE_PASSES &&
         reserveSingleViaNodes(this, { nodesWithPortPoints })
       if (hasReservedNodes) this.singleViaNodePassCount++

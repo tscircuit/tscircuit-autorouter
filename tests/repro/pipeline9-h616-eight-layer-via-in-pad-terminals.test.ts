@@ -26,11 +26,7 @@ test("routes H616 signals and power through via-in-pad terminals the router land
 
   const solver = new AutoroutingPipelineSolver9_PreloadedTraceGraph(
     structuredClone(inputSrj),
-    {
-      cacheProvider: null,
-      strictFixedCopperClearance: true,
-      landViaInPadTerminals: true,
-    },
+    { cacheProvider: null },
   )
   solver.solve()
   expect(solver.error).toBeNull()
