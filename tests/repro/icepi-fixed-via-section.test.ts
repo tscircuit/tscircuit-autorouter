@@ -4,7 +4,7 @@ import { gunzipSync } from "node:zlib"
 import { AutoroutingPipelineSolver9_PreloadedTraceGraph } from "lib/autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/AutoroutingPipelineSolver9_PreloadedTraceGraph"
 import type { SimpleRouteJson } from "lib/types"
 
-test("iCEPi clock branches fail when a fixed through-via section loses its layer loop", () => {
+test("iCEPi clock branches preserve every supplied trace across fixed through-vias", () => {
   const input: SimpleRouteJson = JSON.parse(
     gunzipSync(
       readFileSync(
@@ -21,7 +21,13 @@ test("iCEPi clock branches fail when a fixed through-via section loses its layer
 
   expect(input.traces).toHaveLength(50)
   expect(input.connections).toHaveLength(2)
-  expect(() => solver.solve()).toThrow(
-    "Tiny hypergraph changed fixed preloaded trace section",
-  )
+  solver.solve()
+
+  expect(solver.solved).toBe(true)
+  expect(solver.failed).toBe(false)
+  const output = solver.getOutputSimpleRouteJson()
+  expect(output.traces).toHaveLength(52)
+  for (const trace of input.traces!) {
+    expect(output.traces).toContainEqual(trace)
+  }
 })
