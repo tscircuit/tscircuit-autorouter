@@ -232,11 +232,11 @@ export class MultiHeadPolyLineIntraNodeSolver3WithDrcValidation extends MultiHea
     const minGapTarget = this.hyperParameters?.MINIMUM_FINAL_ACCEPTANCE_GAP
     if (minGapTarget === undefined || candidate.minGaps.length === 0) return
     const minGap = Math.min(...candidate.minGaps)
-    if (minGap < minGapTarget) return
+    if (!(minGap >= minGapTarget)) return
     if (this.seedCandidates.length < MAX_SEED_CANDIDATES) {
       this.seedCandidates.push(cloneCandidate(candidate))
     }
-    if (minGap <= this.bestBoardValidMinGap) return
+    if (!(minGap > this.bestBoardValidMinGap)) return
     const projectionContext = this.getProjectionContext()
     if (
       !allPolyLinesClearForeignCopper(candidate.polyLines, {
@@ -268,7 +268,7 @@ export class MultiHeadPolyLineIntraNodeSolver3WithDrcValidation extends MultiHea
       const minGaps = this.computeMinGapBtwPolyLines(working.polyLines)
       if (minGaps.length === 0) continue
       const minGap = Math.min(...minGaps)
-      if (minGap < minGapTarget || minGap <= bestMinGap) continue
+      if (!(minGap >= minGapTarget) || !(minGap > bestMinGap)) continue
       if (
         !allPolyLinesClearForeignCopper(working.polyLines, {
           context: projectionContext,
@@ -297,7 +297,9 @@ export class MultiHeadPolyLineIntraNodeSolver3WithDrcValidation extends MultiHea
     },
   ): boolean {
     if (!candidate || candidate.minGaps.length === 0) return false
-    if (Math.min(...candidate.minGaps) < thresholds.minGapTarget) return false
+    if (!(Math.min(...candidate.minGaps) >= thresholds.minGapTarget)) {
+      return false
+    }
     if (
       !allPolyLinesClearForeignCopper(candidate.polyLines, {
         context: this.getProjectionContext(),
@@ -327,7 +329,7 @@ export class MultiHeadPolyLineIntraNodeSolver3WithDrcValidation extends MultiHea
       minGapTarget === undefined ||
       last === null ||
       last.minGaps.length === 0 ||
-      Math.min(...last.minGaps) < minGapTarget
+      !(Math.min(...last.minGaps) >= minGapTarget)
     ) {
       return
     }
