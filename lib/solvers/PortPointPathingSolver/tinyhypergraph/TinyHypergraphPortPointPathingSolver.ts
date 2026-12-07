@@ -49,6 +49,12 @@ import {
   type PreloadedTraceSectionMetadata,
   serializePreloadedTraceAssignments,
 } from "./serializePreloadedTraceAssignments"
+import {
+  getSplitSerializedRegionId,
+  getSplittableSubViaRegionIds,
+  SUB_VIA_CORE_TRIGGER_RATIO,
+  VIA_GEOMETRY_TOLERANCE_MM,
+} from "./subViaRegionLayerSplit"
 
 type RouteMetadata = {
   connectionId: string
@@ -104,7 +110,11 @@ export type DownstreamCandidateSummary = {
   changedPreloadedTraceSectionCount: number
 }
 
-type CandidatePortfolioPhase = "primary" | "alternative" | "complete"
+type CandidatePortfolioPhase =
+  | "primary"
+  | "alternative"
+  | "subViaGuard"
+  | "complete"
 
 // A second global-routing candidate is only worthwhile when the primary
 // candidate predicts downstream congestion. Selection requires meaningful
@@ -177,6 +187,7 @@ export const shouldSelectTraceDensityAlternative = (
 }
 
 type TinyRegionMetadata = {
+  capacityMeshNodeId?: CapacityMeshNodeId
   bounds?: TinyBounds
   netId?: number
   NetId?: number
@@ -473,59 +484,21 @@ const getTinyRouteConnectionsOrThrow = (
 
 const buildSerializedTinyGraph = (
   params: TinyHypergraphInput,
+  splitRegionIds?: ReadonlySet<string>,
 ): SerializedHyperGraph => {
   const getNetIndex = createTinyRouteNetIndexer()
   const regionNetIdByRegionId = getRegionNetIdByRegionId({
     params,
     getNetIndex,
   })
+  const hasSplitRegions = Boolean(splitRegionIds && splitRegionIds.size > 0)
 
-  const regions: SerializedHyperGraph["regions"] = params.graph.regions.map(
-    (region) => ({
-      regionId: region.regionId,
-      pointIds: region.ports.map((port) => port.d.portId),
-      d: toSerializedRegionData(
-        region,
-        regionNetIdByRegionId.get(region.regionId),
-      ),
-    }),
-  )
-  const serializedRegionById = new Map<string, (typeof regions)[number]>()
-  for (const region of regions) {
-    if (!serializedRegionById.has(region.regionId)) {
-      serializedRegionById.set(region.regionId, region)
-    }
-  }
-
-  const ports: SerializedHyperGraph["ports"] = params.graph.ports.map(
-    (port) => ({
-      portId: port.d.portId,
-      region1Id: port.region1.regionId,
-      region2Id: port.region2.regionId,
-      d: toSerializedPortData(port),
-    }),
-  )
-
-  const connections: SerializedTinyConnection[] = params.connections.map(
-    (connection) => ({
-      connectionId: connection.connectionId,
-      mutuallyConnectedNetworkId: connection.mutuallyConnectedNetworkId,
-      startRegionId: connection.startRegion.regionId,
-      endRegionId: connection.endRegion.regionId,
-      simpleRouteConnection: connection.simpleRouteConnection,
-    }),
-  )
-
-  const solvedRoutes: SerializedTinySolvedRoute[] = []
-  for (const connection of params.connections) {
+  const endpointResolvedLayers = params.connections.map((connection) => {
     const routeMetadata: RouteMetadata = {
       connectionId: connection.connectionId,
       mutuallyConnectedNetworkId: connection.mutuallyConnectedNetworkId,
       simpleRouteConnection: connection.simpleRouteConnection,
     }
-    const routeNetIndex = getNetIndex(routeMetadata)
-    const startPoint = getRoutePoint(routeMetadata, 0)
-    const endPoint = getRoutePoint(routeMetadata, 1)
     const fallbackStartZ = connection.startRegion.d.availableZ[0] ?? 0
     const fallbackEndZ = connection.endRegion.d.availableZ[0] ?? 0
     const startZ = getSharedConnectionZ({
@@ -542,6 +515,108 @@ const buildSerializedTinyGraph = (
       regionAvailableZ: connection.endRegion.d.availableZ,
       layerCount: params.layerCount,
     })
+    return { routeMetadata, startZ, endZ }
+  })
+
+  const splitRegionLayersById = new Map<string, Set<number>>()
+  if (hasSplitRegions) {
+    for (const region of params.graph.regions) {
+      if (!splitRegionIds!.has(region.regionId)) continue
+      const layerSet = new Set<number>(region.d.availableZ)
+      for (const port of region.ports) {
+        layerSet.add(port.d.z)
+      }
+      splitRegionLayersById.set(region.regionId, layerSet)
+    }
+    params.connections.forEach((connection, index) => {
+      const { startZ, endZ } = endpointResolvedLayers[index]!
+      splitRegionLayersById.get(connection.startRegion.regionId)?.add(startZ)
+      splitRegionLayersById.get(connection.endRegion.regionId)?.add(endZ)
+    })
+  }
+
+  const resolveSerializedRegionId = (regionId: string, z: number): string =>
+    hasSplitRegions && splitRegionIds!.has(regionId)
+      ? getSplitSerializedRegionId(regionId, z)
+      : regionId
+
+  const regions: SerializedHyperGraph["regions"] = []
+  for (const region of params.graph.regions) {
+    const netId = regionNetIdByRegionId.get(region.regionId)
+    if (!hasSplitRegions || !splitRegionIds!.has(region.regionId)) {
+      regions.push({
+        regionId: region.regionId,
+        pointIds: region.ports.map((port) => port.d.portId),
+        d: toSerializedRegionData(region, netId),
+      })
+      continue
+    }
+    const sortedLayers = [
+      ...(splitRegionLayersById.get(region.regionId) ?? region.d.availableZ),
+    ].sort((a, b) => a - b)
+    for (const z of sortedLayers) {
+      regions.push({
+        regionId: getSplitSerializedRegionId(region.regionId, z),
+        pointIds: region.ports
+          .filter((port) => port.d.z === z)
+          .map((port) => port.d.portId),
+        d: {
+          ...toSerializedRegionData(region, netId),
+          availableZ: [z],
+        },
+      })
+    }
+  }
+  const serializedRegionById = new Map<string, (typeof regions)[number]>()
+  for (const region of regions) {
+    if (!serializedRegionById.has(region.regionId)) {
+      serializedRegionById.set(region.regionId, region)
+    }
+  }
+
+  const ports: SerializedHyperGraph["ports"] = params.graph.ports.map(
+    (port) => ({
+      portId: port.d.portId,
+      region1Id: resolveSerializedRegionId(port.region1.regionId, port.d.z),
+      region2Id: resolveSerializedRegionId(port.region2.regionId, port.d.z),
+      d: toSerializedPortData(port),
+    }),
+  )
+
+  const connections: SerializedTinyConnection[] = params.connections.map(
+    (connection, index) => {
+      const { startZ, endZ } = endpointResolvedLayers[index]!
+      return {
+        connectionId: connection.connectionId,
+        mutuallyConnectedNetworkId: connection.mutuallyConnectedNetworkId,
+        startRegionId: resolveSerializedRegionId(
+          connection.startRegion.regionId,
+          startZ,
+        ),
+        endRegionId: resolveSerializedRegionId(
+          connection.endRegion.regionId,
+          endZ,
+        ),
+        simpleRouteConnection: connection.simpleRouteConnection,
+      }
+    },
+  )
+
+  const solvedRoutes: SerializedTinySolvedRoute[] = []
+  for (let index = 0; index < params.connections.length; index++) {
+    const connection = params.connections[index]!
+    const { routeMetadata, startZ, endZ } = endpointResolvedLayers[index]!
+    const routeNetIndex = getNetIndex(routeMetadata)
+    const startPoint = getRoutePoint(routeMetadata, 0)
+    const endPoint = getRoutePoint(routeMetadata, 1)
+    const serializedStartRegionId = resolveSerializedRegionId(
+      connection.startRegion.regionId,
+      startZ,
+    )
+    const serializedEndRegionId = resolveSerializedRegionId(
+      connection.endRegion.regionId,
+      endZ,
+    )
 
     const startTerminalRegionId = `tiny-terminal:start-region:${connection.connectionId}`
     const endTerminalRegionId = `tiny-terminal:end-region:${connection.connectionId}`
@@ -588,7 +663,7 @@ const buildSerializedTinyGraph = (
 
     ports.push({
       portId: startTerminalPortId,
-      region1Id: connection.startRegion.regionId,
+      region1Id: serializedStartRegionId,
       region2Id: startTerminalRegionId,
       d: {
         portId: startTerminalPortId,
@@ -605,7 +680,7 @@ const buildSerializedTinyGraph = (
 
     ports.push({
       portId: endTerminalPortId,
-      region1Id: connection.endRegion.regionId,
+      region1Id: serializedEndRegionId,
       region2Id: endTerminalRegionId,
       d: {
         portId: endTerminalPortId,
@@ -620,10 +695,8 @@ const buildSerializedTinyGraph = (
       },
     })
 
-    const startRegion = serializedRegionById.get(
-      connection.startRegion.regionId,
-    )
-    const endRegion = serializedRegionById.get(connection.endRegion.regionId)
+    const startRegion = serializedRegionById.get(serializedStartRegionId)
+    const endRegion = serializedRegionById.get(serializedEndRegionId)
     startRegion?.pointIds.push(startTerminalPortId)
     endRegion?.pointIds.push(endTerminalPortId)
 
@@ -658,6 +731,10 @@ const capturePreloadedTraceSegmentBaseline = (
   }
 
   for (const region of serializedHyperGraph.regions) {
+    const canonicalRegionId =
+      typeof region.d?.capacityMeshNodeId === "string"
+        ? region.d.capacityMeshNodeId
+        : region.regionId
     for (const assignment of region.assignments ?? []) {
       const segmentKeys = segmentKeysByConnectionId.get(
         assignment.connectionId as PreloadedTraceConnectionId,
@@ -668,7 +745,7 @@ const capturePreloadedTraceSegmentBaseline = (
         assignment.regionPort2Id,
       ].sort()
       segmentKeys.add(
-        JSON.stringify([region.regionId, firstPortId, secondPortId]),
+        JSON.stringify([canonicalRegionId, firstPortId, secondPortId]),
       )
     }
   }
@@ -683,14 +760,34 @@ const buildInputNodesWithPortPoints = (
   const serializedRegionById = new Map(
     serializedHyperGraph.regions.map((region) => [region.regionId, region]),
   )
+  const serializedRegionsByOriginalId = new Map<
+    string,
+    SerializedHyperGraph["regions"]
+  >()
+  for (const serializedRegion of serializedHyperGraph.regions) {
+    const originalId =
+      typeof serializedRegion.d?.capacityMeshNodeId === "string"
+        ? serializedRegion.d.capacityMeshNodeId
+        : serializedRegion.regionId
+    let group = serializedRegionsByOriginalId.get(originalId)
+    if (!group) {
+      group = []
+      serializedRegionsByOriginalId.set(originalId, group)
+    }
+    group.push(serializedRegion)
+  }
   const serializedPortById = new Map(
     serializedHyperGraph.ports.map((port) => [port.portId, port]),
   )
 
   return params.graph.regions.map((region) => {
-    const serializedRegion = serializedRegionById.get(region.regionId)
+    const matchingSerializedRegions = serializedRegionsByOriginalId.get(
+      region.regionId,
+    )
     const portPoints = (
-      serializedRegion?.pointIds ?? region.ports.map((port) => port.d.portId)
+      matchingSerializedRegions
+        ? matchingSerializedRegions.flatMap((sr) => sr.pointIds)
+        : region.ports.map((port) => port.d.portId)
     )
       .map((portId) => serializedPortById.get(portId))
       .filter((port) => port && !asTinyPortMetadata(port.d)._tinyTerminal)
@@ -699,6 +796,14 @@ const buildInputNodesWithPortPoints = (
         const portMetadata = asTinyPortMetadata(serializedPort.d)
         const region1 = serializedRegionById.get(serializedPort.region1Id)
         const region2 = serializedRegionById.get(serializedPort.region2Id)
+        const region1NodeId =
+          typeof region1?.d?.capacityMeshNodeId === "string"
+            ? region1.d.capacityMeshNodeId
+            : serializedPort.region1Id
+        const region2NodeId =
+          typeof region2?.d?.capacityMeshNodeId === "string"
+            ? region2.d.capacityMeshNodeId
+            : serializedPort.region2Id
         const connectsToOffBoardNode = Boolean(
           asTinyRegionMetadata(region1?.d)._offBoardConnectionId ??
             asTinyRegionMetadata(region2?.d)._offBoardConnectionId,
@@ -717,10 +822,10 @@ const buildInputNodesWithPortPoints = (
             typeof portMetadata.nextPortPointId === "string"
               ? portMetadata.nextPortPointId
               : undefined,
-          connectionNodeIds: [
-            serializedPort.region1Id,
-            serializedPort.region2Id,
-          ] as [CapacityMeshNodeId, CapacityMeshNodeId],
+          connectionNodeIds: [region1NodeId, region2NodeId] as [
+            CapacityMeshNodeId,
+            CapacityMeshNodeId,
+          ],
           distToCentermostPortOnZ: Number(
             portMetadata.distToCentermostPortOnZ ?? 0,
           ),
@@ -1096,6 +1201,11 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
   private primaryTinyPipelineSolver?: TinyHyperGraphSectionPipelineWithTerminalNetIds
   private alternativeTinyPipelineSolver?: TinyHyperGraphSectionPipelineWithTerminalNetIds
   private alternativeTinyPipelineInput?: TinyHyperGraphSectionPipelineInput
+  private subViaGuardTinyPipelineSolver?: TinyHyperGraphSectionPipelineWithTerminalNetIds
+  private subViaGuardInputNodes?: InputNodeWithPortPoints[]
+  private preGuardTinyPipelineSolver?: TinyHyperGraphSectionPipelineWithTerminalNetIds
+  private readonly orderedConnections: TinyRouteConnection[]
+  private readonly splittableSubViaRegionIds: Set<string>
   private candidatePortfolioPhase: CandidatePortfolioPhase = "primary"
   private primaryCandidateSummary?: DownstreamCandidateSummary
   private alternativeCandidateSummary?: DownstreamCandidateSummary
@@ -1132,6 +1242,11 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
           getTinyRouteConnectionNetId,
         )
       : tinyRouteConnections
+    this.orderedConnections = connections
+    this.splittableSubViaRegionIds = getSplittableSubViaRegionIds({
+      ...params,
+      connections,
+    })
     this.rootConnectionNameByConnectionId = new Map(
       connections.map((connection) => [
         connection.connectionId,
@@ -1287,8 +1402,9 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
       regionId < solvedTinySolver.state.regionSegments.length;
       regionId++
     ) {
-      const serializedRegionId =
-        solvedTinySolver.topology.regionMetadata?.[regionId]?.serializedRegionId
+      const regionMeta = solvedTinySolver.topology.regionMetadata?.[regionId]
+      const canonicalRegionId =
+        regionMeta?.capacityMeshNodeId ?? regionMeta?.serializedRegionId
       for (const [routeId, fromPortId, toPortId] of solvedTinySolver.state
         .regionSegments[regionId] ?? []) {
         const segmentKeys = solvedSegmentKeysByRouteId.get(routeId)
@@ -1298,7 +1414,7 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
         const toSerializedPortId =
           solvedTinySolver.topology.portMetadata?.[toPortId]?.serializedPortId
         if (
-          typeof serializedRegionId !== "string" ||
+          typeof canonicalRegionId !== "string" ||
           typeof fromSerializedPortId !== "string" ||
           typeof toSerializedPortId !== "string"
         ) {
@@ -1311,7 +1427,7 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
           toSerializedPortId,
         ].sort()
         segmentKeys.add(
-          JSON.stringify([serializedRegionId, firstPortId, secondPortId]),
+          JSON.stringify([canonicalRegionId, firstPortId, secondPortId]),
         )
       }
     }
@@ -1359,6 +1475,7 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
     let segmentCount = 0
     let layerChangeCount = 0
     const regionMetadata = solvedTinySolver.topology.regionMetadata ?? []
+    const pairsByOriginalRegionId = new Map<string, [PortPoint, PortPoint][]>()
 
     for (
       let regionId = 0;
@@ -1377,19 +1494,33 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
       }
 
       const originalRegionId = regionMetadata[regionId]?.capacityMeshNodeId
-      if (!originalRegionId || !this.originalRegionIds.has(originalRegionId)) {
+      if (
+        !originalRegionId ||
+        !this.originalRegionIds.has(originalRegionId) ||
+        segments.length === 0
+      ) {
         continue
       }
-      const originalRegion = this.originalRegionById.get(originalRegionId)
-      if (!originalRegion || segments.length === 0) continue
+      let portPointsInPairs = pairsByOriginalRegionId.get(originalRegionId)
+      if (!portPointsInPairs) {
+        portPointsInPairs = []
+        pairsByOriginalRegionId.set(originalRegionId, portPointsInPairs)
+      }
+      for (const [routeId, fromPortId, toPortId] of segments) {
+        portPointsInPairs.push([
+          this.createAssignedPortPoint(solvedTinySolver, routeId, fromPortId),
+          this.createAssignedPortPoint(solvedTinySolver, routeId, toPortId),
+        ])
+      }
+    }
 
-      const portPointsInPairs = segments.map(
-        ([routeId, fromPortId, toPortId]) =>
-          [
-            this.createAssignedPortPoint(solvedTinySolver, routeId, fromPortId),
-            this.createAssignedPortPoint(solvedTinySolver, routeId, toPortId),
-          ] satisfies [PortPoint, PortPoint],
-      )
+    for (const [
+      originalRegionId,
+      portPointsInPairs,
+    ] of pairsByOriginalRegionId) {
+      const originalRegion = this.originalRegionById.get(originalRegionId)
+      if (!originalRegion || portPointsInPairs.length === 0) continue
+
       const solvedNode: NodeWithPortPoints = {
         capacityMeshNodeId: originalRegion.d.capacityMeshNodeId,
         center: originalRegion.d.center,
@@ -1422,6 +1553,207 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
       changedPreloadedTraceSectionCount:
         this.getChangedPreloadedRouteIds(solvedTinySolver).size,
     }
+  }
+
+  private hasSubViaRegionLayerChanges(
+    pipeline: TinyHyperGraphSectionPipelineWithTerminalNetIds,
+  ): boolean {
+    const minViaPadDiameter = this.params.minViaPadDiameter
+    if (
+      this.splittableSubViaRegionIds.size === 0 ||
+      typeof minViaPadDiameter !== "number" ||
+      !Number.isFinite(minViaPadDiameter) ||
+      minViaPadDiameter <= 0
+    ) {
+      return false
+    }
+    const solveGraphSolver =
+      pipeline.getSolver<TinyHyperGraphSolver>("solveGraph")
+    if (solveGraphSolver?.stats?.acceptedGreedyFinalRouteOnTimeout) {
+      return false
+    }
+
+    const triggerMaxSide =
+      minViaPadDiameter * SUB_VIA_CORE_TRIGGER_RATIO + VIA_GEOMETRY_TOLERANCE_MM
+    const solvedTinySolver = pipeline.getSolvedTinySolver()
+    const changedPreloadedRouteIds =
+      this.getChangedPreloadedRouteIds(solvedTinySolver)
+    const regionMetadata = solvedTinySolver.topology.regionMetadata ?? []
+    const portMetadata = solvedTinySolver.topology.portMetadata ?? []
+
+    for (
+      let regionId = 0;
+      regionId < solvedTinySolver.state.regionSegments.length;
+      regionId++
+    ) {
+      const originalRegionId = regionMetadata[regionId]?.capacityMeshNodeId
+      if (
+        !originalRegionId ||
+        !this.splittableSubViaRegionIds.has(originalRegionId)
+      ) {
+        continue
+      }
+      const originalRegion = this.originalRegionById.get(originalRegionId)
+      if (
+        !originalRegion ||
+        Math.min(originalRegion.d.width, originalRegion.d.height) >
+          triggerMaxSide
+      ) {
+        continue
+      }
+      for (const [routeId, fromPortId, toPortId] of solvedTinySolver.state
+        .regionSegments[regionId] ?? []) {
+        if (
+          solvedTinySolver.topology.portZ[fromPortId] ===
+          solvedTinySolver.topology.portZ[toPortId]
+        ) {
+          continue
+        }
+        if (
+          portMetadata[fromPortId]?.cramped ||
+          portMetadata[toPortId]?.cramped
+        ) {
+          continue
+        }
+        const routeMetadata = this.getRouteMetadata(solvedTinySolver, routeId)
+        if (
+          hasPreloadedTraceSectionMetadata(routeMetadata) &&
+          !changedPreloadedRouteIds.has(routeId)
+        ) {
+          continue
+        }
+        return true
+      }
+    }
+    return false
+  }
+
+  private hasSameNetMultiLayerSplitReentry(
+    pipeline: TinyHyperGraphSectionPipelineWithTerminalNetIds,
+  ): boolean {
+    const solvedTinySolver = pipeline.getSolvedTinySolver()
+    const regionMetadata = solvedTinySolver.topology.regionMetadata ?? []
+    const layersByNodeAndNet = new Map<string, number>()
+
+    for (
+      let regionId = 0;
+      regionId < solvedTinySolver.state.regionSegments.length;
+      regionId++
+    ) {
+      const originalRegionId = regionMetadata[regionId]?.capacityMeshNodeId
+      if (
+        !originalRegionId ||
+        !this.splittableSubViaRegionIds.has(originalRegionId)
+      ) {
+        continue
+      }
+      for (const [routeId, fromPortId, toPortId] of solvedTinySolver.state
+        .regionSegments[regionId] ?? []) {
+        const z = solvedTinySolver.topology.portZ[fromPortId]
+        if (z !== solvedTinySolver.topology.portZ[toPortId]) continue
+        const netId = solvedTinySolver.problem.routeNet[routeId]
+        const key = `${originalRegionId}\0${netId}`
+        const prevZ = layersByNodeAndNet.get(key)
+        if (prevZ !== undefined && prevZ !== z) {
+          return true
+        }
+        layersByNodeAndNet.set(key, z)
+      }
+    }
+    return false
+  }
+
+  private startSubViaGuardOrFinish(): void {
+    if (!this.hasSubViaRegionLayerChanges(this.tinyPipelineSolver)) {
+      this.finishCandidatePortfolio()
+      return
+    }
+
+    const serializedSplitGraph = buildSerializedTinyGraph(
+      { ...this.params, connections: this.orderedConnections },
+      this.splittableSubViaRegionIds,
+    )
+    const preloadedTraceStats =
+      getSerializedPreloadedTraceStats(serializedSplitGraph)
+    const hasPreloadedTraceOccupancy =
+      preloadedTraceStats.preloadedPortCount > 0
+    const usePartialRipRoutingWithPreloadedTraces =
+      hasPreloadedTraceOccupancy &&
+      this.params.flags.USE_PARTIAL_RIP_ROUTING_WITH_PRELOADED_TRACES === true
+    const partialRipEligibilityCount = usePartialRipRoutingWithPreloadedTraces
+      ? Math.max(
+          serializedSplitGraph.connections?.length ?? 0,
+          preloadedTraceStats.preloadedAssignmentCount,
+        )
+      : undefined
+
+    let graphForTiny = serializedSplitGraph
+    const hasFixedCopperReservations = serializedSplitGraph.ports.some((port) =>
+      Boolean(asTinyPortMetadata(port.d)._preloadedCopperNetIds?.length),
+    )
+    if (!hasFixedCopperReservations) {
+      const duplicateCongestedPortSolver = new DuplicateCongestedPortSolver(
+        serializedSplitGraph,
+        {
+          duplicatePortProximity: 0.05,
+          useSerializedPortPenalties: false,
+          routeSolveOptions: {
+            ...getTinyViaSizeOptions(this.params.minViaPadDiameter),
+            USE_SPARSE_CANDIDATE_STORAGE: false,
+            ACCEPT_BEST_SOLUTION_ON_TIMEOUT: true,
+            GREEDY_FINAL_ROUTE_ITERS: 4,
+            MAX_ITERATIONS: Math.ceil(
+              2_000_000 * getEffortScale(this.params.effort),
+            ),
+            RIP_THRESHOLD_RAMP_ATTEMPTS: 0,
+            STATIC_REACHABILITY_PRECHECK: true,
+          },
+        },
+      )
+      duplicateCongestedPortSolver.solve()
+      if (!duplicateCongestedPortSolver.failed) {
+        graphForTiny = duplicateCongestedPortSolver.getOutput()
+        for (const port of graphForTiny.ports) {
+          const metadata = asTinyPortMetadata(port.d)
+          if (typeof metadata.duplicatedFromPortId !== "string") continue
+          delete metadata._preloadedFixedNetIds
+          delete metadata._preloadedTracePortAssignments
+        }
+      }
+    }
+
+    const splitPipelineInput = getTinyHyperGraphPipelineInput(
+      {
+        ...graphForTiny,
+        solvedRoutes: serializedSplitGraph.solvedRoutes,
+      },
+      this.params.effort,
+      this.params.minViaPadDiameter,
+      !hasPreloadedTraceOccupancy || usePartialRipRoutingWithPreloadedTraces,
+      partialRipEligibilityCount,
+    )
+    if (this.selectedCandidate === "alternative") {
+      splitPipelineInput.solveGraphOptions = {
+        ...splitPipelineInput.solveGraphOptions,
+        TRACE_DENSITY_COST_FACTOR: 1,
+      }
+    }
+
+    this.subViaGuardInputNodes = buildInputNodesWithPortPoints(
+      this.params,
+      graphForTiny,
+    )
+    this.subViaGuardTinyPipelineSolver =
+      new TinyHyperGraphSectionPipelineWithTerminalNetIds(
+        splitPipelineInput,
+        this.params.flags.USE_SELECTIVE_RERIP_ROUTING === true,
+        this.params.flags.USE_PREPARED_PORT_POINT_ROUTING === true,
+      )
+    this.MAX_ITERATIONS +=
+      getTinyHyperGraphPipelineMaxIterations(splitPipelineInput)
+    this.preGuardTinyPipelineSolver = this.tinyPipelineSolver
+    this.tinyPipelineSolver = this.subViaGuardTinyPipelineSolver
+    this.candidatePortfolioPhase = "subViaGuard"
   }
 
   private shouldEvaluateAlternative(summary: DownstreamCandidateSummary) {
@@ -1578,7 +1910,7 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
         this.candidatePortfolioPhase = "alternative"
       } else {
         this.alternativeTinyPipelineInput = undefined
-        this.finishCandidatePortfolio()
+        this.startSubViaGuardOrFinish()
       }
     } else if (
       this.candidatePortfolioPhase === "alternative" &&
@@ -1605,6 +1937,33 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
         this.alternativeTinyPipelineSolver = undefined
       }
       this.alternativeTinyPipelineInput = undefined
+      this.startSubViaGuardOrFinish()
+    } else if (
+      this.candidatePortfolioPhase === "subViaGuard" &&
+      (this.tinyPipelineSolver.solved || this.tinyPipelineSolver.failed)
+    ) {
+      if (
+        this.tinyPipelineSolver.solved &&
+        !this.tinyPipelineSolver.failed &&
+        !this.hasSameNetMultiLayerSplitReentry(this.tinyPipelineSolver)
+      ) {
+        if (this.subViaGuardInputNodes) {
+          this.inputNodeWithPortPoints = this.subViaGuardInputNodes
+        }
+        const guardSummary = this.summarizePipelineCandidate(
+          this.tinyPipelineSolver,
+        )
+        if (this.selectedCandidate === "alternative") {
+          this.alternativeCandidateSummary = guardSummary
+        } else {
+          this.primaryCandidateSummary = guardSummary
+        }
+      } else {
+        this.tinyPipelineSolver = this.preGuardTinyPipelineSolver!
+      }
+      this.preGuardTinyPipelineSolver = undefined
+      this.subViaGuardTinyPipelineSolver = undefined
+      this.subViaGuardInputNodes = undefined
       this.finishCandidatePortfolio()
     }
 
@@ -1797,6 +2156,7 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
     const regionMetadata = solvedTinySolver.topology.regionMetadata ?? []
     const changedPreloadedRouteIds =
       this.getChangedPreloadedRouteIds(solvedTinySolver)
+    const pairsByOriginalRegionId = new Map<string, [PortPoint, PortPoint][]>()
 
     for (let regionId = 0; regionId < regionSegments.length; regionId++) {
       const originalRegionId = regionMetadata[regionId]?.capacityMeshNodeId
@@ -1804,10 +2164,7 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
         continue
       }
 
-      const originalRegion = this.originalRegionById.get(originalRegionId)
-      if (!originalRegion) continue
-
-      const portPointsInPairs = regionSegments[regionId]
+      const regionPairs = regionSegments[regionId]
         .filter(([routeId]) => {
           const routeMetadata = this.getRouteMetadata(solvedTinySolver, routeId)
           return (
@@ -1832,11 +2189,25 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
           }
           return [startPoint, endPoint] satisfies [PortPoint, PortPoint]
         })
-      const portPoints = portPointsInPairs.flat()
 
-      if (portPoints.length === 0) {
-        continue
+      if (regionPairs.length === 0) continue
+
+      let existingPairs = pairsByOriginalRegionId.get(originalRegionId)
+      if (!existingPairs) {
+        existingPairs = []
+        pairsByOriginalRegionId.set(originalRegionId, existingPairs)
       }
+      existingPairs.push(...regionPairs)
+    }
+
+    for (const [
+      originalRegionId,
+      portPointsInPairs,
+    ] of pairsByOriginalRegionId) {
+      const originalRegion = this.originalRegionById.get(originalRegionId)
+      if (!originalRegion) continue
+      const portPoints = portPointsInPairs.flat()
+      if (portPoints.length === 0) continue
 
       nodesWithPortPoints.push({
         capacityMeshNodeId: originalRegion.d.capacityMeshNodeId,
