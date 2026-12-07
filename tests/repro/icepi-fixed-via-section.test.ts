@@ -8,7 +8,10 @@ test("iCEPi clock branches fail when a fixed through-via section loses its layer
   const input: SimpleRouteJson = JSON.parse(
     gunzipSync(
       readFileSync(
-        new URL("../fixtures/assets/icepi-fixed-via-section.srj.json.gz", import.meta.url),
+        new URL(
+          "../fixtures/assets/icepi-fixed-via-section.srj.json.gz",
+          import.meta.url,
+        ),
       ),
     ).toString(),
   )
