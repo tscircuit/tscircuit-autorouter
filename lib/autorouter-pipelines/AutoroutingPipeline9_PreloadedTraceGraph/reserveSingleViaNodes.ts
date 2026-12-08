@@ -34,18 +34,21 @@ export function reserveSingleViaNodes(
     )
     if (capacityNode._connectedTo !== undefined) continue
     if (Math.hypot(node.width, node.height) >= viaPitch) continue
-    const viaConnectionNames = (node.portPointsInPairs ?? [])
-      .filter(([entry, exit]) => entry.z !== exit.z)
-      .map(([entry]) => entry.rootConnectionName ?? entry.connectionName)
+    const pairNetIds = (node.portPointsInPairs ?? []).map(([entry]) => {
+      const name = entry.rootConnectionName ?? entry.connectionName
+      return pipeline.connMap.getNetConnectedToId(name) ?? name
+    })
+    const viaNetIds = pairNetIds.filter((_, index) => {
+      const [entry, exit] = node.portPointsInPairs![index]!
+      return entry.z !== exit.z
+    })
     // The via land also blocks the traces other nets pass through with.
-    const netIds = new Set(
-      (node.portPointsInPairs ?? []).map(([entry]) => {
-        const name = entry.rootConnectionName ?? entry.connectionName
-        return pipeline.connMap.getNetConnectedToId(name) ?? name
-      }),
-    )
-    if (viaConnectionNames.length === 0 || netIds.size < 2) continue
-    capacityNode._connectedTo = [viaConnectionNames[0]!]
+    if (viaNetIds.length === 0 || new Set(pairNetIds).size < 2) continue
+    // Preloaded copper plans under its net, a route under its connection:
+    // name the owner by a member of its net, which the pathing graph resolves.
+    const [owner] = pipeline.connMap.getIdsConnectedToNet(viaNetIds[0]!)
+    assertDefined(owner, `Net "${viaNetIds[0]}" has no members to reserve for`)
+    capacityNode._connectedTo = [owner]
     reservedNodeCount++
   }
   return reservedNodeCount > 0

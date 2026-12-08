@@ -2,11 +2,9 @@ import { expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { gunzipSync } from "node:zlib"
 import { AutoroutingPipelineSolver9_PreloadedTraceGraph } from "lib/autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/AutoroutingPipelineSolver9_PreloadedTraceGraph"
-import { createPreloadedPortValidator } from "lib/autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/createPreloadedPortValidator"
 import type { SimpleRouteJson } from "lib/types"
-import { getConnectivityMapFromSimpleRouteJson } from "lib/utils/getConnectivityMapFromSimpleRouteJson"
 
-test("A64 plans remaining signals without crossing the saved data copper", () => {
+test("A64 names the signals its saved data copper walls in", () => {
   const fixture = readFileSync(
     new URL("../fixtures/a64-fixed-trace-handoff.srj.json.gz", import.meta.url),
   )
@@ -21,8 +19,14 @@ test("A64 plans remaining signals without crossing the saved data copper", () =>
   while (!solver.failed && !solver.portPointPathingSolver?.solved) {
     solver.step()
   }
-  expect(solver.failed).toBeFalse()
-  expect(solver.portPointPathingSolver?.solved).toBeTrue()
+
+  // Saved data copper surrounds these BGA pads on the top layer closer than
+  // the board clearance lets a trace pass, and leaves no via site.
+  expect(solver.failed).toBeTrue()
+  expect(solver.error).toContain("Static reachability precheck failed")
+  for (const net of ["source_net_61", "source_net_68", "source_net_69"]) {
+    expect(solver.error).toContain(net)
+  }
   expect(input).toEqual(before)
 
   const displacedCrossings = solver
@@ -40,16 +44,4 @@ test("A64 plans remaining signals without crossing the saved data copper", () =>
       ),
     )
   expect(displacedCrossings).toEqual([])
-
-  const isClear = createPreloadedPortValidator({
-    srj: input,
-    connMap: getConnectivityMapFromSimpleRouteJson(input),
-    traceWidth: input.minTraceWidth,
-    viaDiameter: input.minViaDiameter!,
-  })
-  const nodes = solver.portPointPathingSolver!.getOutput().nodesWithPortPoints
-  const blockedPorts = nodes.flatMap((node) =>
-    node.portPoints.filter((point) => !isClear(point)),
-  )
-  expect(blockedPorts).toEqual([])
 })

@@ -1,4 +1,5 @@
 import { addViaInPadVias } from "./addViaInPadVias"
+import { hasImmutableCopper } from "./hasImmutableCopper"
 import { ViaInPadTerminalSolver } from "./ViaInPadTerminalSolver"
 import type { SolverRuntimeExecutor } from "@tscircuit/solver-utils"
 import type { Pipeline9EffortCleanupSolver } from "./Pipeline9EffortCleanupSolver"
@@ -182,6 +183,11 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   sharedEdgeSegmentsWithNecessaryCrampedPortPoints?: SharedEdgeSegment[]
   highDensityNodePortPoints?: NodeWithPortPoints[]
 
+  /**
+   * The board has fixed traces. Planning, routing and repair then work
+   * exactly around them; boards without such copper skip those stages.
+   */
+  readonly hasImmutableCopper: boolean
   cacheProvider: CacheProvider | null = null
   /** Each instance owns its stage definitions so networked routing can replace a stage. */
   pipelineDef = [
@@ -191,6 +197,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
       getConstructorParams: (pipeline) => [
         {
           srj: pipeline.originalSrj,
+          landViaInPadTerminals: pipeline.hasImmutableCopper,
         },
       ],
       onSolved: (pipeline) => {
@@ -246,6 +253,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     const srjWithBoardValidObstacleLayers =
       createSrjWithBoardValidObstacleLayers(srj)
     this.originalSrj = srjWithBoardValidObstacleLayers
+    this.hasImmutableCopper = hasImmutableCopper(srj)
     this.opts = { ...opts }
     const mutableOpts = this.opts
     this.effort = mutableOpts.effort ?? 1
@@ -380,6 +388,10 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     // The provisional plan uses a physically impossible via. Rebuild the edges,
     // shared ports and path on the constrained mesh before exposing the plan.
     this.hasRefinedFixedWireViaSites = true
+    if (!this.hasImmutableCopper) {
+      this.capacityNodes = refined
+      return true
+    }
     const cut = cutNodesAlongFixedCopper({
       nodes: refined,
       srj: this.srj,
@@ -397,21 +409,31 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     const checkViaSites =
       !this.hasRefinedFixedWireViaSites &&
       this.originalSrj.traces?.some((trace) => trace.isFixed)
+    if (
+      !checkViaSites &&
+      !this.hasImmutableCopper &&
+      clearanceGapsByPortId.size < 2
+    ) {
+      return false
+    }
 
     const { nodesWithPortPoints } = this.portPointPathingSolver!.getOutput()
+    // Crossings this plan put too close together stay out of every later
+    // plan, including one on a mesh rebuilt for via sites.
+    const conflictingGaps = findConflictingGaps({
+      nodesWithPortPoints,
+      clearanceGapsByPortId,
+      connMap: this.connMap,
+      srj: this.srjWithPointPairs!,
+    })
+    for (const gap of conflictingGaps) this.excludedGaps.add(gap)
     if (checkViaSites && this.refineFixedWireViaSites(nodesWithPortPoints)) {
       this.currentPipelineStepIndex = this.pipelineDef.findIndex(
         (step) => step.solverName === "edgeSolver",
       )
     } else {
-      const conflictingGaps = findConflictingGaps({
-        nodesWithPortPoints,
-        clearanceGapsByPortId,
-        connMap: this.connMap,
-        srj: this.srjWithPointPairs!,
-      })
-      for (const gap of conflictingGaps) this.excludedGaps.add(gap)
       const hasReservedNodes =
+        this.hasImmutableCopper &&
         this.singleViaNodePassCount < MAX_SINGLE_VIA_NODE_PASSES &&
         reserveSingleViaNodes(this, { nodesWithPortPoints })
       if (hasReservedNodes) this.singleViaNodePassCount++
@@ -486,7 +508,9 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
           Math.min(1, this.effort),
       )
     }
+    // Each of these stages bounds itself, a replanned path search included.
     if (
+      pipelineStepDef.solverName === "portPointPathingSolver" ||
       pipelineStepDef.solverName === "lengthMatchingPostProcessingSolver" ||
       pipelineStepDef.solverName === "powerTraceExpansionSolver" ||
       pipelineStepDef.solverName === "effortCleanupSolver"

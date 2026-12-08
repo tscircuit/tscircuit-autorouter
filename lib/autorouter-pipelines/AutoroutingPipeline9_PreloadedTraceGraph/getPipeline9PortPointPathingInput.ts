@@ -29,12 +29,14 @@ export function getPipeline9PortPointPathingInput(
     traceWidth: pipeline.minTraceWidth,
     viaDiameter: pipeline.viaDiameter,
   })
-  setRegionViaAreaFractions({
-    graph,
-    srj: pipeline.srj,
-    connMap: pipeline.connMap,
-    viaDiameter: pipeline.viaDiameter,
-  })
+  if (pipeline.hasImmutableCopper) {
+    setRegionViaAreaFractions({
+      graph,
+      srj: pipeline.srj,
+      connMap: pipeline.connMap,
+      viaDiameter: pipeline.viaDiameter,
+    })
+  }
 
   return {
     graph,
@@ -50,7 +52,7 @@ export function getPipeline9PortPointPathingInput(
       USE_SELECTIVE_RERIP_ROUTING: true,
       USE_PREPARED_PORT_POINT_ROUTING: true,
       USE_PARTIAL_RIP_ROUTING_WITH_PRELOADED_TRACES: true,
-      SCALE_SOLVE_GRAPH_BUDGET_WITH_ROUTE_COUNT: true,
+      SCALE_SOLVE_GRAPH_BUDGET_WITH_ROUTE_COUNT: pipeline.hasImmutableCopper,
     },
     weights: {
       SHUFFLE_SEED: 0,

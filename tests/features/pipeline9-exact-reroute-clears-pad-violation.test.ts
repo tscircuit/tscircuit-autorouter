@@ -58,6 +58,7 @@ test("pipeline9 exact reroute replaces the part of a trace that runs too close t
   }
   const solver = new Pipeline9ExactRerouteSolver({
     hdRoutes: [route],
+    isEnabled: true,
     fixedHdRoutes: [padTrace],
     obstacles: [pad],
     connMap: new ConnectivityMap({}),

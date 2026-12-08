@@ -14,6 +14,7 @@ import {
   type Pipeline9HighDensityForceImproveSampleOutput,
 } from "./Pipeline9HighDensityForceImproveSampleSolver"
 import { getFixedCopperObstacleIndexes } from "./getFixedCopperObstacleIndexes"
+import { hasImmutableCopper } from "./hasImmutableCopper"
 import { getPipeline9JunctionViaPoints } from "./getPipeline9JunctionViaPoints"
 import { getPipeline9PadClearanceDeficit } from "./getPipeline9PadClearanceDeficit"
 import { getPipeline9RouteBounds } from "./getPipeline9RouteBounds"
@@ -30,6 +31,8 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
   private asyncRunning = false
   private completedSample?: Pipeline9HighDensityForceImproveSampleOutput
   private readonly inputSrj: SimpleRouteJson
+  /** Only a board with fixed traces checks its junction vias' pads. */
+  private readonly hasImmutableCopper: boolean
   private readonly connMap: ConnectivityMap
   private readonly fixedViaObstacleIndexes: ReadonlySet<number>
   private readonly evaluateFixedObstacles: ReturnType<
@@ -39,6 +42,7 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
   constructor(params: ForceImproveParams) {
     super(params)
     this.inputSrj = params.inputSrj
+    this.hasImmutableCopper = hasImmutableCopper(params.inputSrj)
     this.connMap = getConnectivityMapFromSimpleRouteJson(params.inputSrj)
     const representedPadObstacleIndexes = new Set<number>()
     convertToCircuitJson(params.inputSrj, [], {
@@ -95,6 +99,7 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
     originalRoutes: HighDensityRoute[],
     candidateRoutes: HighDensityRoute[],
   ): boolean {
+    if (!this.hasImmutableCopper) return false
     const originalDeficits = this.getJunctionViaPadDeficits(originalRoutes)
     const candidateDeficits = this.getJunctionViaPadDeficits(candidateRoutes)
     return candidateDeficits.some(

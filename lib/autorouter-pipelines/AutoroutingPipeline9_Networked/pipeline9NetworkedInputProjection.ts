@@ -159,6 +159,23 @@ const getMinimalProjectedObstacle = ({
     : { circuitJsonMetadata: obstacle.circuitJsonMetadata }),
 })
 
+/**
+ * Another net's pad with the exact copper outline direct routes clear. Unset
+ * fields stay unset; JSON drops them.
+ */
+const getProjectedForeignPad = (obstacle: Obstacle): Obstacle => ({
+  type: "rect",
+  shape: obstacle.shape,
+  layers: obstacle.layers,
+  zLayers: obstacle.zLayers,
+  __zLayers: obstacle.__zLayers,
+  center: obstacle.center,
+  width: obstacle.width,
+  height: obstacle.height,
+  ccwRotationDegrees: obstacle.ccwRotationDegrees,
+  connectedTo: [],
+})
+
 const getRelevantObstacleConnectionRepresentatives = ({
   obstacle,
   nodeWithPortPoints,
@@ -312,6 +329,7 @@ export function projectPipeline9OrdinaryHighDensityInput({
   obstacleMargin,
   traceWidth,
   viaDiameter,
+  tryDirectRoutes,
 }: {
   nodeWithPortPoints: NodeWithPortPoints
   connMap: ConnectivityMap
@@ -320,6 +338,8 @@ export function projectPipeline9OrdinaryHighDensityInput({
   obstacleMargin: number
   traceWidth: number
   viaDiameter: number
+  /** Direct routes need the other nets' pads beside the node. */
+  tryDirectRoutes: boolean
 }): Pipeline9OrdinaryHighDensityProjection {
   const grownNodeBounds = getMaximumPipeline9NodeBounds({
     nodeWithPortPoints,
@@ -328,8 +348,30 @@ export function projectPipeline9OrdinaryHighDensityInput({
     viaDiameter,
   })
   const nodeConnectionNames = getNodeConnectionNames(nodeWithPortPoints)
+  // Direct routes are checked against other nets' pads this close to the
+  // node, so those pads travel with their exact shape.
+  const directRouteReach =
+    obstacleMargin + Math.max(traceWidth, viaDiameter) / 2
+  const directRouteBounds = {
+    minX:
+      nodeWithPortPoints.center.x -
+      nodeWithPortPoints.width / 2 -
+      directRouteReach,
+    maxX:
+      nodeWithPortPoints.center.x +
+      nodeWithPortPoints.width / 2 +
+      directRouteReach,
+    minY:
+      nodeWithPortPoints.center.y -
+      nodeWithPortPoints.height / 2 -
+      directRouteReach,
+    maxY:
+      nodeWithPortPoints.center.y +
+      nodeWithPortPoints.height / 2 +
+      directRouteReach,
+  }
 
-  const projectedObstacles = obstacles.flatMap((obstacle) => {
+  const projectedObstacles = obstacles.flatMap((obstacle): Obstacle[] => {
     if (!obstacleOverlapsBounds(obstacle, grownNodeBounds)) return []
 
     const matchingConnectionNames = nodeConnectionNames.filter(
@@ -340,7 +382,11 @@ export function projectPipeline9OrdinaryHighDensityInput({
             connMap.areIdsConnected(connectionName, connectedId),
         ),
     )
-    if (matchingConnectionNames.length === 0) return []
+    if (matchingConnectionNames.length === 0) {
+      if (!tryDirectRoutes) return []
+      if (!obstacleOverlapsBounds(obstacle, directRouteBounds)) return []
+      return [getProjectedForeignPad(obstacle)]
+    }
 
     return [
       getMinimalProjectedObstacle({

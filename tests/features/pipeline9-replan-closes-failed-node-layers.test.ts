@@ -47,8 +47,27 @@ function getFailedCrossing(id: string, z: number): NodeWithPortPoints {
   }
 }
 
-function createPipeline(): AutoroutingPipelineSolver9_PreloadedTraceGraph {
-  const pipeline = new AutoroutingPipelineSolver9_PreloadedTraceGraph(srj)
+/** The same board with a saved trace of another net that may not move. */
+const srjWithFixedTrace: SimpleRouteJson = {
+  ...srj,
+  traces: [
+    {
+      type: "pcb_trace",
+      pcb_trace_id: "fixed",
+      connection_name: "fixed",
+      isFixed: true,
+      route: [
+        { route_type: "wire", x: -4, y: 4, width: 0.1, layer: "top" },
+        { route_type: "wire", x: 4, y: 4, width: 0.1, layer: "top" },
+      ],
+    },
+  ],
+}
+
+function createPipeline(
+  input: SimpleRouteJson,
+): AutoroutingPipelineSolver9_PreloadedTraceGraph {
+  const pipeline = new AutoroutingPipelineSolver9_PreloadedTraceGraph(input)
   pipeline.capacityNodes = [
     getMeshNode("single", [1]),
     getMeshNode("stacked", [0, 1, 2]),
@@ -59,7 +78,7 @@ function createPipeline(): AutoroutingPipelineSolver9_PreloadedTraceGraph {
 
 test("pipeline9 closes the layers of a node that fails without a layer change and plans again", (): void => {
   const error = "node failed"
-  const pipeline = createPipeline()
+  const pipeline = createPipeline(srjWithFixedTrace)
   const budget = pipeline.MAX_ITERATIONS
   pipeline.iterations = 1000
   // A single-layer node with no path for its planned crossing is removed,
@@ -91,4 +110,16 @@ test("pipeline9 closes the layers of a node that fails without a layer change an
   expect(
     pipeline.failedNodeReplans.map((replan) => replan.capacityMeshNodeId),
   ).toEqual(["single", "stacked"])
+
+  // On a board without fixed copper the failure stays a failure.
+  const defaultPipeline = createPipeline(srj)
+  expect(
+    replanAroundFailedNode(defaultPipeline, {
+      failedNode: getFailedCrossing("single", 1),
+      error,
+    }),
+  ).toEqual({ replanned: false, error })
+  expect(
+    defaultPipeline.capacityNodes!.map((node) => node.capacityMeshNodeId),
+  ).toEqual(["single", "stacked", "other"])
 })

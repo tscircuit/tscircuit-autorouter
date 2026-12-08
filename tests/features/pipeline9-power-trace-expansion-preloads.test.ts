@@ -105,7 +105,10 @@ test("Pipeline9 power expansion uses current preloads without disabling its stag
   expect(expansionSolver.failed).toBeFalse()
   solver.powerTraceExpansionSolver = expansionSolver
   // The pipeline's first stage; this board drills no via-in-pad terminal.
-  const viaInPadTerminalSolver = new ViaInPadTerminalSolver({ srj })
+  const viaInPadTerminalSolver = new ViaInPadTerminalSolver({
+    srj,
+    landViaInPadTerminals: false,
+  })
   viaInPadTerminalSolver.solve()
   solver.viaInPadTerminalSolver = viaInPadTerminalSolver
   solver.solved = true

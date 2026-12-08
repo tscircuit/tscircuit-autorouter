@@ -45,6 +45,7 @@ const solvePipeline9OrdinaryHighDensityNode = ({
     obstacles: input.obstacles,
     boardGeometry: input.boardGeometry,
     layerCount: input.layerCount,
+    tryDirectRoutes: input.tryDirectRoutes,
   })
   solver.solve()
   return solver.solved

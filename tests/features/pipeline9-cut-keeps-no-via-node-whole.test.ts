@@ -19,9 +19,10 @@ function getFixedInner1Wire(
   }
 }
 
-test("pipeline9 cuts a no-via node along the fixed copper of each layer", (): void => {
+test("pipeline9 keeps a node whole where fixed copper leaves no via site", (): void => {
   // Two fixed wires on inner1 run through the node 0.5 mm apart. No through
-  // via fits anywhere between them, so the node becomes one node per layer.
+  // via fits anywhere between them, but traces still pass on the other
+  // layers, so the cut leaves the node alone until a plan puts a via there.
   const srj: SimpleRouteJson = {
     layerCount: 4,
     minTraceWidth: 0.08,
@@ -60,17 +61,6 @@ test("pipeline9 cuts a no-via node along the fixed copper of each layer", (): vo
     viaDiameter: 0.35,
   })
 
-  // Layers without fixed copper stay whole.
-  for (const z of [0, 2, 3]) {
-    expect(nodes.filter((piece) => piece.availableZ[0] === z)).toHaveLength(1)
-  }
-  // On inner1 a trace entering from below cannot leave above: the pieces
-  // that hold the two wires separate the open strips and admit no other net.
-  const inner1Pieces = nodes
-    .filter((piece) => piece.availableZ[0] === 1)
-    .sort((a, b) => a.center.y - b.center.y)
-  expect(inner1Pieces.every((piece) => piece.width === 2)).toBe(true)
-  expect(
-    inner1Pieces.map((piece) => blockedNodeIds.has(piece.capacityMeshNodeId)),
-  ).toEqual([false, true, false, true, false])
+  expect(nodes).toEqual([node])
+  expect(blockedNodeIds.size).toBe(0)
 })

@@ -105,6 +105,7 @@ test("pipeline9 exact reroute moves the route that holds the only opening anothe
 
   const solver = new Pipeline9ExactRerouteSolver({
     hdRoutes,
+    isEnabled: true,
     fixedHdRoutes: [wallTrace],
     obstacles: wall,
     connMap: new ConnectivityMap({}),

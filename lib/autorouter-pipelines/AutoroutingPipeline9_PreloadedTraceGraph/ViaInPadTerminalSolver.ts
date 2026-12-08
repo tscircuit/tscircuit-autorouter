@@ -136,9 +136,10 @@ function getViaLandObstacle({
 }
 
 /**
- * On a board that allows via-in-pad, a pad that can hold a via becomes a
- * terminal on every copper layer: the land is same-net copper centred on the
- * pad, which the pipeline treats exactly like a plated hole. A pad is offered
+ * With `landViaInPadTerminals` on a board that allows via-in-pad, a pad that
+ * can hold a via becomes a terminal on every copper layer: the land is
+ * same-net copper centred on the pad, which the pipeline treats exactly like
+ * a plated hole. A pad is offered
  * only when a through via at its centre clears all other-net copper on every
  * layer, so accepting the offer can never create a short. A via that an
  * earlier routing phase drilled into a pad stays a land, so it is not moved.
@@ -147,12 +148,20 @@ function getViaLandObstacle({
  */
 export class ViaInPadTerminalSolver extends BaseSolver {
   readonly srj: SimpleRouteJson
+  readonly landViaInPadTerminals: boolean
   viaInPadTerminals: ViaInPadTerminal[] = []
   viaLands: Obstacle[] = []
 
-  constructor({ srj }: { srj: SimpleRouteJson }) {
+  constructor({
+    srj,
+    landViaInPadTerminals,
+  }: {
+    srj: SimpleRouteJson
+    landViaInPadTerminals: boolean
+  }) {
     super()
     this.srj = srj
+    this.landViaInPadTerminals = landViaInPadTerminals
   }
 
   override getSolverName(): string {
@@ -160,7 +169,7 @@ export class ViaInPadTerminalSolver extends BaseSolver {
   }
 
   override _step(): void {
-    if (this.srj.allowViaInPad) {
+    if (this.landViaInPadTerminals && this.srj.allowViaInPad) {
       const rules = getViaInPadRules(this.srj)
       const connMap = getViaInPadConnectivityMap(this.srj)
       this.offerTerminalPads({ rules, connMap })

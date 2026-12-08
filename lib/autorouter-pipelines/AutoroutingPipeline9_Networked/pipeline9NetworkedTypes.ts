@@ -31,6 +31,8 @@ export type Pipeline9NetworkedHighDensityNodeInput = {
   regionalObstacles: Obstacle[]
   layerCount: number
   nodePf: number | null
+  /** The board has fixed traces, so ordinary nodes try direct routes first. */
+  tryDirectRoutes: boolean
 }
 
 export type Pipeline9NetworkedHighDensityNodeOutput =
