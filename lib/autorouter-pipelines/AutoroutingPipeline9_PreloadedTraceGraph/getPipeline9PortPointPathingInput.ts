@@ -46,6 +46,7 @@ export function getPipeline9PortPointPathingInput(
     preserveTerminalPcbPortIds: true,
     captureSearchDebug: pipeline.opts.captureSearchDebug ?? false,
     minViaPadDiameter: pipeline.viaDiameter,
+    planSeed: pipeline.portPointPlanSeed,
     flags: {
       FORCE_CENTER_FIRST: true,
       RIPPING_ENABLED: true,

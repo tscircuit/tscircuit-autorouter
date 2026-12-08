@@ -3,6 +3,7 @@ import { applyBroadRepulsionForces } from "high-density-repair03/lib/solvers/Glo
 import { BaseSolver } from "lib/solvers/BaseSolver"
 import type { HighDensityRoute } from "lib/types/high-density-types"
 import { createViaInPadEvaluator } from "./createViaInPadEvaluator"
+import { rejoinPipeline9SharedVias } from "./rejoinPipeline9SharedVias"
 import { isViaPadClearanceError } from "./isViaPadClearanceError"
 import {
   getPipeline9TracePairRepairOutput,
@@ -502,11 +503,15 @@ export class Pipeline9RegionalB01RepairSolver extends BaseSolver {
           repelledRoutes[index] = route
         }
       }
-      const refinedRoutes = restorePipeline9TerminalApproaches(
+      const restoredRoutes = restorePipeline9TerminalApproaches(
         cleanup.routes,
         repelledRoutes,
       )
-      if (refinedRoutes && refinedRoutes !== cleanup.routes) {
+      if (restoredRoutes && restoredRoutes !== cleanup.routes) {
+        const refinedRoutes = rejoinPipeline9SharedVias(
+          cleanup.routes,
+          restoredRoutes,
+        )
         const errors = getPipeline9DrcErrors(
           this.params.drcEvaluator,
           refinedRoutes,

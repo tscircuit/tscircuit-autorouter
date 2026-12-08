@@ -6,8 +6,10 @@ import type { Pipeline9DrcError } from "./pipeline9JointDrcRepairUtils"
 /**
  * Partial publication is limited to remaining fixed-pad errors covered by the
  * physical obstacle non-regression guard. Call only after that guard and the
- * new-via guard pass. Unknown, connectivity and moving
- * copper errors still require a completely reference-clean repair.
+ * new-via guard pass. A connection that was already open before the repair
+ * and is still reported under the same id is left as it was. Unknown, new
+ * connectivity and moving copper errors still require a completely
+ * reference-clean repair.
  */
 export const canPublishPartialFixedObstacleRepair = ({
   originalSrj,
@@ -31,6 +33,18 @@ export const canPublishPartialFixedObstacleRepair = ({
   )
   const unmatchedErrors = [...initialErrors]
   for (const error of remainingErrors) {
+    if (
+      error.type === "pcb_trace_error" &&
+      typeof error.pcb_trace_error_id === "string" &&
+      error.pcb_trace_error_id.startsWith("missing_connection_")
+    ) {
+      const inheritedIndex = unmatchedErrors.findIndex(
+        (original) => original.pcb_trace_error_id === error.pcb_trace_error_id,
+      )
+      if (inheritedIndex === -1) return false
+      unmatchedErrors.splice(inheritedIndex, 1)
+      continue
+    }
     if (typeof error.pcb_trace_id !== "string") return false
     const prefix = `overlap_${error.pcb_trace_id}_`
     const overlapPadId =
