@@ -71,6 +71,9 @@ test("Pipeline9 preserves regional repair for contacts left by a completed exact
   })
   expect(checkViasInPads(outputCircuitJson)).toEqual([])
   await expect(
-    getBugReportSnapshotSvg(snapshotInput, { showBoardOutline: true }),
+    getBugReportSnapshotSvg(snapshotInput, {
+      showBoardOutline: true,
+      boardEdgeViolationCount: edgeErrors.length,
+    }),
   ).toMatchSvgSnapshot(import.meta.path)
 })

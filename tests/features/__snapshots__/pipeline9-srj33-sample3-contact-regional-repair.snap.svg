@@ -153,4 +153,4 @@ bottom" data-x="17.475" data-y="-19.05" x="234.37209302325584" y="551.1627906976
               document.currentScript.parentElement.addEventListener('mouseleave', () => {
                 document.currentScript.parentElement.getElementById('crosshair').style.display = 'none';
               });
-            ]]></script><g data-testid="relaxed-drc-summary"><rect x="12" y="12" width="300" height="44" rx="6" fill="white" stroke="#b91c1c"/><text x="24" y="40" font-family="Arial, sans-serif" font-size="20" font-weight="600" fill="#b91c1c">Relaxed DRC errors: 4</text></g></svg>
+            ]]></script><g data-testid="relaxed-drc-summary"><rect x="12" y="12" width="300" height="44" rx="6" fill="white" stroke="#b91c1c"/><text x="24" y="29" font-family="Arial, sans-serif" font-size="16" font-weight="600" fill="#b91c1c">Relaxed DRC errors: 4</text><text data-testid="board-edge-summary" x="24" y="47" font-family="Arial, sans-serif" font-size="16" font-weight="600" fill="#166534">Board-edge violations: 0</text></g></svg>
