@@ -25,6 +25,14 @@ export interface CapacityMeshNode {
    * planned via node with a zero into one node per layer.
    */
   viaAreaFraction?: number
+  /**
+   * The node this one was cut from along immutable copper
+   * (`cutNodesAlongFixedCopper`). When a piece cannot carry its plan, a
+   * re-plan joins the pieces back into it (`replanAroundFailedNode`).
+   */
+  _uncutNode?: CapacityMeshNode
+  /** Joined back from its pieces: `cutNodesAlongFixedCopper` leaves it whole. */
+  _isRejoinedCut?: boolean
   _containsObstacle?: boolean
   _containsTarget?: boolean
   _targetConnectionName?: string
