@@ -343,7 +343,14 @@ export const serializePreloadedTraceAssignments = (
       if (
         !currentRun ||
         currentRun.at(-1)!.to.port.portId !== segment.from.port.portId ||
-        currentRun[0]!.isFixed !== segment.isFixed
+        currentRun[0]!.isFixed !== segment.isFixed ||
+        // A fixed via can return through an already visited layer port.
+        // Keep every assignment, but serialize that loop as another section.
+        (segment.isFixed &&
+          currentRun.some(
+            (previous): boolean =>
+              previous.from.port.portId === segment.to.port.portId,
+          ))
       ) {
         contiguousRuns.push([segment])
       } else {
