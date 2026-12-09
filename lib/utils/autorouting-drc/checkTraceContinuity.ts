@@ -941,6 +941,7 @@ export const checkTraceContinuity = (
         ...commonError,
         message: `Trace [${traceName}] is missing a connection to ${portPads[0]!.type === "pcb_smtpad" ? "SMD pad" : "through-hole pad"} ${portName}`,
         pcb_trace_error_id: `missing_connection_${trace.pcb_trace_id}_${port.pcb_port_id}`,
+        missing_pcb_port_id: port.pcb_port_id,
         center: getMissingConnectionCenter(
           first,
           last,

@@ -5,10 +5,9 @@ import type { Pipeline9DrcError } from "./pipeline9JointDrcRepairUtils"
 
 /**
  * Partial publication permits inherited pad and board-edge errors that did
- * not worsen, and connections that were already open before the repair and
- * are still reported under the same id. Call only after the physical
- * obstacle and new-via guards pass. New connectivity and moving copper
- * errors require a complete repair.
+ * not worsen, and a trace that was already missing the same port before the
+ * repair. Call only after the physical obstacle and new-via guards pass.
+ * New connectivity and moving copper errors require a complete repair.
  */
 export const canPublishPartialFixedObstacleRepair = ({
   originalSrj,
@@ -32,19 +31,19 @@ export const canPublishPartialFixedObstacleRepair = ({
   )
   const unmatchedErrors = [...initialErrors]
   for (const error of remainingErrors) {
-    if (
-      error.type === "pcb_trace_error" &&
-      typeof error.pcb_trace_error_id === "string" &&
-      error.pcb_trace_error_id.startsWith("missing_connection_")
-    ) {
+    if (typeof error.pcb_trace_id !== "string") return false
+    const missingPortId = error.missing_pcb_port_id
+    if (error.type === "pcb_trace_error" && typeof missingPortId === "string") {
       const inheritedIndex = unmatchedErrors.findIndex(
-        (original) => original.pcb_trace_error_id === error.pcb_trace_error_id,
+        (original) =>
+          original.type === error.type &&
+          original.pcb_trace_id === error.pcb_trace_id &&
+          original.missing_pcb_port_id === missingPortId,
       )
       if (inheritedIndex === -1) return false
       unmatchedErrors.splice(inheritedIndex, 1)
       continue
     }
-    if (typeof error.pcb_trace_id !== "string") return false
     const boardEdgeClearance = error.actual_board_edge_clearance
     const minimumBoardEdgeClearance = error.minimum_board_edge_clearance
     if (
