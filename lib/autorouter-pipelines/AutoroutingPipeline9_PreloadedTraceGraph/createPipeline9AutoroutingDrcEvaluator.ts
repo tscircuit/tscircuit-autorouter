@@ -44,6 +44,7 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
   drcOptions = {},
   includeBoardClearance = false,
   includeBoardClearanceMeasurements = false,
+  includeMissingConnectionPorts = false,
   clearanceTolerance,
   connectivityMaps,
 }: {
@@ -52,6 +53,7 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
   drcOptions?: GetDrcErrorsOptions
   includeBoardClearance?: boolean
   includeBoardClearanceMeasurements?: boolean
+  includeMissingConnectionPorts?: boolean
   clearanceTolerance?: number
   connectivityMaps?: CircuitJsonConnectivityMaps
 }): Pipeline9AutoroutingDrcEvaluator => {
@@ -124,7 +126,9 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
       ...((options.includeTraceContinuity ??
         drcOptions.includeTraceContinuity) === false
         ? []
-        : checkTraceContinuity(circuitJson)),
+        : checkTraceContinuity(circuitJson, {
+            includeMissingPorts: includeMissingConnectionPorts,
+          })),
       ...(drcOptions.includeTypedTraceClearance === false
         ? []
         : [...obstacleErrors.viaErrors, ...obstacleErrors.padErrors]),
