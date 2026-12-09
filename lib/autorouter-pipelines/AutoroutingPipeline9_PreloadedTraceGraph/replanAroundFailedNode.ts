@@ -34,8 +34,12 @@ type FailedNodeReplanParams = {
  * it: neither the node solver nor the regional solver finds a route clear
  * of immutable copper. Take that out of the mesh and plan again instead of
  * failing the board. A node the plan changes layer in is cut down to its
- * real via sites. A node that fails without a layer change is closed on
- * the layers its planned crossings ran on.
+ * real via sites. A multi-layer piece cut along immutable copper that fails
+ * without a layer change is joined back into the node it was cut from: the
+ * piece has no room for a via, and the whole node does, for instance where
+ * the net's own saved copper already holds one. Any other node that fails
+ * without a layer change is closed on the layers its planned crossings ran
+ * on.
  *
  * This is planning feedback, not a fallback: the failure is a fact about
  * the mesh, the next plan runs on a mesh without the failed part, so the
@@ -87,6 +91,16 @@ export function replanAroundFailedNode(
   pipeline.currentPipelineStepIndex = pipeline.pipelineDef.findIndex(
     (step) => step.solverName === "edgeSolver",
   )
+  const uncutNode = capacityNode._uncutNode
+  if (!changesLayer && uncutNode && capacityNode.availableZ.length >= 2) {
+    pipeline.capacityNodes = [
+      ...pipeline.capacityNodes!.filter(
+        (node) => node._uncutNode !== uncutNode,
+      ),
+      { ...uncutNode, _isRejoinedCut: true },
+    ]
+    return { replanned: true }
+  }
   if (!changesLayer) {
     const failedZ = new Set(
       portPointPairs.flatMap(([entry, exit]) => [entry.z, exit.z]),

@@ -27,6 +27,9 @@ import { splitNodesAlongFixedCopper } from "./splitNodesAlongFixedCopper"
  * its two sides are no longer joined. A band piece that an immutable wire
  * itself runs through stays, because the wire is attached to the mesh there,
  * and is reported in `blockedNodeIds`.
+ *
+ * Every piece remembers the node it was cut from (`_uncutNode`), and a node
+ * joined back from its pieces (`_isRejoinedCut`) is not cut again.
  */
 export function cutNodesAlongFixedCopper({
   nodes,
@@ -48,21 +51,31 @@ export function cutNodesAlongFixedCopper({
     traceWidth,
     viaDiameter,
   })
-  const cutNodes = splitNodesAlongFixedCopper({
-    nodes: splitNarrowNodesBySingleViaLength({
-      nodes,
-      viaPitch:
-        viaDiameter +
-        (srj.minTraceToPadEdgeClearance ??
-          srj.defaultObstacleMargin ??
-          RELAXED_DRC_OPTIONS.traceClearance),
-    }),
-    sampleNode: (node) =>
-      node.availableZ.length === 1
-        ? sampleTracePassage(node)
-        : sampleViaSites(node),
-    // Copper bands leave strips well under one via wide.
-    minPieceSize: viaDiameter / 2,
+  const cutNodes = nodes.flatMap((node): CapacityMeshNode[] => {
+    if (node._isRejoinedCut) return [node]
+    const pieces = splitNodesAlongFixedCopper({
+      nodes: splitNarrowNodesBySingleViaLength({
+        nodes: [node],
+        viaPitch:
+          viaDiameter +
+          (srj.minTraceToPadEdgeClearance ??
+            srj.defaultObstacleMargin ??
+            RELAXED_DRC_OPTIONS.traceClearance),
+      }),
+      sampleNode: (piece) =>
+        piece.availableZ.length === 1
+          ? sampleTracePassage(piece)
+          : sampleViaSites(piece),
+      // Copper bands leave strips well under one via wide.
+      minPieceSize: viaDiameter / 2,
+    })
+    if (pieces.length === 1) return pieces
+    return pieces.map(
+      (piece): CapacityMeshNode => ({
+        ...piece,
+        _uncutNode: node._uncutNode ?? node,
+      }),
+    )
   })
   const keptNodes: CapacityMeshNode[] = []
   const blockedNodeIds = new Set<CapacityMeshNodeId>()
