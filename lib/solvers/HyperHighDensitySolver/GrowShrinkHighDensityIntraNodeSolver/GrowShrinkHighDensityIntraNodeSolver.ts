@@ -187,9 +187,23 @@ export class GrowShrinkHighDensityIntraNodeSolver extends BaseSolver {
       growthAttemptsToFitVia,
       growthAttemptsToFitPorts,
     )
+    let defaultMaxGrowthAttempts = DEFAULT_MAX_GROWTH_ATTEMPTS
+    if (this.preservePhysicalGeometry && minNodeDimension > 0) {
+      // A search that keeps its physical geometry refines its grid once, at
+      // 2x. Every later attempt searches that grid again inside wider bounds,
+      // which only helps a node that is short of room. Stop widening at the
+      // bounds the default attempts give a node one via across.
+      const growthAttemptsToWidestBounds =
+        DEFAULT_MAX_GROWTH_ATTEMPTS +
+        Math.ceil(Math.log2((params.viaDiameter ?? 0.3) / minNodeDimension))
+      defaultMaxGrowthAttempts = Math.min(
+        DEFAULT_MAX_GROWTH_ATTEMPTS,
+        Math.max(1, growthAttemptsToWidestBounds),
+      )
+    }
     this.maxGrowthAttempts =
       params.maxGrowthAttempts ??
-      DEFAULT_MAX_GROWTH_ATTEMPTS + growthAttemptsToFitGeometry
+      defaultMaxGrowthAttempts + growthAttemptsToFitGeometry
     // Preserve the existing attempt order; only extend the upper search bound.
     this.minimumGrowthAttempts = Math.min(
       params.maxGrowthAttempts ??
