@@ -18,10 +18,10 @@ function forceFailure(solver: GrowShrinkHighDensityIntraNodeSolver): void {
   solver.step()
 }
 
-test("GrowShrinkHighDensityIntraNodeSolver that keeps its physical geometry stops widening a node many vias across", () => {
-  // 4 mm across with 0.3 mm vias: wider bounds add no room the node lacks.
+test("GrowShrinkHighDensityIntraNodeSolver that keeps its physical geometry stops widening a node with room for every via", () => {
+  // One connection in a 1 mm node: wider bounds add no room the node lacks.
   const solver = new GrowShrinkHighDensityIntraNodeSolver({
-    nodeWithPortPoints: { ...makeNode(), width: 4, height: 4 },
+    nodeWithPortPoints: makeNode(),
     preservePhysicalGeometry: true,
   })
 
