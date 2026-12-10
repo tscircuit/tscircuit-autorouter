@@ -365,6 +365,7 @@ const getMissingConnectionCenter = (
 /** Validates routed endpoints and via alignment without invoking board-wide checks. */
 export const checkTraceContinuity = (
   circuitJson: AnyCircuitElement[],
+  options: { includeMissingPorts?: boolean } = {},
 ): Record<string, unknown>[] => {
   const errors: Record<string, unknown>[] = []
   const ports = circuitJson.filter((element) => element.type === "pcb_port")
@@ -937,7 +938,7 @@ export const checkTraceContinuity = (
       if (connectedBySibling) continue
       const portName = getDrcReadablePortName(circuitJson, port.pcb_port_id)
       traceName ??= getDrcReadableTraceName(circuitJson, trace.pcb_trace_id)
-      errors.push({
+      const error: Record<string, unknown> = {
         ...commonError,
         message: `Trace [${traceName}] is missing a connection to ${portPads[0]!.type === "pcb_smtpad" ? "SMD pad" : "through-hole pad"} ${portName}`,
         pcb_trace_error_id: `missing_connection_${trace.pcb_trace_id}_${port.pcb_port_id}`,
@@ -949,7 +950,11 @@ export const checkTraceContinuity = (
           padsByPort,
         ),
         pcb_port_ids: [port.pcb_port_id],
-      })
+      }
+      if (options.includeMissingPorts) {
+        error.missing_pcb_port_id = port.pcb_port_id
+      }
+      errors.push(error)
     }
     if (expectedPorts.length > 0) continue
     const firstConnected =

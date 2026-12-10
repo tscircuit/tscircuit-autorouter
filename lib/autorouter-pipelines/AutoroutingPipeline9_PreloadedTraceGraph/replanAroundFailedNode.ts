@@ -87,6 +87,8 @@ export function replanAroundFailedNode(
   pipeline.MAX_ITERATIONS =
     pipeline.iterations + PIPELINE9_MAX_ITERATIONS_PER_EFFORT * pipeline.effort
   pipeline.activeSubSolver = null
+  // The next plan keeps every route of this one that the new mesh allows.
+  pipeline.portPointPlanSeed = pipeline.portPointPathingSolver?.getPlanSeed()
   pipeline.portPointPathingSolver = undefined
   pipeline.currentPipelineStepIndex = pipeline.pipelineDef.findIndex(
     (step) => step.solverName === "edgeSolver",

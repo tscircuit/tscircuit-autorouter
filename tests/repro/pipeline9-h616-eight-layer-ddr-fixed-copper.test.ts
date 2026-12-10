@@ -57,11 +57,13 @@ test("routes H616 signals and power beside eight layers of completed DDR copper"
     },
   }
   // The router drills the via-in-pad lands it adds. Core drills the lands it
-  // drew itself after routing, so the trace that ends on top on Core's land
-  // of a bottom pad reads as an open connection until then.
+  // drew itself after routing, so each trace that ends on Core's land of a
+  // pad on another layer reads as an open connection until then.
   expect(
     evaluateRelaxedDrc(snapshotInput).errors.map((error) => error.message),
   ).toEqual([
+    "Trace [unnamed trace] is missing a connection to SMD pad unnamed port",
+    "Trace [unnamed trace] is missing a connection to SMD pad unnamed port",
     "Trace [unnamed trace] is missing a connection to SMD pad unnamed port",
   ])
   const svg = getBugReportSnapshotSvg(snapshotInput, {

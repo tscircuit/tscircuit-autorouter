@@ -1,3 +1,4 @@
+import type { PortPointPlanSeed } from "../tinyhypergraph/PortPointPlanSeed"
 import type {
   Candidate,
   Connection,
@@ -100,6 +101,8 @@ export interface HgPortPointPathingSolverParams {
   effort: number
   preserveTerminalPcbPortIds?: boolean
   minViaPadDiameter?: number
+  /** An earlier plan on the same mesh; its routes that still fit are kept. */
+  planSeed?: PortPointPlanSeed
   flags: {
     FORCE_CENTER_FIRST: boolean
     RIPPING_ENABLED: boolean

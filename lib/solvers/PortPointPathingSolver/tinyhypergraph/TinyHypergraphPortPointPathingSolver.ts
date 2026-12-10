@@ -38,9 +38,12 @@ import type {
   ConnectionHgWithSimpleRouteConnection,
   HgPortPointPathingSolverParams,
 } from "../hgportpointpathingsolver/types"
+import { convertToSerializedHyperGraph } from "tiny-hypergraph/lib/compat/convertToSerializedHyperGraph"
 import { createTinyRouteNetIndexer } from "./createTinyRouteNetIndexer"
 import { getRegionNetIdByRegionId } from "./getRegionNetIdByRegionId"
 import { SelectiveReripTinyHyperGraphSolverWithStableInitialAssignments } from "tiny-hypergraph/lib/prepared/SelectiveReripTinyHyperGraphSolverWithStableInitialAssignments"
+import type { PortPointPlanSeed } from "./PortPointPlanSeed"
+import { seedSerializedPlan } from "./seedSerializedPlan"
 import {
   getSerializedPreloadedTraceStats,
   hasPreloadedTraceSectionMetadata,
@@ -1199,6 +1202,7 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
   private duplicateCongestedPortError?: string
   private duplicatedPortCount = 0
   private readonly solveGraphImprovementIterations: number
+  readonly seededRouteCount: number
   private inputNodeWithPortPoints: InputNodeWithPortPoints[]
   private originalRegionById: Map<
     CapacityMeshNodeId,
@@ -1240,6 +1244,11 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
       ]),
     )
     const serializedGraph = buildSerializedTinyGraph({ ...params, connections })
+    let seededRouteCount = 0
+    if (params.planSeed) {
+      seededRouteCount = seedSerializedPlan(serializedGraph, params.planSeed)
+    }
+    this.seededRouteCount = seededRouteCount
     this.originalPreloadedSegmentKeysByConnectionId =
       capturePreloadedTraceSegmentBaseline(serializedGraph)
     const preloadedTraceStats =
@@ -1304,12 +1313,21 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
       ) ?? 0
     const scaleSolveGraphBudgetWithRouteCount =
       params.flags.SCALE_SOLVE_GRAPH_BUDGET_WITH_ROUTE_COUNT === true
-    this.solveGraphImprovementIterations = scaleSolveGraphBudgetWithRouteCount
+    const solveGraphBaseIterations = scaleSolveGraphBudgetWithRouteCount
       ? getTinyHyperGraphSolveGraphImprovementIterations({
           effort: params.effort,
           portCount: graphForTiny.ports.length,
         })
       : Number.POSITIVE_INFINITY
+    this.solveGraphImprovementIterations = solveGraphBaseIterations
+    if (scaleSolveGraphBudgetWithRouteCount && seededRouteCount > 0) {
+      // The seeded routes were already improved in the earlier plan. Improve
+      // this one only for the share of routes the seed left open.
+      this.solveGraphImprovementIterations = Math.ceil(
+        (solveGraphBaseIterations * (connections.length - seededRouteCount)) /
+          connections.length,
+      )
+    }
     const unscaledTinyPipelineInput = getTinyHyperGraphPipelineInput(
       {
         ...graphForTiny,
@@ -1323,7 +1341,7 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
     const tinyPipelineInput = scaleSolveGraphBudgetWithRouteCount
       ? getRouteScaledTinyPipelineInput(
           unscaledTinyPipelineInput,
-          this.solveGraphImprovementIterations,
+          solveGraphBaseIterations,
         )
       : unscaledTinyPipelineInput
     this.tinyPipelineSolver =
@@ -1901,6 +1919,39 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
           ? portMetadata.nextPortPointId
           : undefined,
     }
+  }
+
+  /** This plan's region crossings, to seed the next plan of the board. */
+  getPlanSeed(): PortPointPlanSeed {
+    const solvedTinySolver = this.getSolvedTinySolver()
+    const { portX, portY, portZ } = solvedTinySolver.topology
+    const { regions, ports } = convertToSerializedHyperGraph(solvedTinySolver)
+    const seed: PortPointPlanSeed = []
+    for (const [
+      regionIndex,
+      segments,
+    ] of solvedTinySolver.state.regionSegments.entries()) {
+      for (const [routeId, fromPortIndex, toPortIndex] of segments) {
+        seed.push({
+          regionId: regions[regionIndex]!.regionId,
+          connectionId: this.getRouteMetadata(solvedTinySolver, routeId)!
+            .connectionId,
+          port1: {
+            portId: ports[fromPortIndex]!.portId,
+            x: portX[fromPortIndex]!,
+            y: portY[fromPortIndex]!,
+            z: portZ[fromPortIndex]!,
+          },
+          port2: {
+            portId: ports[toPortIndex]!.portId,
+            x: portX[toPortIndex]!,
+            y: portY[toPortIndex]!,
+            z: portZ[toPortIndex]!,
+          },
+        })
+      }
+    }
+    return seed
   }
 
   getOutput(): {
