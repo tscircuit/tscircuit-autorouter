@@ -2366,7 +2366,6 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
     return (
       this.combinedOutput ??
       this.exactRepairSolver?.getOutput() ??
-      this.exactRepairParams?.hdRoutes ??
       this.inputNewHdRoutes
     )
   }
