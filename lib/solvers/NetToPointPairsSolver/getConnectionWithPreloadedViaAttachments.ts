@@ -1,3 +1,4 @@
+import { getViaLayers } from "high-density-repair03/lib"
 import type {
   ConnectionPoint,
   SimpleRouteConnection,
@@ -24,6 +25,9 @@ export function getConnectionWithPreloadedViaAttachments({
       const other = connection.pointsToConnect[1 - index]!
       const otherLayers = getConnectionPointLayers(other)
       let closest = point
+      let closestNeedsVia = !getConnectionPointLayers(point).some(
+        (layer): boolean => otherLayers.includes(layer),
+      )
       let closestDistance = Math.hypot(point.x - other.x, point.y - other.y)
       for (const trace of inputSrj.traces!) {
         if (!trace.isFixed) continue
@@ -41,13 +45,21 @@ export function getConnectionWithPreloadedViaAttachments({
         if (!touchesTerminal) continue
         for (const [viaIndex, via] of trace.route.entries()) {
           if (via.route_type !== "via") continue
+          // Signal entry and exit layers do not limit a through-hole barrel.
+          const viaLayers = getViaLayers(
+            inputSrj.allowBlindAndBuriedVias
+              ? via
+              : { from_layer: "top", to_layer: "bottom" },
+            inputSrj.layerCount,
+          )
           const layer = otherLayers.find(
-            (layer): boolean =>
-              layer === via.from_layer || layer === via.to_layer,
+            (layer): boolean => viaLayers.includes(layer),
           )
           if (layer === undefined) continue
           const distance = Math.hypot(via.x - other.x, via.y - other.y)
-          if (distance >= closestDistance - 1e-8) continue
+          // Reuse an existing transition before requesting another drill.
+          if (!closestNeedsVia && distance >= closestDistance - 1e-8) continue
+          closestNeedsVia = false
           closest = {
             x: via.x,
             y: via.y,
