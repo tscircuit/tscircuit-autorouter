@@ -53,6 +53,9 @@ export class BgaTopologyGeneratorSolver extends BasePipelineSolver<TopologyGener
           unmarkedComponentObstacles:
             bgaTopologyGeneratorSolver.unmarkedComponentObstacles,
           viaDiameter: bgaTopologyGeneratorSolver.inputProblem.viaDiameter,
+          offerEveryClearBgaGapViaCenter:
+            bgaTopologyGeneratorSolver.inputProblem
+              .offerEveryClearBgaGapViaCenter,
         },
       ],
     ),

@@ -108,6 +108,11 @@ export interface HgPortPointPathingSolverParams {
     USE_PREPARED_PORT_POINT_ROUTING?: boolean
     /** Count preloaded assignments when applying partial-rip scale bounds. */
     USE_PARTIAL_RIP_ROUTING_WITH_PRELOADED_TRACES?: boolean
+    /**
+     * Give the global search one base budget per 64 routes until it has a
+     * first complete assignment, instead of one budget in total.
+     */
+    SCALE_SOLVE_GRAPH_BUDGET_WITH_ROUTE_COUNT?: boolean
   }
   weights: {
     /** Seed used for deterministic shuffling in rip-selection ordering. */

@@ -203,6 +203,8 @@ export interface SimplifiedPcbTrace {
   /** Preloaded trace intentionally replaced by this routed output. */
   __replaces_pcb_trace_id?: TraceId
   connection_name: string
+  /** Source trace or net of the connection this copper routes. */
+  source_trace_id?: string
   connectsTo?: Array<TraceId | NetId | PointId>
   route: Array<
     | {

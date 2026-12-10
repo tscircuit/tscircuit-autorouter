@@ -15,19 +15,27 @@ test("plans the A64 data strobes beside fixed inner-layer DQ13 copper", async ()
     gunzipSync(new Uint8Array(readFileSync(fixture))).toString(),
   )
   for (const trace of input.traces!) trace.isFixed = true
+  // The saved data copper walls in other pads on this board (see the handoff
+  // test), so plan the signals that pass under DQ13 at this cell.
+  input.connections = input.connections.filter(({ name }) =>
+    ["source_net_0", "source_net_1", "source_net_17"].includes(name),
+  )
   const solver = new AutoroutingPipelineSolver9_PreloadedTraceGraph(input, {
     cacheProvider: null,
   })
   while (!solver.failed && !solver.portPointPathingSolver?.solved) solver.step()
   expect(solver.portPointPathingSolver?.solved).toBeTrue()
 
-  // Use board coordinates so the same cell can be inspected after it is split by layer.
+  // Use board coordinates: the mesh may cut or split this cell, so inspect
+  // every planned node that overlaps it.
   const cell = { center: { x: 1.575, y: -10.225 }, width: 0.35, height: 0.35 }
   const nodes = solver.portPointPathingSolver!.getOutput().nodesWithPortPoints
   const inCell = nodes.filter(
     (node) =>
-      Math.hypot(node.center.x - cell.center.x, node.center.y - cell.center.y) <
-      1e-6,
+      Math.abs(node.center.x - cell.center.x) <
+        (node.width + cell.width) / 2 - 1e-6 &&
+      Math.abs(node.center.y - cell.center.y) <
+        (node.height + cell.height) / 2 - 1e-6,
   )
   const pairs = inCell.flatMap((node) => node.portPointsInPairs!)
   expect(pairs.length).toBeGreaterThan(0)

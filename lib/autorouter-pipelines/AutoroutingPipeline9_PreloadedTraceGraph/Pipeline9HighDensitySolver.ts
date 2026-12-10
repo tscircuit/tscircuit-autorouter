@@ -4,6 +4,9 @@ import {
   type BgaEscapeBoard,
 } from "./getBgaEscapeRoutingInput"
 import { getBgaEscapeHdRoutes } from "./getBgaEscapeHdRoutes"
+import { getPipeline9DirectNodeRoutes } from "./getPipeline9DirectNodeRoutes"
+import { doesObstacleOverlapPipeline9Bounds } from "./doesObstacleOverlapPipeline9Bounds"
+import { doesPipeline9RouteJoinItsPorts } from "./doesPipeline9RouteJoinItsPorts"
 import type { SolverRuntimeExecutor } from "@tscircuit/solver-utils"
 import { Pipeline9HighDensityBatchSolver } from "./Pipeline9HighDensityBatchSolver"
 import {
@@ -40,6 +43,7 @@ import {
   spliceFixedRouteSectionWithMutationMask,
 } from "./pipeline9RegionalFallback"
 import { Pipeline9RegionalFallbackSolver } from "./Pipeline9RegionalFallbackSolver"
+import { Pipeline9RegularNodeSolver } from "./Pipeline9RegularNodeSolver"
 import {
   addTerminalPcbPortIds,
   preparePreloadedTerminalRoutes,
@@ -208,25 +212,6 @@ const convertFixedRouteToB01Obstacles = (
   return obstacles
 }
 
-const obstacleOverlapsNode = (
-  obstacle: Obstacle,
-  nodeBounds: NodeBounds,
-): boolean => {
-  const rotationRadians = ((obstacle.ccwRotationDegrees ?? 0) * Math.PI) / 180
-  const cos = Math.abs(Math.cos(rotationRadians))
-  const sin = Math.abs(Math.sin(rotationRadians))
-  const rotatedHalfWidth =
-    (obstacle.width / 2) * cos + (obstacle.height / 2) * sin
-  const rotatedHalfHeight =
-    (obstacle.width / 2) * sin + (obstacle.height / 2) * cos
-  return (
-    obstacle.center.x - rotatedHalfWidth <= nodeBounds.maxX &&
-    obstacle.center.x + rotatedHalfWidth >= nodeBounds.minX &&
-    obstacle.center.y - rotatedHalfHeight <= nodeBounds.maxY &&
-    obstacle.center.y + rotatedHalfHeight >= nodeBounds.minY
-  )
-}
-
 const convertObstacleToB01Obstacle = ({
   obstacle,
   node,
@@ -324,6 +309,8 @@ export type Pipeline9RegularNodeSolverParams = {
   priorityDiagnostics?: Record<string, number>
   captureSearchDebug?: boolean
   layerCount: number
+  /** Try exact straight routes first; see Pipeline9RegularNodeSolver. */
+  tryDirectRoutes: boolean
 }
 
 /**
@@ -349,8 +336,10 @@ export const createPipeline9RegularNodeSolver = ({
   obstacles,
   boardGeometry,
   layerCount,
+  tryDirectRoutes,
 }: Pipeline9RegularNodeSolverParams): HighDensitySolver =>
-  new HighDensitySolver({
+  new Pipeline9RegularNodeSolver({
+    tryDirectRoutes,
     nodePortPoints: [
       normalizePipeline9NodeRootConnectionNames(nodeWithPortPoints, connMap),
     ],
@@ -386,6 +375,11 @@ export const createPipeline9RegularNodeSolver = ({
  */
 export class Pipeline9HighDensitySolver extends BaseSolver {
   readonly fixedHdRoutes: PreloadedHighDensityRoute[]
+  /**
+   * Some preloaded copper is fixed. Only then are nodes first tried with
+   * exact straight routes; other boards route their nodes as they always have.
+   */
+  protected readonly hasImmutableCopper: boolean
   readonly connMap: ConnectivityMap
   readonly colorMap: Record<string, string>
   readonly obstacles: Obstacle[]
@@ -417,6 +411,8 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
   activeFallbackPromotedFixedRouteConnectionNames = new Set<string>()
   activeFallbackReason: string | null = null
   activeNode: NodeWithPortPoints | null = null
+  /** The node whose routing failed, when a single node stopped the solver. */
+  failedNode?: NodeWithPortPoints
 
   private bgaEscapeAttempt?: BgaEscapeAttempt
   private asyncRunning = false
@@ -425,6 +421,9 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     super()
     this.connMap = params.connMap
     this.fixedHdRoutes = preparePreloadedTerminalRoutes(params)
+    this.hasImmutableCopper = this.fixedHdRoutes.some(
+      (route) => route.isFixed === true,
+    )
     this.colorMap = params.colorMap ?? {}
     this.obstacles = params.obstacles
     this.boardGeometry = params.boardGeometry
@@ -454,6 +453,7 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       fallbackNodeCount: 0,
       regularNodeCount: 0,
       b01NodeCount: 0,
+      directNodeCount: 0,
       reroutedFixedRouteCount: 0,
       reroutedFixedRouteSectionCount: 0,
       promotedFallbackAttemptCount: 0,
@@ -691,8 +691,51 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       priorityDiagnostics: this.benchmarkDiagnosticCounters,
       priorityDagSearch: true,
       captureSearchDebug: this.params.captureSearchDebug,
+      tryDirectRoutes: this.hasImmutableCopper,
     })
     this.stats.regularNodeCount = Number(this.stats.regularNodeCount ?? 0) + 1
+  }
+
+  /** Finishes the node when exact straight routes exist for all of it. */
+  private solveNodeDirectly(
+    node: NodeWithPortPoints,
+    nearbyFixedRoutes: HighDensityRoute[],
+  ): boolean {
+    // A trace on the node boundary still needs its own half width.
+    const obstacleBounds = getNodeBounds(
+      node,
+      this.obstacleMargin + Math.max(this.traceWidth, this.viaDiameter) / 2,
+    )
+    // Completed neighbours can reach into the node like preloaded copper.
+    const completedBounds = getNodeBounds(node, this.obstacleMargin)
+    const nearbyCompletedRoutes = this.routes.filter((route) =>
+      routeOverlapsNode(
+        route,
+        node,
+        completedBounds,
+        Math.max(this.traceWidth, this.viaDiameter) / 2,
+        this,
+      ),
+    )
+    const directRoutes = getPipeline9DirectNodeRoutes({
+      node: normalizePipeline9NodeRootConnectionNames(node, this.connMap),
+      nearbyRoutes: [...nearbyFixedRoutes, ...nearbyCompletedRoutes],
+      nearbyObstacles: this.obstacles.filter((obstacle) =>
+        doesObstacleOverlapPipeline9Bounds(obstacle, obstacleBounds),
+      ),
+      connMap: this.connMap,
+      traceWidth: this.traceWidth,
+      viaDiameter: this.viaDiameter,
+      clearance: this.obstacleMargin,
+      viaToPadClearance: this.viaToPadClearance ?? this.obstacleMargin,
+      layerCount: this.layerCount,
+      allowBlindAndBuriedVias: this.allowBlindAndBuriedVias,
+    })
+    if (!directRoutes) return false
+    this.stats.directNodeCount = Number(this.stats.directNodeCount ?? 0) + 1
+    this.activeNode = node
+    this.finishActiveNode(directRoutes)
+    return true
   }
 
   private startRegionalFallback(
@@ -829,6 +872,9 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
         hasImmutablePreload && regionalCopperRoutes.length > 0,
       immutableHdRoutes: this.activeFallbackFixedObstacleRoutes.filter(
         (route) => route.isFixed === true || route.isThroughObstacle === true,
+      ),
+      boardImmutableHdRoutes: fixedHdRoutes.filter(
+        (route) => route.isFixed === true,
       ),
       movablePreloadedConnectionNames: movableFixedRouteConnectionNames,
       viaToPadClearance: this.viaToPadClearance,
@@ -1268,6 +1314,7 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
         ].join("; ")
         this.error = regionalError
         this.failed = true
+        this.failedNode = this.activeNode ?? undefined
         this.activeFallbackSolver = null
         this.activeFallbackFixedRouteSections.clear()
         this.activeFallbackFixedObstacleRoutes = []
@@ -1297,6 +1344,19 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
 
     if (this.activeB01Solver) {
       this.activeB01Solver.step()
+      // Ports that share one B01 grid cell can collapse a route to a point.
+      if (
+        this.activeB01Solver.solved &&
+        this.activeB01Solver
+          .getOutput()
+          .some(
+            (route) => !doesPipeline9RouteJoinItsPorts(route, this.activeNode!),
+          )
+      ) {
+        this.activeB01Solver.solved = false
+        this.activeB01Solver.failed = true
+        this.activeB01Solver.error = "a route does not join its ports"
+      }
       if (this.activeB01Solver.failed) {
         this.failedSolvers.push(this.activeB01Solver)
         this.activeFallbackReason = `B01 failed: ${this.activeB01Solver.error ?? "unknown error"}`
@@ -1324,20 +1384,33 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
 
     const nodeBounds = getNodeBounds(node, this.obstacleMargin)
     const routedCopperRadius = Math.max(this.traceWidth, this.viaDiameter) / 2
-    const fixedObstacles = this.getUpdatedFixedHdRoutes()
-      .filter((route) =>
-        routeOverlapsNode(route, node, nodeBounds, routedCopperRadius, this),
-      )
-      .flatMap((route) => convertFixedRouteToB01Obstacles(route, node, this))
+    const nearbyFixedRoutes = this.getUpdatedFixedHdRoutes().filter((route) =>
+      routeOverlapsNode(route, node, nodeBounds, routedCopperRadius, this),
+    )
+    const fixedObstacles = nearbyFixedRoutes.flatMap((route) =>
+      convertFixedRouteToB01Obstacles(route, node, this),
+    )
     this.stats.fixedObstacleUses =
       Number(this.stats.fixedObstacleUses ?? 0) + fixedObstacles.length
+    // Here direct routes must also clear the preloaded copper and earlier
+    // nodes; the regular solver tries them on the other nodes.
+    if (
+      this.hasImmutableCopper &&
+      fixedObstacles.length > 0 &&
+      !this.params.b01RepairOptions &&
+      this.solveNodeDirectly(node, nearbyFixedRoutes)
+    ) {
+      return
+    }
     if (fixedObstacles.length === 0 && !this.params.b01RepairOptions) {
       this.startRegularSolver(node)
       return
     }
 
     const boardObstacles = (this.includeBoardObstacles ? this.obstacles : [])
-      .filter((obstacle) => obstacleOverlapsNode(obstacle, nodeBounds))
+      .filter((obstacle) =>
+        doesObstacleOverlapPipeline9Bounds(obstacle, nodeBounds),
+      )
       .map((obstacle) =>
         convertObstacleToB01Obstacle({
           obstacle,

@@ -264,7 +264,11 @@ const combinePreloadedTraceSectionGroup = ({
       continue
     }
     const previousEnd = route.at(-1)!
+    // A via's two points share its exact centre; a wire end only matches it
+    // within rounding, so the joint point takes the via's coordinates.
+    const isVia = section.route[0]?.z !== section.route.at(-1)?.z
     if (section.route[0] && pointsAreEqual(previousEnd, section.route[0])) {
+      if (isVia) route[route.length - 1] = section.route[0]
       route.push(...section.route.slice(1))
       continue
     }
@@ -272,6 +276,7 @@ const combinePreloadedTraceSectionGroup = ({
       section.route.at(-1) &&
       pointsAreEqual(previousEnd, section.route.at(-1)!)
     ) {
+      if (isVia) route[route.length - 1] = section.route.at(-1)!
       route.push(...section.route.slice(0, -1).reverse())
       continue
     }

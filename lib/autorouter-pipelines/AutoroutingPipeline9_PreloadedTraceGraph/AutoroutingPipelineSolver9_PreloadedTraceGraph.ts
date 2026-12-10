@@ -1,3 +1,6 @@
+import { addViaInPadVias } from "./addViaInPadVias"
+import { hasImmutableCopper } from "./hasImmutableCopper"
+import { ViaInPadTerminalSolver } from "./ViaInPadTerminalSolver"
 import type { SolverRuntimeExecutor } from "@tscircuit/solver-utils"
 import type { Pipeline9EffortCleanupSolver } from "./Pipeline9EffortCleanupSolver"
 import type { RectDiffPipeline } from "@tscircuit/rectdiff"
@@ -11,17 +14,26 @@ import type { CacheProvider } from "lib/cache/types"
 import type { ComponentDetectionSolver } from "lib/solvers/ComponentDetectionSolver/ComponentDetectionSolver"
 import type { MultiTargetNecessaryCrampedPortPointSolver } from "lib/solvers/NecessaryCrampedPortPointSolver/MultiTargetNecessaryCrampedPortPointSolver"
 import type { NodeDimensionSubdivisionSolver } from "lib/solvers/NodeDimensionSubdivisionSolver/NodeDimensionSubdivisionSolver"
+import type { ViaInPadRingSolver } from "./ViaInPadRingSolver"
 import { TinyHypergraphPortPointPathingSolver } from "lib/solvers/PortPointPathingSolver/tinyhypergraph/TinyHypergraphPortPointPathingSolver"
 import type { MultiGraphTopologyPlannerSolver } from "lib/solvers/TopologyPlanningSolver/MultiGraphTopologyPlannerSolver"
 import type { TopologyMergingSolver } from "lib/solvers/TopologyMergingSolver/TopologyMergingSolver"
 import { ClearanceGapIndex } from "./ClearanceGapIndex"
 import { findConflictingGaps } from "./findConflictingGaps"
+import { cutNodesAlongFixedCopper } from "./cutNodesAlongFixedCopper"
+import { PIPELINE9_MAX_ITERATIONS_PER_EFFORT } from "./pipeline9IterationBudget"
+import {
+  type FailedNodeReplan,
+  replanAroundFailedNode,
+} from "./replanAroundFailedNode"
+import { reserveSingleViaNodes } from "./reserveSingleViaNodes"
 import { splitNodesWithoutThroughViaSite } from "./splitNodesWithoutThroughViaSite"
 import type { UniformPortDistributionSolver } from "lib/solvers/UniformPortDistributionSolver/UniformPortDistributionSolver"
 import { getColorMap } from "lib/solvers/colors"
 import type {
   CapacityMeshEdge,
   CapacityMeshNode,
+  CapacityMeshNodeId,
   SimpleRouteJson,
   SimplifiedPcbTraces,
 } from "lib/types"
@@ -59,6 +71,7 @@ import type { LengthMatchingPostProcessingSolver } from "../../solvers/length-ma
 import { assignUniquePcbTraceIdsToNewTraces } from "./assignUniquePcbTraceIdsToNewTraces"
 import { canonicalizePipeline9HdRoutes } from "./canonicalizePipeline9HdRoutes"
 import { Pipeline9HighDensitySolver } from "./Pipeline9HighDensitySolver"
+import type { Pipeline9ExactRerouteSolver } from "./Pipeline9ExactRerouteSolver"
 import type { Pipeline9JointDrcRepairSolver } from "./Pipeline9JointDrcRepairSolver"
 import type { PreloadedTraceGraphSolver } from "./PreloadedTraceGraphSolver"
 import { PreprocessSimpleRouteJsonWithoutTraceObstaclesSolver } from "./PreprocessSimpleRouteJsonWithoutTraceObstaclesSolver"
@@ -90,11 +103,20 @@ interface CapacityMeshSolverOptions {
 }
 export type AutoroutingPipelineSolverOptions = CapacityMeshSolverOptions
 
+/**
+ * Each pass re-plans the board and reserves at least one more node, so the
+ * passes are finite, but on a large board they could run once per small
+ * node. This caps planning time: after the last pass the plan is used with
+ * the nodes reserved so far.
+ */
+const MAX_SINGLE_VIA_NODE_PASSES = 16
+
 export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   override getSolverName(): string {
     return "AutoroutingPipelineSolver9_PreloadedTraceGraph"
   }
 
+  viaInPadTerminalSolver?: ViaInPadTerminalSolver
   preprocessSimpleRouteJsonSolver?: PreprocessSimpleRouteJsonWithoutTraceObstaclesSolver
   escapeViaLocationSolver?: EscapeViaLocationSolver
   netToPointPairsSolver?: NetToPointPairsSolver
@@ -102,6 +124,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   topologyPlanningSolver?: MultiGraphTopologyPlannerSolver
   topologyMergingSolver?: TopologyMergingSolver
   globalTopologyGeneratorSolver?: RectDiffPipeline
+  viaInPadRingSolver?: ViaInPadRingSolver
   nodeDimensionSubdivisionSolver?: NodeDimensionSubdivisionSolver
   nodeTargetMerger?: CapacityNodeTargetMerger
   edgeSolver?: CapacityMeshEdgeSolver
@@ -112,6 +135,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   highDensityStitchSolver?: MultipleHighDensityRouteStitchSolver3
   globalDrcForceImproveSolver?: GlobalDrcForceImproveSolver
   pipeline9JointDrcRepairSolver?: Pipeline9JointDrcRepairSolver
+  exactRerouteSolver?: Pipeline9ExactRerouteSolver
   singleLayerNodeMerger?: SingleLayerNodeMergerSolver
   strawSolver?: StrawSolver
   deadEndSolver?: DeadEndSolver
@@ -147,6 +171,11 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   srjWithPointPairs?: SimpleRouteJson
   originalSrj: SimpleRouteJson
   private readonly excludedGaps = new ClearanceGapIndex()
+  /** Single-layer nodes that immutable copper closes to every other net. */
+  nodeIdsBlockedByFixedCopper: ReadonlySet<CapacityMeshNodeId> = new Set()
+  private singleViaNodePassCount = 0
+  /** Re-plans around nodes that detailed routing proved impassable. */
+  readonly failedNodeReplans: FailedNodeReplan[] = []
   private hasRefinedFixedWireViaSites = false
   capacityNodes: CapacityMeshNode[] | null = null
   capacityEdges: CapacityMeshEdge[] | null = null
@@ -154,9 +183,31 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   sharedEdgeSegmentsWithNecessaryCrampedPortPoints?: SharedEdgeSegment[]
   highDensityNodePortPoints?: NodeWithPortPoints[]
 
+  /**
+   * The board has fixed traces. Planning, routing and repair then work
+   * exactly around them; boards without such copper skip those stages.
+   */
+  readonly hasImmutableCopper: boolean
   cacheProvider: CacheProvider | null = null
   /** Each instance owns its stage definitions so networked routing can replace a stage. */
   pipelineDef = [
+    definePipeline9Step({
+      solverName: "viaInPadTerminalSolver",
+      solverClass: ViaInPadTerminalSolver,
+      getConstructorParams: (pipeline) => [
+        {
+          srj: pipeline.originalSrj,
+          landViaInPadTerminals: pipeline.hasImmutableCopper,
+        },
+      ],
+      onSolved: (pipeline) => {
+        const srjWithViaLands = createSrjWithBoardValidObstacleLayers(
+          pipeline.viaInPadTerminalSolver!.getOutputSimpleRouteJson(),
+        )
+        pipeline.originalSrj = srjWithViaLands
+        pipeline.setSimpleRouteJson(srjWithViaLands)
+      },
+    }),
     definePipeline9Step({
       solverName: "preprocessSimpleRouteJsonSolver",
       solverClass: PreprocessSimpleRouteJsonWithoutTraceObstaclesSolver,
@@ -175,10 +226,17 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
       solverName: "portPointPathingSolver",
       solverClass: TinyHypergraphPortPointPathingSolver,
       getConstructorParams: (pipeline) => {
-        const segmentPortPoints =
-          pipeline.preloadedTraceGraphSolver!.getRoutablePortPoints(
-            pipeline.excludedGaps,
+        const graphSolver = pipeline.preloadedTraceGraphSolver!
+        // A gap on the edge of a closed node leads nowhere another net can go.
+        for (const gap of graphSolver.clearanceGapsByPortId.values()) {
+          const isBlocked = gap.port.nodeIds.some((nodeId) =>
+            pipeline.nodeIdsBlockedByFixedCopper.has(nodeId),
           )
+          if (isBlocked) pipeline.excludedGaps.add(gap)
+        }
+        const segmentPortPoints = graphSolver.getRoutablePortPoints(
+          pipeline.excludedGaps,
+        )
         return [getPipeline9PortPointPathingInput(segmentPortPoints, pipeline)]
       },
     }),
@@ -195,11 +253,12 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     const srjWithBoardValidObstacleLayers =
       createSrjWithBoardValidObstacleLayers(srj)
     this.originalSrj = srjWithBoardValidObstacleLayers
+    this.hasImmutableCopper = hasImmutableCopper(srj)
     this.opts = { ...opts }
     const mutableOpts = this.opts
     this.effort = mutableOpts.effort ?? 1
     // scale with effort so the outer cap never decapitates inner solvers
-    this.MAX_ITERATIONS = 100e6 * this.effort
+    this.MAX_ITERATIONS = PIPELINE9_MAX_ITERATIONS_PER_EFFORT * this.effort
     this.maxNodeDimension = mutableOpts.maxNodeDimension ?? 15
     this.maxNodeRatio = mutableOpts.maxNodeRatio ?? 6
     this.minNodeArea = mutableOpts.minNodeArea ?? 0.1 ** 2
@@ -329,7 +388,19 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     // The provisional plan uses a physically impossible via. Rebuild the edges,
     // shared ports and path on the constrained mesh before exposing the plan.
     this.hasRefinedFixedWireViaSites = true
-    this.capacityNodes = refined
+    if (!this.hasImmutableCopper) {
+      this.capacityNodes = refined
+      return true
+    }
+    const cut = cutNodesAlongFixedCopper({
+      nodes: refined,
+      srj: this.srj,
+      connMap: this.connMap,
+      traceWidth: this.minTraceWidth,
+      viaDiameter: this.viaDiameter,
+    })
+    this.capacityNodes = cut.nodes
+    this.nodeIdsBlockedByFixedCopper = cut.blockedNodeIds
     return true
   }
 
@@ -338,22 +409,35 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     const checkViaSites =
       !this.hasRefinedFixedWireViaSites &&
       this.originalSrj.traces?.some((trace) => trace.isFixed)
-    if (!checkViaSites && clearanceGapsByPortId.size < 2) return false
+    if (
+      !checkViaSites &&
+      !this.hasImmutableCopper &&
+      clearanceGapsByPortId.size < 2
+    ) {
+      return false
+    }
 
     const { nodesWithPortPoints } = this.portPointPathingSolver!.getOutput()
+    // Crossings this plan put too close together stay out of every later
+    // plan, including one on a mesh rebuilt for via sites.
+    const conflictingGaps = findConflictingGaps({
+      nodesWithPortPoints,
+      clearanceGapsByPortId,
+      connMap: this.connMap,
+      srj: this.srjWithPointPairs!,
+    })
+    for (const gap of conflictingGaps) this.excludedGaps.add(gap)
     if (checkViaSites && this.refineFixedWireViaSites(nodesWithPortPoints)) {
       this.currentPipelineStepIndex = this.pipelineDef.findIndex(
         (step) => step.solverName === "edgeSolver",
       )
     } else {
-      const conflictingGaps = findConflictingGaps({
-        nodesWithPortPoints,
-        clearanceGapsByPortId,
-        connMap: this.connMap,
-        srj: this.srjWithPointPairs!,
-      })
-      if (conflictingGaps.length === 0) return false
-      for (const gap of conflictingGaps) this.excludedGaps.add(gap)
+      const hasReservedNodes =
+        this.hasImmutableCopper &&
+        this.singleViaNodePassCount < MAX_SINGLE_VIA_NODE_PASSES &&
+        reserveSingleViaNodes(this, { nodesWithPortPoints })
+      if (hasReservedNodes) this.singleViaNodePassCount++
+      if (conflictingGaps.length === 0 && !hasReservedNodes) return false
     }
     this.portPointPathingSolver = undefined
     return true
@@ -394,7 +478,18 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
         }
         this.currentPipelineStepIndex++
       } else if (this.activeSubSolver.failed) {
-        this.error = this.activeSubSolver?.error
+        if (pipelineStepDef.solverName === "highDensityRouteSolver") {
+          // Planning feedback with a hard bound, recorded in stats; not a
+          // fallback. See replanAroundFailedNode.
+          const replan = replanAroundFailedNode(this, {
+            failedNode: this.highDensityRouteSolver?.failedNode,
+            error: this.activeSubSolver.error,
+          })
+          if (replan.replanned) return
+          this.error = replan.error
+        } else {
+          this.error = this.activeSubSolver?.error
+        }
         this.failed = true
         this.activeSubSolver = null
       }
@@ -413,7 +508,9 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
           Math.min(1, this.effort),
       )
     }
+    // Each of these stages bounds itself, a replanned path search included.
     if (
+      pipelineStepDef.solverName === "portPointPathingSolver" ||
       pipelineStepDef.solverName === "lengthMatchingPostProcessingSolver" ||
       pipelineStepDef.solverName === "powerTraceExpansionSolver" ||
       pipelineStepDef.solverName === "effortCleanupSolver"
@@ -521,6 +618,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
       (this.effortCleanupSolver?.solved
         ? this.effortCleanupSolver.getOutput()
         : undefined) ??
+      this.exactRerouteSolver?.getOutput() ??
       this.pipeline9JointDrcRepairSolver?.getOutput() ??
       this.globalDrcForceImproveSolver?.getOutput() ??
       this.traceWidthSolver?.getHdRoutesWithWidths() ??
@@ -584,12 +682,15 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
         "Pipeline9 invariant violated: solved pipeline is missing the unconditional power-trace expansion solver",
       )
     }
-    return [
-      ...this.getPowerTraceExpansionFixedTraces().filter(
-        (trace) => trace.__replaces_pcb_trace_id !== undefined,
-      ),
-      ...this.powerTraceExpansionSolver.getOutput(),
-    ]
+    return addViaInPadVias(
+      [
+        ...this.getPowerTraceExpansionFixedTraces().filter(
+          (trace) => trace.__replaces_pcb_trace_id !== undefined,
+        ),
+        ...this.powerTraceExpansionSolver.getOutput(),
+      ],
+      this.viaInPadTerminalSolver!.viaInPadTerminals,
+    )
   }
 
   getOutputSimpleRouteJson(): SimpleRouteJson {
@@ -601,10 +702,13 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
         "Pipeline9 invariant violated: solved pipeline is missing the unconditional power-trace expansion solver",
       )
     }
-    const traces = [
-      ...this.getPowerTraceExpansionFixedTraces(),
-      ...this.powerTraceExpansionSolver.getOutput(),
-    ]
+    const traces = addViaInPadVias(
+      [
+        ...this.getPowerTraceExpansionFixedTraces(),
+        ...this.powerTraceExpansionSolver.getOutput(),
+      ],
+      this.viaInPadTerminalSolver!.viaInPadTerminals,
+    )
     return {
       ...this.originalSrj,
       traces,

@@ -1,3 +1,4 @@
+import { doBoundsOverlap } from "@tscircuit/math-utils"
 import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
 import type { GraphicsObject } from "graphics-debug"
 import { RegionalForceImproveSolver } from "high-density-repair01"
@@ -12,6 +13,7 @@ import type {
 } from "lib/types/high-density-types"
 import type { Obstacle } from "lib/types/srj-types"
 import { mapLayerNameToZ } from "lib/utils/mapLayerNameToZ"
+import { getPipeline9RouteBounds } from "./getPipeline9RouteBounds"
 import { materializePipeline9HdRouteVias } from "./materializePipeline9HdRouteVias"
 import {
   arePipeline9RoutesOnSameNet,
@@ -37,6 +39,12 @@ type Pipeline9RegionalFallbackSolverParams = {
   fixedHdRoutes?: HighDensityRoute[]
   preservePhysicalGeometry?: boolean
   immutableHdRoutes?: HighDensityRoute[]
+  /**
+   * Every immutable route of the board. Cleanup can carry a candidate past
+   * the node, where `immutableHdRoutes` (the node's own neighbours) no longer
+   * covers what it meets.
+   */
+  boardImmutableHdRoutes?: HighDensityRoute[]
   movablePreloadedConnectionNames?: ReadonlySet<string>
   viaToPadClearance?: number
   layerCount: number
@@ -192,7 +200,48 @@ export class Pipeline9RegionalFallbackSolver extends BaseSolver {
     return "Pipeline9RegionalFallbackSolver"
   }
 
+  /** A candidate that left the node must clear the board's immutable copper. */
+  private clearsCopperOutsideNode(route: HighDensityRoute): boolean {
+    const node = this.params.nodeWithPortPoints
+    const leavesNode = route.route.some(
+      (point) =>
+        Math.abs(point.x - node.center.x) > node.width / 2 + 1e-6 ||
+        Math.abs(point.y - node.center.y) > node.height / 2 + 1e-6,
+    )
+    if (!leavesNode) return true
+    // Copper farther apart than this cannot violate clearance.
+    const routeBounds = getPipeline9RouteBounds({
+      route,
+      margin:
+        Math.max(this.params.viaDiameter, this.params.traceWidth) +
+        this.params.obstacleMargin,
+    })
+    return !(this.params.boardImmutableHdRoutes ?? []).some((fixedRoute) => {
+      const fixedBounds = getPipeline9RouteBounds({
+        route: fixedRoute,
+        margin: 0,
+      })
+      return (
+        doBoundsOverlap(fixedBounds, routeBounds) &&
+        !arePipeline9RoutesOnSameNet(
+          { left: route, right: fixedRoute },
+          this.params.connMap,
+        ) &&
+        doPipeline9RoutesHaveCopperConflict({
+          left: route,
+          right: fixedRoute,
+          clearance: this.params.obstacleMargin,
+          layerCount: this.params.layerCount,
+          allowBlindAndBuriedVias: this.params.allowBlindAndBuriedVias,
+        })
+      )
+    })
+  }
+
   private validateCandidateRoutes(routes: HighDensityRoute[]): boolean {
+    if (!routes.every((route) => this.clearsCopperOutsideNode(route))) {
+      return false
+    }
     for (const route of routes) {
       for (const fixedRoute of this.params.immutableHdRoutes ?? []) {
         if (

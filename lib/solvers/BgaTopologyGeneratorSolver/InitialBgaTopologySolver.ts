@@ -26,6 +26,8 @@ export type InitialBgaTopologySolverInput = {
   markedComponentObstacles: Obstacle[]
   unmarkedComponentObstacles: Obstacle[]
   viaDiameter?: number
+  /** See `TopologyGeneratorSolverParams`. */
+  offerEveryClearBgaGapViaCenter?: boolean
 }
 
 function getStableObstacleNodeToken(obstacle: Obstacle): string {
@@ -313,7 +315,8 @@ export class InitialBgaTopologySolver extends BaseSolver {
     const multiLayerThreshold =
       viaDiameter * BGA_MULTILAYER_REGION_VIA_DIAMETER_FACTOR
     // Round pad corners can leave room for a via wider than the rectangular
-    // gap. Restore only those false box conflicts after certifying clearance.
+    // gap. Restore only those false box conflicts after certifying clearance,
+    // unless every certified centre is asked for.
     const hasClearGapViaCenter = (gap: BgaGap): boolean => {
       if (
         gap.orientation !== "diagonal" ||
@@ -374,7 +377,11 @@ export class InitialBgaTopologySolver extends BaseSolver {
         }
         return edgeDistance - viaDiameter / 2 >= clearance
       })
-      return allObstaclesClear && boundingBoxBlocksVia
+      return (
+        allObstaclesClear &&
+        (boundingBoxBlocksVia ||
+          this.inputProblem.offerEveryClearBgaGapViaCenter === true)
+      )
     }
     this.meshNodes = [
       ...axisGaps.flatMap((bgaGap) =>
