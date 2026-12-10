@@ -53,11 +53,13 @@ import { getPipeline9PreloadedViaPairTraceGroups } from "./getPipeline9Preloaded
 import { mergePipeline9MovablePreloadedVias } from "./mergePipeline9MovablePreloadedVias"
 import { normalizePipeline9DrcErrorsForRepair } from "./normalizePipeline9DrcErrorsForRepair"
 import {
+  getPipeline9DrcErrors,
   getPipeline9RouteIndexByTraceId,
   type Pipeline9CollapsedTraceParticipant,
   type Pipeline9PreloadRepairTraceIds,
 } from "./pipeline9JointDrcRepairUtils"
 import { preparePipeline9DrcRoutedTracesWithMetadata } from "./preparePipeline9DrcRoutedTraces"
+import { rejoinPipeline9SharedVias } from "./rejoinPipeline9SharedVias"
 
 // Finish Circuit JSON repairs before targeting projected earlier copper.
 // The reference score can be zero only when both groups are clear.
@@ -2022,6 +2024,21 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       throw new Error("Pipeline9 post-exact repair requires the exact solver")
     }
     let exactOutput = this.exactRepairSolver.getOutput()
+    // The exact repair moves each route by itself and can pull a via that
+    // branches of one net share apart into overlapping vias.
+    const rejoinedOutput = rejoinPipeline9SharedVias(
+      this.exactRepairSolver.inputHdRoutes,
+      exactOutput,
+    )
+    if (
+      rejoinedOutput.some((route, index) => route !== exactOutput[index]) &&
+      getPipeline9DrcErrors(this.cachedReferenceDrcEvaluator!, rejoinedOutput)
+        .length <=
+        getPipeline9DrcErrors(this.cachedReferenceDrcEvaluator!, exactOutput)
+          .length
+    ) {
+      exactOutput = rejoinedOutput
+    }
     const exactIndexedDrcIssueCountStat =
       this.exactRepairSolver.stats.finalDrcIssueCount
     const exactIndexedDrcIssueCount =

@@ -6,16 +6,21 @@ const SHARED_VIA_TOLERANCE = 1e-6
  * Branches of one net can meet on a single via, which each route lists as
  * its own. Forces act on every copy separately and can leave the copies as
  * two overlapping vias. Put them back on one drill: the copy that moved the
- * farthest needed that room, so the other copies follow it.
+ * farthest needed that room, so the other copies follow it. A route that
+ * gained or lost a layer change has no copy to follow and stays as it is.
  */
 export const rejoinPipeline9SharedVias = (
   previousRoutes: HighDensityRoute[],
   routes: HighDensityRoute[],
 ): HighDensityRoute[] => {
-  const previousVias = previousRoutes.flatMap((route, routeIndex) =>
-    route.vias.map((via, viaIndex) => ({ via, routeIndex, viaIndex })),
-  )
+  const previousVias = previousRoutes.flatMap((route, routeIndex) => {
+    if (route.vias.length !== routes[routeIndex]?.vias.length) return []
+    return route.vias.map((via, viaIndex) => ({ via, routeIndex, viaIndex }))
+  })
   return routes.map((route, routeIndex): HighDensityRoute => {
+    if (previousRoutes[routeIndex]?.vias.length !== route.vias.length) {
+      return route
+    }
     let rejoinedRoute = route
     for (const [viaIndex, movedVia] of route.vias.entries()) {
       const previousVia = previousRoutes[routeIndex]?.vias[viaIndex]
