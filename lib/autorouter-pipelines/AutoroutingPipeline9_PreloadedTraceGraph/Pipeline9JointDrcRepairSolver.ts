@@ -731,6 +731,9 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
             },
             routes: this.exactRepairParams.hdRoutes,
             fixedHdRoutes: this.fixedPreloadedObstacleRoutes,
+            allowPartialRepair: this.fixedPreloadedObstacleRoutes.some(
+              (route) => route.isFixed === true,
+            ),
             drcEvaluator: this.cachedReferenceDrcEvaluator!,
           },
         )
@@ -925,7 +928,10 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
     const hasNativePreloadedTraces =
       params.updatedPreloadedTraces.length > 0 ||
       (params.originalSrj.traces?.length ?? 0) > 0
-    const clearanceTolerance = hasNativePreloadedTraces ? 1e-8 : undefined
+    const hasFixedPreloadedTraces = params.updatedPreloadedTraces.some(
+      (trace) => trace.isFixed === true,
+    )
+    const clearanceTolerance = hasFixedPreloadedTraces ? 1e-8 : undefined
     const evaluateInitialDrc = createPipeline9AutoroutingDrcEvaluator({
       clearanceTolerance,
       includeBoardClearance: true,
@@ -1812,8 +1818,9 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       this.pipelineDef.splice(1, 1)
     }
     if (
-      !hasNativePreloadedTraces &&
-      !params.obstacles.some((obstacle) => obstacle.isNonPlatedHole)
+      !hasFixedPreloadedTraces &&
+      (params.updatedPreloadedTraces.length > 0 ||
+        !params.obstacles.some((obstacle) => obstacle.isNonPlatedHole))
     ) {
       this.currentPipelineStepIndex = 1
     }
