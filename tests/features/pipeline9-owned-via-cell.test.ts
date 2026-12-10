@@ -50,6 +50,7 @@ test("a native via remains usable without space for a second drill", (): void =>
     width: 0.4,
     height: 0.4,
     availableZ: [0, 1, 2, 3],
+    layer: "z0,1,2,3",
   }
   const original = structuredClone(input)
   const sample = createViaSiteSampler({

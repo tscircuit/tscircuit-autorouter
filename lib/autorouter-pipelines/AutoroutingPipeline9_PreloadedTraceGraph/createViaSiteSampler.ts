@@ -101,7 +101,9 @@ export function createViaSiteSampler({
         return false
       }
       if (
-        !node.availableZ.every((z) => z >= primitive.minZ && z <= primitive.maxZ)
+        !node.availableZ.every(
+          (z) => z >= primitive.minZ && z <= primitive.maxZ,
+        )
       ) {
         return false
       }

@@ -121,6 +121,6 @@ test("joint repair resolves a small clearance deficit without moving fixed coppe
     }),
   }))
   expect(evaluate(output).errors).toHaveLength(0)
-  expect(solver.getUpdatedPreloadedTraces()).toEqual(original.traces)
+  expect(solver.getUpdatedPreloadedTraces()).toEqual(original.traces!)
   expect(input).toEqual(original)
 })
