@@ -51,6 +51,12 @@ export function createViaSiteSampler({
   const reach = Math.max(copperReach, padReach)
   const copper = createPreloadedCopperIndex({ srj, connMap, viaDiameter })
   const obstacles = createObstacleIndex(srj.obstacles)
+  const activeNetIds = new Set(
+    srj.connections.map(
+      (connection) =>
+        connMap.getNetConnectedToId(connection.name) ?? connection.name,
+    ),
+  )
 
   return (node): ViaSiteSamples | undefined => {
     if (
@@ -77,6 +83,43 @@ export function createViaSiteSampler({
       copper?.search(minX - reach, minY - reach, maxX + reach, maxY + reach) ??
       []
     ).filter(({ route }) => route.isFixed === true)
+    // This cell already contains a connected layer transition. Reusing that
+    // barrel does not require clearance for a second drill beside it.
+    const hasOwnedBarrel = fixedCopper.some((primitive): boolean => {
+      if (primitive.kind !== "via") return false
+      if (primitive.radius < viaDiameter / 2 - 1e-9) return false
+      const netId =
+        primitive.route.rootConnectionName ?? primitive.route.connectionName
+      if (!activeNetIds.has(netId)) return false
+      const point = primitive.start
+      if (
+        point.x < minX - 1e-9 ||
+        point.x > maxX + 1e-9 ||
+        point.y < minY - 1e-9 ||
+        point.y > maxY + 1e-9
+      ) {
+        return false
+      }
+      if (
+        !node.availableZ.every((z) => z >= primitive.minZ && z <= primitive.maxZ)
+      ) {
+        return false
+      }
+      const reservedReach =
+        primitive.radius + srj.minTraceWidth / 2 + traceClearance
+      return [
+        { x: minX, y: minY },
+        { x: minX, y: maxY },
+        { x: maxX, y: minY },
+        { x: maxX, y: maxY },
+      ].every(
+        (corner) =>
+          Math.hypot(corner.x - point.x, corner.y - point.y) <
+          reservedReach - 1e-9,
+      )
+    })
+    if (hasOwnedBarrel) return undefined
+
     if (nearbyObstacles.length === 0 && fixedCopper.length === 0) {
       return undefined
     }
