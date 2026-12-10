@@ -1,7 +1,11 @@
 import { createFixedObstacleViolationEvaluator } from "@tscircuit/repair04"
+import { doBoundsOverlap } from "@tscircuit/math-utils"
 import type { SolverRuntimeExecutor } from "@tscircuit/solver-utils"
 import { HighDensityForceImproveSolver } from "high-density-repair01/lib/HighDensityForceImproveSolver"
+import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
 import type { SimpleRouteJson } from "lib/types"
+import type { HighDensityRoute } from "lib/types/high-density-types"
+import { getConnectivityMapFromSimpleRouteJson } from "lib/utils/getConnectivityMapFromSimpleRouteJson"
 import { convertToCircuitJson } from "lib/utils/convertToCircuitJson"
 import { RELAXED_DRC_OPTIONS } from "lib/utils/drcPresets"
 import { getViaToPadClearance } from "lib/utils/getViaToPadClearance"
@@ -10,6 +14,10 @@ import {
   type Pipeline9HighDensityForceImproveSampleOutput,
 } from "./Pipeline9HighDensityForceImproveSampleSolver"
 import { getFixedCopperObstacleIndexes } from "./getFixedCopperObstacleIndexes"
+import { hasImmutableCopper } from "./hasImmutableCopper"
+import { getPipeline9JunctionViaPoints } from "./getPipeline9JunctionViaPoints"
+import { getPipeline9PadClearanceDeficit } from "./getPipeline9PadClearanceDeficit"
+import { getPipeline9RouteBounds } from "./getPipeline9RouteBounds"
 
 type ForceImproveParams = ConstructorParameters<
   typeof HighDensityForceImproveSolver
@@ -23,6 +31,9 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
   private asyncRunning = false
   private completedSample?: Pipeline9HighDensityForceImproveSampleOutput
   private readonly inputSrj: SimpleRouteJson
+  /** Only a board with fixed traces checks its junction vias' pads. */
+  private readonly hasImmutableCopper: boolean
+  private readonly connMap: ConnectivityMap
   private readonly fixedViaObstacleIndexes: ReadonlySet<number>
   private readonly evaluateFixedObstacles: ReturnType<
     typeof createFixedObstacleViolationEvaluator
@@ -31,6 +42,8 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
   constructor(params: ForceImproveParams) {
     super(params)
     this.inputSrj = params.inputSrj
+    this.hasImmutableCopper = hasImmutableCopper(params.inputSrj)
+    this.connMap = getConnectivityMapFromSimpleRouteJson(params.inputSrj)
     const representedPadObstacleIndexes = new Set<number>()
     convertToCircuitJson(params.inputSrj, [], {
       originalSrj: params.inputSrj,
@@ -77,16 +90,83 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
     ]
   }
 
-  private validateImprovedSample(routeIndexes: number[]): void {
-    if (this.fixedViaObstacleIndexes.size === 0) return
-    const originalRoutes = routeIndexes.map(
-      (routeIndex) => this.originalHdRoutes[routeIndex],
+  /**
+   * Later repair moves one route at a time, so it cannot move a via where
+   * several routes of a net change layer together. True when the candidate
+   * pushes such a via into the clearance of a pad it was clear of.
+   */
+  private worsensJunctionViaPadClearance(
+    originalRoutes: HighDensityRoute[],
+    candidateRoutes: HighDensityRoute[],
+  ): boolean {
+    if (!this.hasImmutableCopper) return false
+    const originalDeficits = this.getJunctionViaPadDeficits(originalRoutes)
+    const candidateDeficits = this.getJunctionViaPadDeficits(candidateRoutes)
+    return candidateDeficits.some(
+      (deficit, index) =>
+        deficit > 1e-9 && (originalDeficits[index] ?? 0) <= 1e-9,
     )
-    const candidateRoutes = routeIndexes.map((routeIndex) => {
-      const route = this.improvedRoutesByIndex.get(routeIndex)
-      if (!route) throw new Error("Force improvement lost a node's candidate")
-      return route
+  }
+
+  /**
+   * The pad clearance deficit of each layer change in the routes, in route
+   * order; zero where fewer than two routes change layer at that point.
+   */
+  private getJunctionViaPadDeficits(routes: HighDensityRoute[]): number[] {
+    const junctionPoints = getPipeline9JunctionViaPoints(routes)
+    return routes.flatMap((route) =>
+      route.route.flatMap((start, pointIndex) => {
+        const end = route.route[pointIndex + 1]
+        if (!end || start.z === end.z) return []
+        const isJunction = junctionPoints.some(
+          (point) =>
+            Math.abs(point.x - start.x) < 1e-6 &&
+            Math.abs(point.y - start.y) < 1e-6,
+        )
+        if (!isJunction) return [0]
+        return [this.getPadClearanceDeficit({ ...route, route: [start, end] })]
+      }),
+    )
+  }
+
+  /** How far (mm) the route reaches into the clearance of nearby pads. */
+  private getPadClearanceDeficit(route: HighDensityRoute): number {
+    const traceClearance =
+      this.inputSrj.minTraceToPadEdgeClearance ??
+      this.inputSrj.defaultObstacleMargin ??
+      RELAXED_DRC_OPTIONS.traceClearance
+    const routeBounds = getPipeline9RouteBounds({
+      route,
+      margin: route.viaDiameter + traceClearance,
     })
+    return getPipeline9PadClearanceDeficit({
+      route,
+      // A pad of any rotation stays inside this square around its centre.
+      obstacles: this.inputSrj.obstacles.filter((obstacle) =>
+        doBoundsOverlap(
+          {
+            minX: obstacle.center.x - obstacle.width / 2 - obstacle.height / 2,
+            maxX: obstacle.center.x + obstacle.width / 2 + obstacle.height / 2,
+            minY: obstacle.center.y - obstacle.width / 2 - obstacle.height / 2,
+            maxY: obstacle.center.y + obstacle.width / 2 + obstacle.height / 2,
+          },
+          routeBounds,
+        ),
+      ),
+      connMap: this.connMap,
+      traceClearance,
+      viaToPadClearance: getViaToPadClearance(this.inputSrj) ?? traceClearance,
+      layerCount: this.inputSrj.layerCount,
+      allowBlindAndBuriedVias: this.inputSrj.allowBlindAndBuriedVias === true,
+    })
+  }
+
+  /** True when the candidate moves a via closer to a fixed via than before. */
+  private worsensFixedViaClearance(
+    originalRoutes: HighDensityRoute[],
+    candidateRoutes: HighDensityRoute[],
+  ): boolean {
+    if (this.fixedViaObstacleIndexes.size === 0) return false
     // Leave existing via conflicts to repair without worsening their clearance.
     const originalSeverityByKey = new Map<ViaClearanceViolationKey, number>(
       this.evaluateFixedObstacles(originalRoutes)
@@ -97,15 +177,29 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
         )
         .map((violation) => [violation.key, violation.severity]),
     )
-    const worsensViaClearance = this.evaluateFixedObstacles(
-      candidateRoutes,
-    ).some(
+    return this.evaluateFixedObstacles(candidateRoutes).some(
       (violation) =>
         violation.kind === "via" &&
         this.fixedViaObstacleIndexes.has(violation.obstacleIndex) &&
         violation.severity > (originalSeverityByKey.get(violation.key) ?? 0),
     )
-    if (!worsensViaClearance) return
+  }
+
+  private validateImprovedSample(routeIndexes: number[]): void {
+    const originalRoutes = routeIndexes.map(
+      (routeIndex) => this.originalHdRoutes[routeIndex],
+    )
+    const candidateRoutes = routeIndexes.map((routeIndex) => {
+      const route = this.improvedRoutesByIndex.get(routeIndex)
+      if (!route) throw new Error("Force improvement lost a node's candidate")
+      return route
+    })
+    if (
+      !this.worsensFixedViaClearance(originalRoutes, candidateRoutes) &&
+      !this.worsensJunctionViaPadClearance(originalRoutes, candidateRoutes)
+    ) {
+      return
+    }
     // A node's routes move together; accepting only some can introduce peer shorts.
     for (const routeIndex of routeIndexes) {
       this.improvedRoutesByIndex.delete(routeIndex)

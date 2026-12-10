@@ -49,6 +49,12 @@ const pointsAreEqual = (
   Math.abs(a.y - b.y) <= POINT_EPSILON &&
   a.z === b.z
 
+const pointsHaveSamePosition = (
+  a: HighDensityRoute["route"][number],
+  b: HighDensityRoute["route"][number],
+) =>
+  Math.abs(a.x - b.x) <= POINT_EPSILON && Math.abs(a.y - b.y) <= POINT_EPSILON
+
 const appendConnectedRoute = (
   combinedPoints: HighDensityRoute["route"],
   route: HighDensityRoute,
@@ -65,6 +71,20 @@ const appendConnectedRoute = (
   }
   if (route.route.at(-1) && pointsAreEqual(previousEnd, route.route.at(-1)!)) {
     combinedPoints.push(...route.route.slice(0, -1).reverse())
+    return
+  }
+
+  // A rerouted section can end on another layer of the via where the rest of
+  // the trace continues; the via itself joins them.
+  if (route.route[0] && pointsHaveSamePosition(previousEnd, route.route[0])) {
+    combinedPoints.push(...route.route)
+    return
+  }
+  if (
+    route.route.at(-1) &&
+    pointsHaveSamePosition(previousEnd, route.route.at(-1)!)
+  ) {
+    combinedPoints.push(...[...route.route].reverse())
     return
   }
 

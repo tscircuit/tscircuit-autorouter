@@ -18,6 +18,8 @@ import { NetToPointPairsSolver2_OffBoardConnection } from "../../solvers/NetToPo
 import { PreloadedTraceGraphSolver } from "./PreloadedTraceGraphSolver"
 import { MergedComponentTopologyView } from "../AutoroutingPipeline7_MultiGraph/MergedComponentTopologyView"
 import { definePipeline9Step } from "./definePipeline9Step"
+import { cutNodesAlongFixedCopper } from "./cutNodesAlongFixedCopper"
+import { ViaInPadRingSolver } from "./ViaInPadRingSolver"
 
 function getComponentCapacityMeshNodeIds(
   capacityMeshNodes: CapacityMeshNode[] | null,
@@ -115,6 +117,9 @@ export const pipeline9TopologySteps = [
           pipeline.componentDetectionSolver!.getOutput(),
         viaDiameter: pipeline.viaDiameter,
         obstacleMargin: pipeline.srj.defaultObstacleMargin ?? 0.15,
+        // Between immutable lanes a pad field's own gaps are often the only
+        // via sites left for its pads.
+        offerEveryClearBgaGapViaCenter: pipeline.hasImmutableCopper,
       },
     ],
     onSolved: (pipeline) => {
@@ -154,6 +159,21 @@ export const pipeline9TopologySteps = [
     },
   }),
   definePipeline9Step({
+    solverName: "viaInPadRingSolver",
+    solverClass: ViaInPadRingSolver,
+    getConstructorParams: (pipeline) => [
+      {
+        nodes: pipeline.capacityNodes!,
+        obstacles: pipeline.srj.obstacles,
+        minTraceWidth: pipeline.minTraceWidth,
+        connMap: pipeline.connMap,
+      },
+    ],
+    onSolved: (pipeline) => {
+      pipeline.capacityNodes = pipeline.viaInPadRingSolver!.outputNodes
+    },
+  }),
+  definePipeline9Step({
     solverName: "nodeDimensionSubdivisionSolver",
     solverClass: NodeDimensionSubdivisionSolver,
     getConstructorParams: (pipeline) => [
@@ -163,8 +183,20 @@ export const pipeline9TopologySteps = [
       pipeline.minNodeArea,
     ],
     onSolved: (pipeline) => {
-      pipeline.capacityNodes =
-        pipeline.nodeDimensionSubdivisionSolver!.outputNodes
+      const nodes = pipeline.nodeDimensionSubdivisionSolver!.outputNodes
+      if (!pipeline.hasImmutableCopper) {
+        pipeline.capacityNodes = nodes
+        return
+      }
+      const cut = cutNodesAlongFixedCopper({
+        nodes,
+        srj: pipeline.srj,
+        connMap: pipeline.connMap,
+        traceWidth: pipeline.minTraceWidth,
+        viaDiameter: pipeline.viaDiameter,
+      })
+      pipeline.capacityNodes = cut.nodes
+      pipeline.nodeIdsBlockedByFixedCopper = cut.blockedNodeIds
     },
   }),
   definePipeline9Step({

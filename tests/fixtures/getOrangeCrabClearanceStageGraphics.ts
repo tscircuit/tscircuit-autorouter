@@ -8,6 +8,8 @@ type Pipeline = AutoroutingPipelineSolver9_PreloadedTraceGraph
 type HighDensitySolver = NonNullable<Pipeline["highDensityRouteSolver"]>
 type B01Solver = NonNullable<HighDensitySolver["activeB01Solver"]>
 
+const DDR_REGION_POINT = { x: 15, y: 2 }
+
 export function getOrangeCrabClearanceStageGraphics(): GraphicsObject {
   const input: SimpleRouteJson = JSON.parse(
     gunzipSync(
@@ -27,7 +29,14 @@ export function getOrangeCrabClearanceStageGraphics(): GraphicsObject {
   let b01: B01Solver | null = null
   while (!pipeline.solved && !pipeline.failed) {
     const hd: HighDensitySolver | undefined = pipeline.highDensityRouteSolver
-    if (hd?.activeNode?.capacityMeshNodeId === "topology_merge_7827") {
+    const node = hd?.activeNode
+    // Find the DDR region by board position: fixed copper may cut the mesh
+    // there into pieces with their own names.
+    if (
+      node &&
+      Math.abs(node.center.x - DDR_REGION_POINT.x) < node.width / 2 &&
+      Math.abs(node.center.y - DDR_REGION_POINT.y) < node.height / 2
+    ) {
       b01 = hd.activeB01Solver
     }
     pipeline.step()
@@ -35,7 +44,5 @@ export function getOrangeCrabClearanceStageGraphics(): GraphicsObject {
     // child so its native view is captured before regional fallback runs.
     if (b01 && (b01.solved || b01.failed)) return b01.visualize()
   }
-  throw new Error(
-    "OrangeCrab pipeline did not reach B01 region topology_merge_7827",
-  )
+  throw new Error("OrangeCrab pipeline did not reach the DDR B01 region")
 }

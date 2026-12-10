@@ -165,6 +165,7 @@ export class Pipeline9NetworkedHighDensitySolver extends Pipeline9HighDensitySol
       obstacleMargin: this.obstacleMargin,
       traceWidth: this.traceWidth,
       viaDiameter: this.viaDiameter,
+      tryDirectRoutes: this.hasImmutableCopper,
     })
     return {
       solvePolicy: PIPELINE9_NETWORKED_SOLVE_POLICY,
@@ -184,6 +185,7 @@ export class Pipeline9NetworkedHighDensitySolver extends Pipeline9HighDensitySol
       regionalObstacles: regionalInput.obstacles,
       layerCount: this.layerCount,
       nodePf: this.nodePfById.get(node.capacityMeshNodeId) ?? null,
+      tryDirectRoutes: this.hasImmutableCopper,
     }
   }
 

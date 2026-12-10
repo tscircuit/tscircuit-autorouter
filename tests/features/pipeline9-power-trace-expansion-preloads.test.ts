@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import type { PowerTraceExpanderOptions } from "@tscircuit/power-trace-expander"
 import { AutoroutingPipelineSolver9_PreloadedTraceGraph } from "lib/autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/AutoroutingPipelineSolver9_PreloadedTraceGraph"
 import { PowerTraceExpansionSolver } from "lib/autorouter-pipelines/AutoroutingPipeline7_MultiGraph/PowerTraceExpansionSolver"
+import { ViaInPadTerminalSolver } from "lib/autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/ViaInPadTerminalSolver"
 import type { Pipeline7PowerTraceExpansionInput } from "lib/autorouter-pipelines/AutoroutingPipeline7_MultiGraph/prepare-pipeline7-power-trace-expansion-input"
 import type {
   SimpleRouteJson,
@@ -103,6 +104,13 @@ test("Pipeline9 power expansion uses current preloads without disabling its stag
   expansionSolver.solve()
   expect(expansionSolver.failed).toBeFalse()
   solver.powerTraceExpansionSolver = expansionSolver
+  // The pipeline's first stage; this board drills no via-in-pad terminal.
+  const viaInPadTerminalSolver = new ViaInPadTerminalSolver({
+    srj,
+    landViaInPadTerminals: false,
+  })
+  viaInPadTerminalSolver.solve()
+  solver.viaInPadTerminalSolver = viaInPadTerminalSolver
   solver.solved = true
 
   const simplifiedOutput = solver.getOutputSimplifiedPcbTraces()

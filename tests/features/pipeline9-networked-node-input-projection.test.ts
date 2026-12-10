@@ -99,6 +99,7 @@ test("Pipeline9 projects ordinary node inputs without changing the HTTP solve", 
     obstacleMargin: 0.15,
     traceWidth: 0.15,
     viaDiameter: 0.3,
+    tryDirectRoutes: false,
   })
 
   expect(projection.obstacles.map((obstacle) => obstacle.center)).toEqual([
@@ -143,6 +144,7 @@ test("Pipeline9 projects ordinary node inputs without changing the HTTP solve", 
     obstacleMargin: 0.15,
     effort: 1,
     nodePfById: { cmn_projected: 0.1 },
+    tryDirectRoutes: false,
   })
   fullInputSolver.solve()
   const projectedInput = {
@@ -159,6 +161,7 @@ test("Pipeline9 projects ordinary node inputs without changing the HTTP solve", 
     regionalObstacles: [],
     layerCount: 2,
     nodePf: 0.1,
+    tryDirectRoutes: false,
   } as const
   const server = new ExampleHdCache2Server()
   let projectedResult: Record<string, unknown>

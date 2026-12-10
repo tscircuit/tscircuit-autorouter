@@ -17,6 +17,13 @@ type PortfolioSingleIntraNodeSolverParams = ConstructorParameters<
 
 export const DEFAULT_MAX_GROWTH_ATTEMPTS = 3
 
+/**
+ * A search that keeps its physical geometry refines its grid once, at 2x.
+ * Every later attempt searches that same grid again inside wider bounds,
+ * which only helps a node that is short of room.
+ */
+const ROOMY_PRESERVED_GEOMETRY_MAX_GROWTH_ATTEMPTS = 1
+
 export type GrowShrinkHighDensityIntraNodeSolverParams =
   PortfolioSingleIntraNodeSolverParams & {
     maxGrowthAttempts?: number
@@ -187,9 +194,22 @@ export class GrowShrinkHighDensityIntraNodeSolver extends BaseSolver {
       growthAttemptsToFitVia,
       growthAttemptsToFitPorts,
     )
+    // A node is not short of room when every connection could place a via
+    // side by side across its narrow side.
+    const viaPitch =
+      (params.viaDiameter ?? 0.3) + (params.obstacleMargin ?? 0.15)
+    const connectionCount = new Set(ports.map((port) => port.connectionName))
+      .size
+    let defaultMaxGrowthAttempts = DEFAULT_MAX_GROWTH_ATTEMPTS
+    if (
+      this.preservePhysicalGeometry &&
+      connectionCount * viaPitch <= minNodeDimension
+    ) {
+      defaultMaxGrowthAttempts = ROOMY_PRESERVED_GEOMETRY_MAX_GROWTH_ATTEMPTS
+    }
     this.maxGrowthAttempts =
       params.maxGrowthAttempts ??
-      DEFAULT_MAX_GROWTH_ATTEMPTS + growthAttemptsToFitGeometry
+      defaultMaxGrowthAttempts + growthAttemptsToFitGeometry
     // Preserve the existing attempt order; only extend the upper search bound.
     this.minimumGrowthAttempts = Math.min(
       params.maxGrowthAttempts ??
