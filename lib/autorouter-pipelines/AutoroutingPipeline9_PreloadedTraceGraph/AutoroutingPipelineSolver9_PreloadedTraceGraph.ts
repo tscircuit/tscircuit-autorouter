@@ -15,6 +15,7 @@ import type { ComponentDetectionSolver } from "lib/solvers/ComponentDetectionSol
 import type { MultiTargetNecessaryCrampedPortPointSolver } from "lib/solvers/NecessaryCrampedPortPointSolver/MultiTargetNecessaryCrampedPortPointSolver"
 import type { NodeDimensionSubdivisionSolver } from "lib/solvers/NodeDimensionSubdivisionSolver/NodeDimensionSubdivisionSolver"
 import type { ViaInPadRingSolver } from "./ViaInPadRingSolver"
+import type { PortPointPlanSeed } from "lib/solvers/PortPointPathingSolver/tinyhypergraph/PortPointPlanSeed"
 import { TinyHypergraphPortPointPathingSolver } from "lib/solvers/PortPointPathingSolver/tinyhypergraph/TinyHypergraphPortPointPathingSolver"
 import type { MultiGraphTopologyPlannerSolver } from "lib/solvers/TopologyPlanningSolver/MultiGraphTopologyPlannerSolver"
 import type { TopologyMergingSolver } from "lib/solvers/TopologyMergingSolver/TopologyMergingSolver"
@@ -174,6 +175,8 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   /** Single-layer nodes that immutable copper closes to every other net. */
   nodeIdsBlockedByFixedCopper: ReadonlySet<CapacityMeshNodeId> = new Set()
   private singleViaNodePassCount = 0
+  /** The last plan, which seeds the next one. */
+  portPointPlanSeed?: PortPointPlanSeed
   /** Re-plans around nodes that detailed routing proved impassable. */
   readonly failedNodeReplans: FailedNodeReplan[] = []
   private hasRefinedFixedWireViaSites = false
@@ -427,6 +430,8 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
       srj: this.srjWithPointPairs!,
     })
     for (const gap of conflictingGaps) this.excludedGaps.add(gap)
+    // The next plan keeps every route of this one that still fits.
+    this.portPointPlanSeed = this.portPointPathingSolver!.getPlanSeed()
     if (checkViaSites && this.refineFixedWireViaSites(nodesWithPortPoints)) {
       this.currentPipelineStepIndex = this.pipelineDef.findIndex(
         (step) => step.solverName === "edgeSolver",

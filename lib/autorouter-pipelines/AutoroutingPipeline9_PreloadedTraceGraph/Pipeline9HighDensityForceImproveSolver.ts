@@ -100,8 +100,19 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
     candidateRoutes: HighDensityRoute[],
   ): boolean {
     if (!this.hasImmutableCopper) return false
-    const originalDeficits = this.getJunctionViaPadDeficits(originalRoutes)
-    const candidateDeficits = this.getJunctionViaPadDeficits(candidateRoutes)
+    // The move can pull the routes of a shared via apart, so which vias are
+    // shared is read from the routes before the move.
+    const junctionPoints = getPipeline9JunctionViaPoints(originalRoutes)
+    const originalDeficits = this.getJunctionViaPadDeficits(
+      originalRoutes,
+      originalRoutes,
+      junctionPoints,
+    )
+    const candidateDeficits = this.getJunctionViaPadDeficits(
+      originalRoutes,
+      candidateRoutes,
+      junctionPoints,
+    )
     return candidateDeficits.some(
       (deficit, index) =>
         deficit > 1e-9 && (originalDeficits[index] ?? 0) <= 1e-9,
@@ -109,22 +120,32 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
   }
 
   /**
-   * The pad clearance deficit of each layer change in the routes, in route
-   * order; zero where fewer than two routes change layer at that point.
+   * The pad clearance deficit of each layer change in the moved routes, in
+   * route order; zero where the layer change was not a shared via before
+   * the move.
    */
-  private getJunctionViaPadDeficits(routes: HighDensityRoute[]): number[] {
-    const junctionPoints = getPipeline9JunctionViaPoints(routes)
-    return routes.flatMap((route) =>
-      route.route.flatMap((start, pointIndex) => {
-        const end = route.route[pointIndex + 1]
-        if (!end || start.z === end.z) return []
+  private getJunctionViaPadDeficits(
+    originalRoutes: HighDensityRoute[],
+    movedRoutes: HighDensityRoute[],
+    junctionPoints: { x: number; y: number }[],
+  ): number[] {
+    return originalRoutes.flatMap((originalRoute, routeIndex) =>
+      originalRoute.route.flatMap((originalStart, pointIndex) => {
+        const originalEnd = originalRoute.route[pointIndex + 1]
+        if (!originalEnd || originalStart.z === originalEnd.z) return []
         const isJunction = junctionPoints.some(
           (point) =>
-            Math.abs(point.x - start.x) < 1e-6 &&
-            Math.abs(point.y - start.y) < 1e-6,
+            Math.abs(point.x - originalStart.x) < 1e-6 &&
+            Math.abs(point.y - originalStart.y) < 1e-6,
         )
         if (!isJunction) return [0]
-        return [this.getPadClearanceDeficit({ ...route, route: [start, end] })]
+        const movedRoute = movedRoutes[routeIndex]
+        const start = movedRoute?.route[pointIndex]
+        const end = movedRoute?.route[pointIndex + 1]
+        if (!movedRoute || !start || !end || start.z === end.z) return [0]
+        return [
+          this.getPadClearanceDeficit({ ...movedRoute, route: [start, end] }),
+        ]
       }),
     )
   }
