@@ -4,8 +4,8 @@ import { evaluateRelaxedDrc } from "lib/testing/evaluate-relaxed-drc"
 import { getBugReportSnapshotSvg } from "lib/testing/getBugReportSnapshotSvg"
 import type { SimpleRouteJson } from "lib/types"
 
-// The same handoff as h616-eight-layer-ddr-handoff, before Core added a via
-// land for each via-in-pad terminal: the router gets only `allowViaInPad`.
+// The last routing phase of the H616 eight-layer board with no via land drawn
+// for its via-in-pad terminals: the router gets only `allowViaInPad`.
 test("routes H616 signals and power through via-in-pad terminals the router lands itself", async (): Promise<void> => {
   const fixtureUrl = new URL(
     "../fixtures/assets/h616-eight-layer-ddr-handoff-without-via-lands.srj.json.gz",
