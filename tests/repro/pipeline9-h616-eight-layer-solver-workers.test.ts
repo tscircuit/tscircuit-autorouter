@@ -6,8 +6,9 @@ import type { SimpleRouteJson } from "lib/types"
 import { createPipeline9TestRuntime } from "../fixtures/createPipeline9TestRuntime"
 
 // The last routing phase of the H616 eight-layer board, solved with workers.
-// Each port-point plan is accepted at its improvement budget as it is inline
-// (pipeline9-h616-eight-layer-replan-keeps-plan), so the phase routes.
+// Two single-via cells are taken while it routes, so the plan is made again
+// twice. Each new plan starts from the one before it, and each is accepted at
+// its improvement budget as it is inline, so the phase routes.
 test("routes the H616 handoff when it is solved with workers", async (): Promise<void> => {
   const fixtureUrl = new URL(
     "../fixtures/assets/h616-eight-layer-ddr-handoff-after-replans.srj.json.gz",
@@ -37,6 +38,7 @@ test("routes the H616 handoff when it is solved with workers", async (): Promise
   }
   expect(solver.error).toBeNull()
   expect(solver.solved).toBeTrue()
+  expect(solver.portPointPathingSolver!.seededRouteCount).toBeGreaterThan(0)
 
   const connections = [...preloadedConnections, ...inputSrj.connections]
   const routedTraces = solver.getOutputSimplifiedPcbTraces()
