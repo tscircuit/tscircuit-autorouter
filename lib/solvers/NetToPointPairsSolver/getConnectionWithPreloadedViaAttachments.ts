@@ -52,8 +52,8 @@ export function getConnectionWithPreloadedViaAttachments({
               : { from_layer: "top", to_layer: "bottom" },
             inputSrj.layerCount,
           )
-          const layer = otherLayers.find(
-            (layer): boolean => viaLayers.includes(layer),
+          const layer = otherLayers.find((layer): boolean =>
+            viaLayers.includes(layer),
           )
           if (layer === undefined) continue
           const distance = Math.hypot(via.x - other.x, via.y - other.y)
