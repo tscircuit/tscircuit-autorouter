@@ -22,6 +22,8 @@ export function getConnectionWithPreloadedViaAttachments({
     connection.__rootConnectionNames?.[0] ?? connection.name
   const pointsToConnect = connection.pointsToConnect.map(
     (point, index): ConnectionPoint => {
+      // A declared breakout exit must stay the endpoint of its saved route.
+      if (!point.pcb_port_id) return point
       const other = connection.pointsToConnect[1 - index]!
       const otherLayers = getConnectionPointLayers(other)
       let closest = point
@@ -46,12 +48,14 @@ export function getConnectionWithPreloadedViaAttachments({
         for (const [viaIndex, via] of trace.route.entries()) {
           if (via.route_type !== "via") continue
           // Signal entry and exit layers do not limit a through-hole barrel.
-          const viaLayers = getViaLayers(
-            inputSrj.allowBlindAndBuriedVias
-              ? via
-              : { from_layer: "top", to_layer: "bottom" },
-            inputSrj.layerCount,
-          )
+          const viaLayers =
+            via.layers ??
+            getViaLayers(
+              inputSrj.allowBlindAndBuriedVias
+                ? via
+                : { from_layer: "top", to_layer: "bottom" },
+              inputSrj.layerCount,
+            )
           const layer = otherLayers.find((layer): boolean =>
             viaLayers.includes(layer),
           )

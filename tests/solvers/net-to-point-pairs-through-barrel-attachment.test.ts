@@ -13,8 +13,8 @@ test("branches reuse the drilled span of a through via in either direction", ():
       {
         name: "clock",
         pointsToConnect: [
-          { x: 0, y: 0, layer: "top", pointId: "a" },
-          { x: 0.1, y: 0, layer: "bottom", pointId: "b" },
+          { x: 0, y: 0, layer: "top", pointId: "a", pcb_port_id: "a" },
+          { x: 0.1, y: 0, layer: "bottom", pointId: "b", pcb_port_id: "b" },
         ],
       },
     ],
@@ -40,10 +40,22 @@ test("branches reuse the drilled span of a through via in either direction", ():
       },
     ],
   }
-  for (const allowBlindAndBuriedVias of [false, true]) {
+  const cases = [
+    { allowBlindAndBuriedVias: false, layers: undefined, canAttach: true },
+    { allowBlindAndBuriedVias: true, layers: undefined, canAttach: false },
+    {
+      allowBlindAndBuriedVias: false,
+      layers: ["top", "inner1"],
+      canAttach: false,
+    },
+  ]
+  for (const item of cases) {
     for (const reversed of [false, true]) {
       const request = structuredClone(input)
-      request.allowBlindAndBuriedVias = allowBlindAndBuriedVias
+      request.allowBlindAndBuriedVias = item.allowBlindAndBuriedVias
+      const via = request.traces![0]!.route[2]!
+      if (via.route_type !== "via") throw Error("Expected the saved via")
+      via.layers = item.layers
       if (reversed) request.connections[0]!.pointsToConnect.reverse()
       const original = structuredClone(request)
       const solver = new NetToPointPairsSolver(
@@ -56,7 +68,7 @@ test("branches reuse the drilled span of a through via in either direction", ():
       const attachment = output.connections[0]!.pointsToConnect.find(
         (point): boolean => point.pointId !== "b",
       )
-      if (allowBlindAndBuriedVias) {
+      if (!item.canAttach) {
         expect(attachment).toEqual(input.connections[0]!.pointsToConnect[0])
       } else {
         expect(attachment).toEqual({

@@ -47,6 +47,21 @@ test("automatic branches reuse connected vias without changing fixed copper", ()
     {
       input: {
         ...input,
+        connections: [
+          {
+            ...input.connections[0]!,
+            pointsToConnect: [
+              { x: 0, y: 2, layer: "bottom", pointId: "exit" },
+              input.connections[0]!.pointsToConnect[1]!,
+            ],
+          },
+        ],
+      },
+      attached: false,
+    },
+    {
+      input: {
+        ...input,
         traces: [{ ...input.traces![0]!, isFixed: false }],
       },
       attached: false,
