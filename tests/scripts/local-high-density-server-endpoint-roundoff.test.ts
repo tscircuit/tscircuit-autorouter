@@ -125,6 +125,7 @@ test("local helper restores roundoff-only terminal identities before cold and ho
         regionalObstacles: [],
         layerCount: fixture.layerCount,
         nodePf: null,
+        tryDirectRoutes: false,
       }
       getGlobalInMemoryCache().clearCache()
       const raw = solvePipeline9NetworkedHighDensityNode(input)

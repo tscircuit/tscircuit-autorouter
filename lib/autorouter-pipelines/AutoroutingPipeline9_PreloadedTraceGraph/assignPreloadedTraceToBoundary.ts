@@ -57,13 +57,21 @@ function getFixedTracePortPoint({
   primitive,
   z,
 }: BoundaryCrossing): SegmentPortPoint | undefined {
-  const crossing = getSegmentIntersection(
-    primitive.start,
-    primitive.end,
-    segment.start,
-    segment.end,
-  )
-  // A collinear trace has no unique crossing along the shared edge.
+  // A trace running along the shared edge crosses it where it turns off the
+  // edge: at its own end on the edge. Only a trace covering the whole edge
+  // has no unique crossing.
+  const crossing =
+    getSegmentIntersection(
+      primitive.start,
+      primitive.end,
+      segment.start,
+      segment.end,
+    ) ??
+    [primitive.start, primitive.end].find(
+      (end) =>
+        pointToSegmentDistance(end, segment.start, segment.end) <=
+        PRELOADED_TRACE_TOLERANCE,
+    )
   if (!crossing) return getClosestPortPoint({ segment, primitive, z })
 
   const existing = segment.portPoints.find(

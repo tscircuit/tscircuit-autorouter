@@ -66,6 +66,7 @@ test("Pipeline9 regional obstacle projection matches the full board fallback sol
     obstacleMargin: 0.15,
     traceWidth: 0.15,
     viaDiameter: 0.3,
+    tryDirectRoutes: false,
   })
   const ordinaryFromRegionalProjection =
     projectPipeline9OrdinaryHighDensityInput({
@@ -76,6 +77,7 @@ test("Pipeline9 regional obstacle projection matches the full board fallback sol
       obstacleMargin: 0.15,
       traceWidth: 0.15,
       viaDiameter: 0.3,
+      tryDirectRoutes: false,
     })
   const normalizedNode = {
     ...normalizePipeline9NodeRootConnectionNames(node, connMap),

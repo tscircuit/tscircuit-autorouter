@@ -1,5 +1,12 @@
 import { getDifferentialPairsForPostProcessing } from "lib/utils/getDifferentialPairsForPostProcessing"
 import { Pipeline9EffortCleanupSolver } from "./Pipeline9EffortCleanupSolver"
+import {
+  Pipeline9ExactRerouteSolver,
+  type Pipeline9ExactRerouteSolverParams,
+} from "./Pipeline9ExactRerouteSolver"
+import { getRepairCenter } from "./applyPipeline9RegionalB01Repairs"
+import { getViaToPadClearance } from "lib/utils/getViaToPadClearance"
+import { RELAXED_DRC_OPTIONS } from "lib/utils/drcPresets"
 import { createPipeline9AutoroutingDrcEvaluator } from "./createPipeline9AutoroutingDrcEvaluator"
 import {
   GlobalDrcForceImproveSolver,
@@ -44,6 +51,64 @@ function getCleanupTraces(
     }),
     pipeline.originalSrj.traces ?? [],
   )
+}
+
+/**
+ * Input of the exact reroute stage for the routes of the stage before it.
+ * The stage only runs on a board with fixed traces; otherwise it gets just
+ * the routes, which it passes on unchanged.
+ */
+function getPipeline9ExactRerouteParams(
+  pipeline: AutoroutingPipelineSolver9_PreloadedTraceGraph,
+  hdRoutes: HighDensityRoute[],
+): Pipeline9ExactRerouteSolverParams {
+  if (!pipeline.hasImmutableCopper) {
+    return {
+      isEnabled: false,
+      hdRoutes: canonicalizePipeline9HdRoutes(hdRoutes),
+    }
+  }
+  const preloadedTraces = pipeline.getUpdatedPreloadedTraces()
+  const traceClearance =
+    pipeline.originalSrj.minTraceToPadEdgeClearance ??
+    pipeline.originalSrj.defaultObstacleMargin ??
+    RELAXED_DRC_OPTIONS.traceClearance
+  const viaHoleClearance =
+    pipeline.originalSrj.minViaHoleEdgeToViaHoleEdgeClearance ??
+    RELAXED_DRC_OPTIONS.viaClearance
+  const evaluateDrc = createPipeline9AutoroutingDrcEvaluator({
+    inputSrj: { ...pipeline.originalSrj, traces: preloadedTraces },
+    srjWithPointPairs: pipeline.srjWithPointPairs!,
+    includeBoardClearance: true,
+    drcOptions: { traceClearance, viaClearance: viaHoleClearance },
+  })
+  return {
+    isEnabled: true,
+    hdRoutes: canonicalizePipeline9HdRoutes(hdRoutes),
+    fixedHdRoutes: preloadedTraces.flatMap((trace, index) =>
+      convertPreloadedTraceToHdRoutes(
+        trace,
+        index,
+        pipeline.srj.layerCount,
+        pipeline.viaDiameter,
+        pipeline.connMap,
+      ),
+    ),
+    obstacles: pipeline.srj.obstacles,
+    connMap: pipeline.connMap,
+    layerCount: pipeline.srj.layerCount,
+    allowBlindAndBuriedVias: pipeline.srj.allowBlindAndBuriedVias === true,
+    bounds: pipeline.srj.bounds,
+    boardEdgeClearance: pipeline.srj.minBoardEdgeClearance ?? 0,
+    traceClearance,
+    viaToPadClearance:
+      getViaToPadClearance(pipeline.originalSrj) ?? traceClearance,
+    sameNetViaSpacing: pipeline.viaHoleDiameter + viaHoleClearance,
+    getDrcErrorCenters: (routes) =>
+      evaluateDrc(getCleanupTraces(routes, pipeline)).errorsWithCenters.map(
+        (error) => getRepairCenter(error, pipeline.srj),
+      ),
+  }
 }
 
 export const pipeline9PostProcessingSteps = [
@@ -108,6 +173,16 @@ export const pipeline9PostProcessingSteps = [
     },
   }),
   definePipeline9Step({
+    solverName: "exactRerouteSolver",
+    solverClass: Pipeline9ExactRerouteSolver,
+    getConstructorParams: (pipeline) => [
+      getPipeline9ExactRerouteParams(
+        pipeline,
+        pipeline.pipeline9JointDrcRepairSolver!.getOutput(),
+      ),
+    ],
+  }),
+  definePipeline9Step({
     solverName: "effortCleanupSolver",
     solverClass: Pipeline9EffortCleanupSolver,
     getConstructorParams: (pipeline) => {
@@ -123,7 +198,7 @@ export const pipeline9PostProcessingSteps = [
       )
       const inputSrj = { ...pipeline.originalSrj, traces: preloadedTraces }
       const hdRoutes = canonicalizePipeline9HdRoutes(
-        pipeline.pipeline9JointDrcRepairSolver!.getOutput(),
+        pipeline.exactRerouteSolver!.getOutput(),
       )
       const evaluateCleanupDrc = createPipeline9AutoroutingDrcEvaluator({
         inputSrj,

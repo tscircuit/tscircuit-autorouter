@@ -20,6 +20,7 @@ test("priority policy activates in ordinary local Pipeline9 while the shared net
     nodePfById: {},
     obstacles: [],
     layerCount: 2,
+    tryDirectRoutes: false,
   }
   const sharedDefault = createPipeline9RegularNodeSolver(input)
   expect(sharedDefault.priorityDagOptions.priorityDagSearch).toBe(false)

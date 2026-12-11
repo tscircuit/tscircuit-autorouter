@@ -59,6 +59,7 @@ import {
   type Pipeline9PreloadRepairTraceIds,
 } from "./pipeline9JointDrcRepairUtils"
 import { preparePipeline9DrcRoutedTracesWithMetadata } from "./preparePipeline9DrcRoutedTraces"
+import { rejoinPipeline9SharedVias } from "./rejoinPipeline9SharedVias"
 
 // Finish Circuit JSON repairs before targeting projected earlier copper.
 // The reference score can be zero only when both groups are clear.
@@ -265,7 +266,11 @@ const combinePreloadedTraceSectionGroup = ({
       continue
     }
     const previousEnd = route.at(-1)!
+    // A via's two points share its exact centre; a wire end only matches it
+    // within rounding, so the joint point takes the via's coordinates.
+    const isVia = section.route[0]?.z !== section.route.at(-1)?.z
     if (section.route[0] && pointsAreEqual(previousEnd, section.route[0])) {
+      if (isVia) route[route.length - 1] = section.route[0]
       route.push(...section.route.slice(1))
       continue
     }
@@ -273,6 +278,7 @@ const combinePreloadedTraceSectionGroup = ({
       section.route.at(-1) &&
       pointsAreEqual(previousEnd, section.route.at(-1)!)
     ) {
+      if (isVia) route[route.length - 1] = section.route.at(-1)!
       route.push(...section.route.slice(0, -1).reverse())
       continue
     }
@@ -714,8 +720,21 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
         }
         this.clearanceProjectionSolver = new Pipeline9ClearanceProjectionSolver(
           {
-            originalSrj: this.params.originalSrj,
+            originalSrj: {
+              ...this.params.originalSrj,
+              connections: [
+                ...this.params.originalSrj.connections,
+                ...this.params.newConnections,
+                ...this.movablePreloadedSections.map((section) =>
+                  createSyntheticConnection(section, this.params.layerCount),
+                ),
+              ],
+            },
             routes: this.exactRepairParams.hdRoutes,
+            fixedHdRoutes: this.fixedPreloadedObstacleRoutes,
+            allowPartialRepair: this.fixedPreloadedObstacleRoutes.some(
+              (route) => route.isFixed === true,
+            ),
             drcEvaluator: this.cachedReferenceDrcEvaluator!,
           },
         )
@@ -907,7 +926,15 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
     const viaHoleClearance =
       params.originalSrj.minViaHoleEdgeToViaHoleEdgeClearance ??
       RELAXED_DRC_OPTIONS.viaClearance
+    const hasNativePreloadedTraces =
+      params.updatedPreloadedTraces.length > 0 ||
+      (params.originalSrj.traces?.length ?? 0) > 0
+    const hasFixedPreloadedTraces = params.updatedPreloadedTraces.some(
+      (trace) => trace.isFixed === true,
+    )
+    const clearanceTolerance = hasFixedPreloadedTraces ? 1e-8 : undefined
     const evaluateInitialDrc = createPipeline9AutoroutingDrcEvaluator({
+      clearanceTolerance,
       includeBoardClearance: true,
       inputSrj: params.originalSrj,
       srjWithPointPairs: params.srjWithPointPairs,
@@ -969,9 +996,6 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
     }
     // Preserve the initial Circuit JSON repair order. An obstacle-only
     // handoff's incomplete result continues with fixed copper in its score.
-    const hasNativePreloadedTraces =
-      params.updatedPreloadedTraces.length > 0 ||
-      (params.originalSrj.traces?.length ?? 0) > 0
     currentDrc.errors = prioritizeCircuitJsonDrcErrors(currentDrc.errors)
     currentDrc.errorsWithCenters = prioritizeCircuitJsonDrcErrors(
       currentDrc.errorsWithCenters,
@@ -1471,8 +1495,10 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       route: getConnectivityMapFromSimpleRouteJson(params.srjWithPointPairs),
     }
     const evaluateCandidateDrc = createPipeline9AutoroutingDrcEvaluator({
+      clearanceTolerance,
       includeBoardClearance: true,
       includeBoardClearanceMeasurements: true,
+      includeMissingConnectionPorts: true,
       connectivityMaps,
       inputSrj: params.originalSrj,
       srjWithPointPairs: params.srjWithPointPairs,
@@ -1792,10 +1818,10 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
     ) {
       this.pipelineDef.splice(1, 1)
     }
-    // Resolve hole clearance before detour repair, without moving preloaded copper.
     if (
-      params.updatedPreloadedTraces.length > 0 ||
-      !params.obstacles.some((obstacle) => obstacle.isNonPlatedHole)
+      !hasFixedPreloadedTraces &&
+      (params.updatedPreloadedTraces.length > 0 ||
+        !params.obstacles.some((obstacle) => obstacle.isNonPlatedHole))
     ) {
       this.currentPipelineStepIndex = 1
     }
@@ -2037,6 +2063,21 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       throw new Error("Pipeline9 post-exact repair requires the exact solver")
     }
     let exactOutput = this.exactRepairSolver.getOutput()
+    // The exact repair moves each route by itself and can pull a via that
+    // branches of one net share apart into overlapping vias.
+    const rejoinedOutput = rejoinPipeline9SharedVias(
+      this.exactRepairSolver.inputHdRoutes,
+      exactOutput,
+    )
+    if (
+      rejoinedOutput.some((route, index) => route !== exactOutput[index]) &&
+      getPipeline9DrcErrors(this.cachedReferenceDrcEvaluator!, rejoinedOutput)
+        .length <=
+        getPipeline9DrcErrors(this.cachedReferenceDrcEvaluator!, exactOutput)
+          .length
+    ) {
+      exactOutput = rejoinedOutput
+    }
     const exactIndexedDrcIssueCountStat =
       this.exactRepairSolver.stats.finalDrcIssueCount
     const exactIndexedDrcIssueCount =
