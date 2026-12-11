@@ -1776,11 +1776,20 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
         this.iterations < stopAtIteration
       ) {
         const phase = this.tinyPipelineSolver.activeSubSolver
-        if (runtime && phase instanceof PreparedPortPointRoutingSolver) {
+        const lastUnattendedIteration = this.solveGraphImprovementIterations - 1
+        if (
+          runtime &&
+          phase instanceof PreparedPortPointRoutingSolver &&
+          phase.iterations < lastUnattendedIteration
+        ) {
           const previousIterations = phase.iterations
           await phase.solveAsync(
             runtime,
-            previousIterations + Math.max(0, stopAtIteration - this.iterations),
+            Math.min(
+              lastUnattendedIteration,
+              previousIterations +
+                Math.max(0, stopAtIteration - this.iterations),
+            ),
           )
           const terminal = phase.solved || phase.failed
           const consumed = Math.max(

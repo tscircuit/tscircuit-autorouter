@@ -3,10 +3,15 @@ import { AutoroutingPipelineSolver9_PreloadedTraceGraph } from "lib/autorouter-p
 import { evaluateRelaxedDrc } from "lib/testing/evaluate-relaxed-drc"
 import { getBugReportSnapshotSvg } from "lib/testing/getBugReportSnapshotSvg"
 import type { SimpleRouteJson } from "lib/types"
+import { createPipeline9TestRuntime } from "../fixtures/createPipeline9TestRuntime"
 
-test("routes H616 signals and power beside eight layers of completed DDR copper", async (): Promise<void> => {
+// The last routing phase of the H616 eight-layer board, solved with workers.
+// Two single-via cells are taken while it routes, so the plan is made again
+// twice. Each new plan starts from the one before it, and each is accepted at
+// its improvement budget as it is inline, so the phase routes.
+test("routes the H616 handoff when it is solved with workers", async (): Promise<void> => {
   const fixtureUrl = new URL(
-    "../fixtures/assets/h616-eight-layer-ddr-handoff.srj.json.gz",
+    "../fixtures/assets/h616-eight-layer-ddr-handoff-after-replans.srj.json.gz",
     import.meta.url,
   )
   const { inputSrj, preloadedConnections } = JSON.parse(
@@ -25,9 +30,15 @@ test("routes H616 signals and power beside eight layers of completed DDR copper"
     structuredClone(inputSrj),
     { cacheProvider: null },
   )
-  solver.solve()
+  const runtime = createPipeline9TestRuntime(4)
+  try {
+    await solver.solveAsync(runtime)
+  } finally {
+    await runtime.dispose()
+  }
   expect(solver.error).toBeNull()
   expect(solver.solved).toBeTrue()
+  expect(solver.portPointPathingSolver!.seededRouteCount).toBeGreaterThan(0)
 
   const connections = [...preloadedConnections, ...inputSrj.connections]
   const routedTraces = solver.getOutputSimplifiedPcbTraces()
@@ -40,7 +51,6 @@ test("routes H616 signals and power beside eight layers of completed DDR copper"
     new Set(connections.map((connection) => connection.name)),
   )
 
-  // The board's own clearances, checked against the earlier copper as well.
   const snapshotInput = {
     inputSrj: { ...inputSrj, connections },
     srjWithPointPairs: {
@@ -56,20 +66,11 @@ test("routes H616 signals and power beside eight layers of completed DDR copper"
       viaToPadClearance: inputSrj.minViaEdgeToPadEdgeClearance,
     },
   }
-  // The router drills the via-in-pad lands it adds. Core drills the lands it
-  // drew itself after routing, so each trace that ends on Core's land of a
-  // pad on another layer reads as an open connection until then.
-  expect(
-    evaluateRelaxedDrc(snapshotInput).errors.map((error) => error.message),
-  ).toEqual([
-    "Trace [unnamed trace] is missing a connection to SMD pad unnamed port",
-    "Trace [unnamed trace] is missing a connection to SMD pad unnamed port",
-    "Trace [unnamed trace] is missing a connection to SMD pad unnamed port",
-  ])
+  expect(evaluateRelaxedDrc(snapshotInput).errors).toEqual([])
   const svg = getBugReportSnapshotSvg(snapshotInput, {
     showErrorLocations: true,
   })
-  const caption = `<text x="320" y="622" text-anchor="middle" font-family="Arial, sans-serif" font-size="20" font-weight="600" fill="#172554" stroke="white" stroke-width="4" paint-order="stroke">H616 eight-layer DDR · ${routedNames.size}/${connections.length} nets connected</text>`
+  const caption = `<text x="320" y="622" text-anchor="middle" font-family="Arial, sans-serif" font-size="20" font-weight="600" fill="#172554" stroke="white" stroke-width="4" paint-order="stroke">H616 eight-layer DDR with solver workers · ${routedNames.size}/${connections.length} nets connected</text>`
   await expect(svg.replace("</svg>", `${caption}</svg>`)).toMatchSvgSnapshot(
     import.meta.path,
   )
