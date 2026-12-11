@@ -33,8 +33,6 @@ import {
   getSrjWithMaterializedPreloadedTraces,
 } from "./pipeline9PreloadedTraceUpdates"
 
-const BOARD_EDGE_EXPANSION_PRECISION_MARGIN = 1e-6
-
 function getCleanupTraces(
   routes: HighDensityRoute[],
   pipeline: AutoroutingPipelineSolver9_PreloadedTraceGraph,
@@ -222,8 +220,6 @@ export const pipeline9PostProcessingSteps = [
         {
           effort: pipeline.effort,
           viaRemovalPasses: repairAddedVias || recoverBoardRepairVias ? 2 : 1,
-          validateRefinedWidths:
-            jointRepair.stats.boardEdgeRepairAccepted === true,
           planarViaCleanup: recoverBoardRepairVias
             ? {
                 srj: {
@@ -351,23 +347,8 @@ export const pipeline9PostProcessingSteps = [
         expandedConnectionNames: onlyConnectionNames,
         resolveConnectedTraceAliases: true,
       })
-      const protectBoardClearance =
-        pipeline.pipeline9JointDrcRepairSolver?.stats
-          .boardEdgeRepairAccepted === true
       return [
-        {
-          ...input,
-          ...(protectBoardClearance && input.minBoardEdgeClearance !== undefined
-            ? {
-                boardOutline: input.outline,
-                // Keep tangent widths clear of the exact DRC threshold after
-                // the expander applies its tolerance to the outline distance.
-                minBoardEdgeClearance:
-                  input.minBoardEdgeClearance +
-                  BOARD_EDGE_EXPANSION_PRECISION_MARGIN,
-              }
-            : {}),
-        },
+        { ...input, boardOutline: input.outline },
         {
           allowNewVias: false,
           widenInPlaceAtSearchLimit: true,
