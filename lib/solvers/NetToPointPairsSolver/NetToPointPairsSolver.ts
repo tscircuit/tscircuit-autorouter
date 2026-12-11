@@ -10,6 +10,7 @@ import {
 import { seededRandom } from "lib/utils/cloneAndShuffleArray"
 import { BaseSolver } from "../BaseSolver"
 import { buildMinimumSpanningTree } from "./buildMinimumSpanningTree"
+import { getConnectionWithPreloadedViaAttachments } from "./getConnectionWithPreloadedViaAttachments"
 import { getInitiallyConnectedStateForConnection } from "./get-initially-connected-state-for-connection"
 import { mergeConnections } from "./mergeConnections"
 import { orderMstEdgesForStablePairNames } from "./orderMstEdgesForStablePairNames"
@@ -152,6 +153,12 @@ export class NetToPointPairsSolver extends BaseSolver {
     if (pathWidth !== undefined) {
       connection.nominalTraceWidth = pathWidth
       connection.width = pathWidth
+    }
+    if (!pathEdge) {
+      connection = getConnectionWithPreloadedViaAttachments({
+        connection,
+        inputSrj: this.ogSrj,
+      })
     }
     this.newConnections.push(connection)
   }
