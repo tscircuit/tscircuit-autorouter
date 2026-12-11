@@ -1,5 +1,5 @@
 import { getDifferentialPairsForPostProcessing } from "lib/utils/getDifferentialPairsForPostProcessing"
-import { hasOnlyUnchangedBoardEdgeFindings } from "./hasOnlyUnchangedBoardEdgeFindings"
+import { hasOnlyUnchangedClearanceFindings } from "./hasOnlyUnchangedClearanceFindings"
 import { Pipeline9EffortCleanupSolver } from "./Pipeline9EffortCleanupSolver"
 import {
   Pipeline9ExactRerouteSolver,
@@ -204,6 +204,7 @@ export const pipeline9PostProcessingSteps = [
         srjWithPointPairs: pipeline.srjWithPointPairs!,
         includeBoardClearance: true,
         includeBoardClearanceMeasurements: true,
+        includeClearanceParticipants: true,
         drcOptions: {
           traceClearance:
             pipeline.originalSrj.minTraceToPadEdgeClearance ??
@@ -288,7 +289,7 @@ export const pipeline9PostProcessingSteps = [
             const previous = evaluateCleanupDrc(
               getCleanupTraces(beforeWidthChange, pipeline),
             )
-            return hasOnlyUnchangedBoardEdgeFindings(previous, candidate)
+            return hasOnlyUnchangedClearanceFindings(previous, candidate)
           },
           refineTraceWidths: (routes: HighDensityRoute[]): HighDensityRoute[] =>
             pipeline.traceWidthSolver!.refineWidths({

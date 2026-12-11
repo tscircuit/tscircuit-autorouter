@@ -44,6 +44,7 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
   drcOptions = {},
   includeBoardClearance = false,
   includeBoardClearanceMeasurements = false,
+  includeClearanceParticipants = false,
   includeMissingConnectionPorts = false,
   clearanceTolerance,
   connectivityMaps,
@@ -53,6 +54,7 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
   drcOptions?: GetDrcErrorsOptions
   includeBoardClearance?: boolean
   includeBoardClearanceMeasurements?: boolean
+  includeClearanceParticipants?: boolean
   includeMissingConnectionPorts?: boolean
   clearanceTolerance?: number
   connectivityMaps?: CircuitJsonConnectivityMaps
@@ -80,6 +82,7 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
     staticCircuitJson,
     {
       clearanceTolerance,
+      includeClearanceParticipants,
       traceClearance:
         drcOptions.traceClearance ?? RELAXED_DRC_OPTIONS.traceClearance,
       holeClearance:
