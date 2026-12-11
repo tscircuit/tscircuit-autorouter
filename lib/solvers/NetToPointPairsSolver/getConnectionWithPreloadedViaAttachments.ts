@@ -33,9 +33,7 @@ export function getConnectionWithPreloadedViaAttachments({
     let closestDistance = Math.hypot(point.x - other.x, point.y - other.y)
     for (const trace of inputSrj.traces!) {
       if (!trace.isFixed) continue
-      if (
-        !connMap.areIdsConnected(trace.connection_name, rootConnectionName)
-      ) {
+      if (!connMap.areIdsConnected(trace.connection_name, rootConnectionName)) {
         continue
       }
       const touchesTerminal = [trace.route[0], trace.route.at(-1)].some(
