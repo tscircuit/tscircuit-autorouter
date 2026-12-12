@@ -214,14 +214,30 @@ export const pipeline9PostProcessingSteps = [
             pipeline.originalSrj.minViaHoleEdgeToViaHoleEdgeClearance ?? 0.1,
         },
       })
+      const jointRepair = pipeline.pipeline9JointDrcRepairSolver!
+      const repairAddedVias =
+        jointRepair.stats.initialBoundedRegionalRepairAddedViaCount > 0
+      const recoverBoardRepairVias =
+        jointRepair.stats.boardEdgeRepairAddedViaCount > 0
       return [
         {
           effort: pipeline.effort,
-          viaRemovalPasses:
-            pipeline.pipeline9JointDrcRepairSolver!.stats
-              .initialBoundedRegionalRepairAddedViaCount > 0
-              ? 2
-              : 1,
+          viaRemovalPasses: repairAddedVias || recoverBoardRepairVias ? 2 : 1,
+          planarViaCleanup: recoverBoardRepairVias
+            ? {
+                srj: {
+                  ...inputSrj,
+                  connections: [
+                    ...inputSrj.connections,
+                    ...pipeline.netToPointPairsSolver!.newConnections,
+                  ],
+                },
+                targetViaCount: pipeline
+                  .globalDrcForceImproveSolver!.getOutput()
+                  .reduce((count, route) => count + route.vias.length, 0),
+                viaHoleDiameter: pipeline.viaHoleDiameter,
+              }
+            : undefined,
           config: {
             hdRoutes,
             preserveRouteEndpoints: true,
