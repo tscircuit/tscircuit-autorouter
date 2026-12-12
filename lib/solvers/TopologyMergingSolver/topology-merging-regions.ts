@@ -231,28 +231,17 @@ export function restoreAuthoritativeTargetRegions({
 }
 
 function getRegionMergeKey(region: TopologyMergingRegion): string {
-  return JSON.stringify({
-    availableZ: region.availableZ,
-    topologySignature: region.topologySignature,
-  })
+  return `${region.availableZ.join(",")}\0${region.topologySignature}`
 }
 
 export function getHorizontalMergeBucketKey(
   region: TopologyMergingRegion,
 ): HorizontalTopologyMergingBucketKey {
-  return JSON.stringify({
-    mergeKey: getRegionMergeKey(region),
-    minY: region.bounds.minY.toPrecision(15),
-    maxY: region.bounds.maxY.toPrecision(15),
-  })
+  return `${getRegionMergeKey(region)}\0${region.bounds.minY.toPrecision(15)}\0${region.bounds.maxY.toPrecision(15)}`
 }
 
 function getVerticalMergeBucketKey(region: TopologyMergingRegion): string {
-  return JSON.stringify({
-    mergeKey: getRegionMergeKey(region),
-    minX: region.bounds.minX.toPrecision(15),
-    maxX: region.bounds.maxX.toPrecision(15),
-  })
+  return `${getRegionMergeKey(region)}\0${region.bounds.minX.toPrecision(15)}\0${region.bounds.maxX.toPrecision(15)}`
 }
 
 function compactRegionsInDirection(
