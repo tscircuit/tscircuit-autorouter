@@ -613,6 +613,8 @@ export class Pipeline9BoundedRegionalRepairSolver extends BaseSolver {
         RELAXED_DRC_OPTIONS.viaClearance,
       viaHoleDiameter: this.params.viaHoleDiameter,
       searchDirectionCount: this.budget.searchDirectionCount ?? 1,
+      preserveBlockedAnchorApproaches: this.params.useBoardEdgeClearanceSearch,
+      useExactBoardEdgeClearance: this.params.useBoardEdgeClearanceSearch,
     })
     this.state = {
       phase: "negotiate",

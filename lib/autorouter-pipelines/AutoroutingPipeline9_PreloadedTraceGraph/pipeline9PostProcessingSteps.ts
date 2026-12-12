@@ -214,9 +214,10 @@ export const pipeline9PostProcessingSteps = [
             pipeline.originalSrj.minViaHoleEdgeToViaHoleEdgeClearance ?? 0.1,
         },
       })
+      const jointRepair = pipeline.pipeline9JointDrcRepairSolver!
       const repairAddedVias =
-        pipeline.pipeline9JointDrcRepairSolver!.stats
-          .initialBoundedRegionalRepairAddedViaCount > 0
+        jointRepair.stats.initialBoundedRegionalRepairAddedViaCount > 0 ||
+        jointRepair.stats.boardEdgeRepairAddedViaCount > 0
       return [
         {
           effort: pipeline.effort,
