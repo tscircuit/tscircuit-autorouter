@@ -216,13 +216,14 @@ export const pipeline9PostProcessingSteps = [
       })
       const jointRepair = pipeline.pipeline9JointDrcRepairSolver!
       const repairAddedVias =
-        jointRepair.stats.initialBoundedRegionalRepairAddedViaCount > 0 ||
+        jointRepair.stats.initialBoundedRegionalRepairAddedViaCount > 0
+      const recoverBoardRepairVias =
         jointRepair.stats.boardEdgeRepairAddedViaCount > 0
       return [
         {
           effort: pipeline.effort,
-          viaRemovalPasses: repairAddedVias ? 2 : 1,
-          planarViaCleanup: repairAddedVias
+          viaRemovalPasses: repairAddedVias || recoverBoardRepairVias ? 2 : 1,
+          planarViaCleanup: recoverBoardRepairVias
             ? {
                 srj: {
                   ...inputSrj,
