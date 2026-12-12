@@ -1,4 +1,5 @@
 import { getDifferentialPairsForPostProcessing } from "lib/utils/getDifferentialPairsForPostProcessing"
+import { hasOnlyUnchangedClearanceFindings } from "./hasOnlyUnchangedClearanceFindings"
 import { Pipeline9EffortCleanupSolver } from "./Pipeline9EffortCleanupSolver"
 import {
   Pipeline9ExactRerouteSolver,
@@ -202,6 +203,8 @@ export const pipeline9PostProcessingSteps = [
         inputSrj,
         srjWithPointPairs: pipeline.srjWithPointPairs!,
         includeBoardClearance: true,
+        includeBoardClearanceMeasurements: true,
+        includeClearanceParticipants: true,
         drcOptions: {
           traceClearance:
             pipeline.originalSrj.minTraceToPadEdgeClearance ??
@@ -258,9 +261,20 @@ export const pipeline9PostProcessingSteps = [
               ),
             }
           },
-          isValid: (routes: HighDensityRoute[]): boolean =>
-            evaluateCleanupDrc(getCleanupTraces(routes, pipeline)).errors
-              .length === 0,
+          isValid: (
+            routes: HighDensityRoute[],
+            beforeWidthChange?: HighDensityRoute[],
+          ): boolean => {
+            const candidate = evaluateCleanupDrc(
+              getCleanupTraces(routes, pipeline),
+            )
+            if (candidate.errors.length === 0) return true
+            if (!beforeWidthChange) return false
+            const previous = evaluateCleanupDrc(
+              getCleanupTraces(beforeWidthChange, pipeline),
+            )
+            return hasOnlyUnchangedClearanceFindings(previous, candidate)
+          },
           refineTraceWidths: (routes: HighDensityRoute[]): HighDensityRoute[] =>
             pipeline.traceWidthSolver!.refineWidths({
               hdRoutes: routes,
@@ -324,14 +338,15 @@ export const pipeline9PostProcessingSteps = [
       const onlyConnectionNames =
         configuredOptions.onlyConnectionNames ??
         getPowerTraceExpansionConnectionNames(pipeline.originalSrj)
+      const input = preparePipeline7PowerTraceExpansionInput({
+        originalSrj: pipeline.originalSrj,
+        newlyRoutedTraces: pipeline.getNewTracesBeforePowerExpansion(),
+        currentPreloadedTraces: pipeline.getUpdatedPreloadedTraces(),
+        expandedConnectionNames: onlyConnectionNames,
+        resolveConnectedTraceAliases: true,
+      })
       return [
-        preparePipeline7PowerTraceExpansionInput({
-          originalSrj: pipeline.originalSrj,
-          newlyRoutedTraces: pipeline.getNewTracesBeforePowerExpansion(),
-          currentPreloadedTraces: pipeline.getUpdatedPreloadedTraces(),
-          expandedConnectionNames: onlyConnectionNames,
-          resolveConnectedTraceAliases: true,
-        }),
+        { ...input, boardOutline: input.outline },
         {
           allowNewVias: false,
           widenInPlaceAtSearchLimit: true,

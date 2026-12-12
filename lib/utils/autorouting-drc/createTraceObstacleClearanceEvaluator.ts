@@ -594,6 +594,7 @@ export const createTraceObstacleClearanceEvaluator = (
   options: {
     traceClearance?: number
     holeClearance?: number
+    includeClearanceParticipants?: boolean
     clearanceTolerance?: number
   } = {},
 ): ObstacleClearanceEvaluator => {
@@ -813,6 +814,10 @@ export const createTraceObstacleClearanceEvaluator = (
           pcb_trace_id: trace.pcb_trace_id,
           source_trace_id: hole ? (trace.source_trace_id ?? "") : "",
           pcb_trace_error_id: `overlap_${pairId}`,
+          ...(options.includeClearanceParticipants && {
+            clearance_element_ids: [trace.pcb_trace_id, otherId],
+            actual_clearance: clearance.gap,
+          }),
           pcb_component_ids:
             !("trace" in item) &&
             "pcb_component_id" in item.element &&
@@ -941,6 +946,10 @@ export const createTraceObstacleClearanceEvaluator = (
             error_type: "pcb_trace_error",
             pcb_trace_error_id: `overlap_${pairId}`,
             pcb_trace_id: segment.trace.pcb_trace_id,
+            ...(options.includeClearanceParticipants && {
+              clearance_element_ids: [segment.trace.pcb_trace_id, obstacle.id],
+              actual_clearance: gap,
+            }),
             source_trace_id: segment.trace.source_trace_id ?? "",
             pcb_component_ids: obstacle.element.pcb_component_id
               ? [obstacle.element.pcb_component_id]
