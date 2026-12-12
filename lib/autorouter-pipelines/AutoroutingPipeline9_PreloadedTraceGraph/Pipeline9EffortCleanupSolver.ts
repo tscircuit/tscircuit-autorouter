@@ -11,7 +11,10 @@ type CleanupParams = {
   effort: number
   viaRemovalPasses?: 1 | 2
   getCost: (routes: HighDensityRoute[]) => CleanupCost
-  isValid: (routes: HighDensityRoute[]) => boolean
+  isValid: (
+    routes: HighDensityRoute[],
+    beforeWidthChange?: HighDensityRoute[],
+  ) => boolean
   refineTraceWidths?: (routes: HighDensityRoute[]) => HighDensityRoute[]
 }
 
@@ -140,7 +143,10 @@ export class Pipeline9EffortCleanupSolver extends BaseSolver {
   private finish(): void {
     if (this.params.refineTraceWidths) {
       const refined = this.params.refineTraceWidths(this.bestRoutes)
-      if (refined !== this.bestRoutes) {
+      if (
+        refined !== this.bestRoutes &&
+        this.params.isValid(refined, this.bestRoutes)
+      ) {
         this.bestRoutes = refined
         this.bestCost = this.params.getCost(refined)
       }
