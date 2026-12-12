@@ -1,15 +1,24 @@
+import { FindClearancePathSolver } from "@tscircuit/repair04"
 import {
+  PlanarViaPairRemovalSolver,
   TraceSimplificationSolver,
   UselessViaRemovalSolver,
 } from "@tscircuit/trace-simplification-solver"
 import { BaseSolver } from "lib/solvers/BaseSolver"
 import type { HighDensityRoute } from "lib/types/high-density-types"
+import type { SimpleRouteJson } from "lib/types"
+import { RELAXED_DRC_OPTIONS } from "lib/utils/drcPresets"
 
 type CleanupCost = { vias: number; points: number }
 type CleanupParams = {
   config: ConstructorParameters<typeof TraceSimplificationSolver>[0]
   effort: number
   viaRemovalPasses?: 1 | 2
+  planarViaCleanup?: {
+    srj: SimpleRouteJson
+    targetViaCount: number
+    viaHoleDiameter: number
+  }
   getCost: (routes: HighDensityRoute[]) => CleanupCost
   isValid: (
     routes: HighDensityRoute[],
@@ -26,6 +35,7 @@ export class Pipeline9EffortCleanupSolver extends BaseSolver {
   readonly cleanupPasses: number
   simplifier?: TraceSimplificationSolver
   viaRemovalSolver?: UselessViaRemovalSolver
+  planarViaRemoval?: PlanarViaPairRemovalSolver
   readonly params: CleanupParams
 
   constructor(params: CleanupParams) {
@@ -79,6 +89,22 @@ export class Pipeline9EffortCleanupSolver extends BaseSolver {
   }
 
   override _step(): void {
+    if (this.planarViaRemoval) {
+      this.planarViaRemoval.step()
+      if (this.planarViaRemoval.failed) {
+        this.failed = true
+        this.error = this.planarViaRemoval.error
+      } else if (this.planarViaRemoval.solved) {
+        const candidate = this.planarViaRemoval.getOutput()
+        const cost = this.params.getCost(candidate)
+        if (cost.vias < this.bestCost.vias) {
+          this.bestRoutes = candidate
+          this.bestCost = cost
+        }
+        this.finish()
+      }
+      return
+    }
     if (this.viaRemovalSolver) {
       const remover = this.viaRemovalSolver
       remover.step()
@@ -107,7 +133,7 @@ export class Pipeline9EffortCleanupSolver extends BaseSolver {
         this.viaRemovalSolver = this.createViaRemovalSolver()
         return
       }
-      this.finish()
+      this.startPlanarViaRemoval()
       return
     }
     const simplifier = this.simplifier
@@ -137,7 +163,44 @@ export class Pipeline9EffortCleanupSolver extends BaseSolver {
         this.bestCost = cost
       }
     }
-    if (simplifier.solved) this.finish()
+    if (simplifier.solved) this.startPlanarViaRemoval()
+  }
+
+  private startPlanarViaRemoval(): void {
+    const cleanup = this.params.planarViaCleanup
+    if (
+      !cleanup ||
+      this.bestCost.vias <= cleanup.targetViaCount ||
+      cleanup.srj.allowBlindAndBuriedVias ||
+      cleanup.srj.differentialPairs?.length ||
+      cleanup.srj.buses?.length
+    ) {
+      this.finish()
+      return
+    }
+    // Fixed copper is already normalized and included in each search's routes.
+    const srj = { ...cleanup.srj, traces: undefined }
+    this.planarViaRemoval = new PlanarViaPairRemovalSolver({
+      bounds: srj.bounds,
+      outline: srj.outline,
+      minBoardEdgeClearance: srj.minBoardEdgeClearance ?? 0,
+      targetViaCount: cleanup.targetViaCount,
+      routes: this.bestRoutes,
+      fixedRoutes: this.params.config.otherHdRoutes ?? [],
+      isValid: this.params.isValid,
+      createPathSearch: (input) =>
+        new FindClearancePathSolver({
+          ...input,
+          srj,
+          viaHoleDiameter: cleanup.viaHoleDiameter,
+          traceClearance:
+            srj.minTraceToPadEdgeClearance ?? RELAXED_DRC_OPTIONS.traceClearance,
+          viaClearance:
+            srj.minPadEdgeToPadEdgeClearance ?? RELAXED_DRC_OPTIONS.viaClearance,
+          gridSize: 0.1,
+          heuristicWeight: 1.5,
+        }),
+    })
   }
 
   private finish(): void {
