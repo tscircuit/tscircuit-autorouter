@@ -1,4 +1,4 @@
-import type { BgaEscapeRoutingPlan } from "./getBgaEscapeHdRoutes"
+import type { CompletedBoardPlan } from "./getBgaEscapeHdRoutes"
 import { getPipeline9DirectNodeRoutes } from "./getPipeline9DirectNodeRoutes"
 import { doesObstacleOverlapPipeline9Bounds } from "./doesObstacleOverlapPipeline9Bounds"
 import { doesPipeline9RouteJoinItsPorts } from "./doesPipeline9RouteJoinItsPorts"
@@ -46,7 +46,7 @@ import {
 
 export type Pipeline9HighDensitySolverParams = {
   nodePortPoints: NodeWithPortPoints[]
-  bgaEscapePlan?: BgaEscapeRoutingPlan
+  completedBoardPlan?: CompletedBoardPlan
   fixedHdRoutes: PreloadedHighDensityRoute[]
   connMap: ConnectivityMap
   colorMap?: Record<string, string>
@@ -492,7 +492,7 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       const {
         connMap,
         nodePortPoints: _,
-        bgaEscapePlan: _bgaEscapePlan,
+        completedBoardPlan: _completedBoardPlan,
         ...params
       } = this.params
       // Keep the expensive board context to a bounded number of messages.
@@ -623,7 +623,7 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
   }
 
   get completedBoardRoutes(): HighDensityIntraNodeRoute[] | undefined {
-    if (this.solved && this.params.bgaEscapePlan) return this.routes
+    if (this.solved && this.params.completedBoardPlan) return this.routes
   }
 
   getUpdatedFixedHdRoutes(): PreloadedHighDensityRoute[] {
@@ -1214,7 +1214,7 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
   }
 
   override _step(): void {
-    const plan = this.params.bgaEscapePlan
+    const plan = this.params.completedBoardPlan
     if (plan) {
       this.routes.splice(0, this.routes.length, ...plan.routes)
       this.unsolvedNodePortPoints.length = 0
@@ -1405,7 +1405,7 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
 
   override visualize(): GraphicsObject {
     return (
-      this.params.bgaEscapePlan?.graphics ??
+      this.params.completedBoardPlan?.graphics ??
       this.activeFallbackSolver?.visualize() ??
       this.activeRegularSolver?.visualize() ??
       this.activeB01Solver?.visualize() ?? {

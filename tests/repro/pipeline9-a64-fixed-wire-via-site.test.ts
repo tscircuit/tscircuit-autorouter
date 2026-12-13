@@ -38,7 +38,7 @@ test("plans the A64 data strobes beside fixed inner-layer DQ13 copper", async ()
         (node.height + cell.height) / 2 - 1e-6,
   )
   const pairs = inCell.flatMap((node) => node.portPointsInPairs!)
-  const boardPlan = solver.preloadedTraceGraphSolver?.bgaEscapePlan
+  const boardPlan = solver.preloadedTraceGraphSolver?.completedBoardPlan
   if (boardPlan) {
     expect(boardPlan.routes).toHaveLength(
       solver.netToPointPairsSolver!.newConnections.length,

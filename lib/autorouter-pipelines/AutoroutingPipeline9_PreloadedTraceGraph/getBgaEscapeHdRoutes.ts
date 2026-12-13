@@ -9,7 +9,7 @@ import { getViaDimensions } from "lib/utils/getViaDimensions"
 import { mapLayerNameToZ } from "lib/utils/mapLayerNameToZ"
 import { createPipeline9AutoroutingDrcEvaluator } from "./createPipeline9AutoroutingDrcEvaluator"
 
-export type BgaEscapeRoutingPlan = {
+export type CompletedBoardPlan = {
   routes: HighDensityIntraNodeRoute[]
   graphics: GraphicsObject
 }

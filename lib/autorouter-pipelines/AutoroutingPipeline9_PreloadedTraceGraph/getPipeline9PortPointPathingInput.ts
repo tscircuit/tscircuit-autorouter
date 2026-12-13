@@ -17,7 +17,7 @@ export function getPipeline9PortPointPathingInput(
     layerCount: pipeline.srj.layerCount,
     connectivityMap: pipeline.connMap,
     segmentPortPoints,
-    simpleRouteJsonConnections: pipeline.preloadedTraceGraphSolver!.bgaEscapePlan
+    simpleRouteJsonConnections: pipeline.preloadedTraceGraphSolver!.completedBoardPlan
       ? []
       : pipeline.srjWithPointPairs!.connections,
     existingViaInPadByPcbPortId: getExistingViaInPadByPcbPortId(
