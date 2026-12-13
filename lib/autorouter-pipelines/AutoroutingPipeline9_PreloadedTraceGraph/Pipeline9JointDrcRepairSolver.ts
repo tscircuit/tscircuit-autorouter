@@ -97,6 +97,14 @@ type Pipeline9JointDrcRepairSolverParams = {
   colorMap: Record<string, string>
 }
 
+export type Pipeline9RegionalRepairContext = {
+  drcEvaluator: DrcEvaluator
+  traceContactGuard: TraceContactGuard
+  prioritizeConflictedRoutes: boolean
+  syntheticConnectionNames: ReadonlySet<string>
+  projectedRoutes: HighDensityRoute[]
+}
+
 type MovablePreloadedSection = {
   originalTrace: SimplifiedPcbTrace
   originalRoutePositionStart: number
@@ -2368,6 +2376,26 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       this.exactRepairSolver?.getOutput() ??
       this.inputNewHdRoutes
     )
+  }
+
+  /** Reuse the reference evaluator and the original contact baseline downstream. */
+  getRegionalRepairContext(): Pipeline9RegionalRepairContext | undefined {
+    if (!this.solved) throw new Error("Joint DRC repair has not finished")
+    // Already-clean inputs finish before the regional evaluator is built.
+    if (!this.cachedReferenceDrcEvaluator) {
+      if (this.stats.initialJointDrcIssueCount !== 0) {
+        throw new Error("Joint DRC repair is missing its reference evaluator")
+      }
+      return undefined
+    }
+    return {
+      drcEvaluator: this.cachedReferenceDrcEvaluator,
+      traceContactGuard: this.traceContactGuard,
+      prioritizeConflictedRoutes: this.prioritizeConflictedRoutes,
+      syntheticConnectionNames: this.syntheticConnectionNames,
+      projectedRoutes:
+        this.clearanceProjectionSolver?.getOutput() ?? this.inputNewHdRoutes,
+    }
   }
 
   getOutput(): HighDensityRoute[] {

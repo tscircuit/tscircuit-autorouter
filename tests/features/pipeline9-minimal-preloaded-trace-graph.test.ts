@@ -107,7 +107,7 @@ test("Pipeline9 owns copied stages with minimal preloaded-trace changes", () => 
   const pipeline7SharedStageCount = pipeline7.pipelineDef.filter(
     (step) => step.solverName !== "exactGeometryDrcForceImproveSolver",
   ).length
-  expect(solver.pipelineDef).toHaveLength(pipeline7SharedStageCount + 7)
+  expect(solver.pipelineDef).toHaveLength(pipeline7SharedStageCount + 8)
   for (const stageName of [
     "highDensityRepairSolver",
     "highDensityStitchSolver",
@@ -131,8 +131,11 @@ test("Pipeline9 owns copied stages with minimal preloaded-trace changes", () => 
     )?.solverClass,
   ).toBe(Pipeline9HighDensityForceImproveSolver)
   const pipeline9StageNames = solver.pipelineDef.map((step) => step.solverName)
-  expect(pipeline9StageNames.indexOf("exactRerouteSolver")).toBe(
+  expect(pipeline9StageNames.indexOf("boardEdgeRepairSolver")).toBe(
     pipeline9StageNames.indexOf("pipeline9JointDrcRepairSolver") + 1,
+  )
+  expect(pipeline9StageNames.indexOf("exactRerouteSolver")).toBe(
+    pipeline9StageNames.indexOf("boardEdgeRepairSolver") + 1,
   )
   expect(pipeline9StageNames.indexOf("effortCleanupSolver")).toBe(
     pipeline9StageNames.indexOf("exactRerouteSolver") + 1,
@@ -162,6 +165,11 @@ test("Pipeline9 owns copied stages with minimal preloaded-trace changes", () => 
 
   expect(solver.solved).toBe(true)
   expect(solver.failed).toBe(false)
+  expect(solver.boardEdgeRepairSolver?.solved).toBeTrue()
+  expect(solver.boardEdgeRepairSolver?.stats.attempted).toBeFalse()
+  expect(solver.boardEdgeRepairSolver?.getOutput()).toEqual(
+    solver.pipeline9JointDrcRepairSolver!.getOutput(),
+  )
   expect(solver.highDensityRouteSolver?.includeBoardObstacles).toBeTrue()
   expect(
     Number(solver.portPointPathingSolver?.stats.preloadedFixedSegmentCount),

@@ -21,6 +21,7 @@ import { assignUniquePcbTraceIdsToNewTraces } from "./assignUniquePcbTraceIdsToN
 import { getTerminalLayerIndicesByPcbPortId } from "./getTerminalLayerIndicesByPcbPortId"
 import { canonicalizePipeline9HdRoutes } from "./canonicalizePipeline9HdRoutes"
 import { convertPreloadedTraceToHdRoutes } from "./convertPreloadedTraceToHdRoutes"
+import { Pipeline9BoardEdgeRepairSolver } from "./Pipeline9BoardEdgeRepairSolver"
 import { Pipeline9JointDrcRepairSolver } from "./Pipeline9JointDrcRepairSolver"
 import { PowerTraceExpansionSolver } from "../AutoroutingPipeline7_MultiGraph/PowerTraceExpansionSolver"
 import { convertHdRoutesToSimplifiedPcbTraces } from "lib/utils/convertHdRoutesToSimplifiedPcbTraces"
@@ -172,12 +173,30 @@ export const pipeline9PostProcessingSteps = [
     },
   }),
   definePipeline9Step({
+    solverName: "boardEdgeRepairSolver",
+    solverClass: Pipeline9BoardEdgeRepairSolver,
+    getConstructorParams: (pipeline) => {
+      const joint = pipeline.pipeline9JointDrcRepairSolver!
+      return [
+        {
+          routes: joint.getOutput(),
+          context: joint.getRegionalRepairContext(),
+          originalSrj: pipeline.originalSrj,
+          newConnections: joint.params.newConnections,
+          connMap: pipeline.connMap,
+          viaHoleDiameter: pipeline.viaHoleDiameter,
+          effort: joint.params.effort,
+        },
+      ]
+    },
+  }),
+  definePipeline9Step({
     solverName: "exactRerouteSolver",
     solverClass: Pipeline9ExactRerouteSolver,
     getConstructorParams: (pipeline) => [
       getPipeline9ExactRerouteParams(
         pipeline,
-        pipeline.pipeline9JointDrcRepairSolver!.getOutput(),
+        pipeline.boardEdgeRepairSolver!.getOutput(),
       ),
     ],
   }),

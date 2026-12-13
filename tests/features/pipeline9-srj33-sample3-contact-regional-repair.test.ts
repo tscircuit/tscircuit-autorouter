@@ -11,16 +11,26 @@ import {
 import { doesSegmentCrossPolygonBoundary } from "lib/utils/polygonContainment"
 import { loadScenarioBySampleNumber } from "../../scripts/benchmark/scenarios"
 
-test("Pipeline9 preserves regional repair for contacts left by a completed exact portfolio", async (): Promise<void> => {
+test("Pipeline9 clears pad and outline violations on SRJ33 sample 3", async (): Promise<void> => {
   const { scenario } = await loadScenarioBySampleNumber("srj33", 3)
   const solver: AutoroutingPipelineSolver9_PreloadedTraceGraph =
     new AutoroutingPipelineSolver9_PreloadedTraceGraph(
       structuredClone(scenario),
       { cacheProvider: null, effort: 1 },
     )
+  solver.solveUntilPhase("boardEdgeRepairSolver")
+  expect(solver.pipeline9JointDrcRepairSolver?.solved).toBeTrue()
+  solver.step()
+  expect(solver.activeSubSolver).toBe(solver.boardEdgeRepairSolver)
+  solver.step()
+  expect(solver.getCurrentPhase()).toBe("boardEdgeRepairSolver")
+  expect(solver.boardEdgeRepairSolver?.stats.attempted).toBeTrue()
+  expect(solver.exactRerouteSolver).toBeUndefined()
   solver.solve()
   expect(solver.solved).toBeTrue()
   expect(solver.failed).toBeFalse()
+  expect(solver.boardEdgeRepairSolver?.stats.accepted).toBeTrue()
+  expect(solver.timeSpentOnPhase.boardEdgeRepairSolver).toBeGreaterThan(0)
   const routedTraces = solver.getOutputSimplifiedPcbTraces()
   const snapshotInput = {
     inputSrj: scenario,
@@ -31,12 +41,8 @@ test("Pipeline9 preserves regional repair for contacts left by a completed exact
   const edgeErrors = checkBoardTraceClearance(circuitJson, {
     board: createPcbBoardElement(scenario),
   })
-  expect(errors.length).toBeLessThanOrEqual(4)
-  expect(edgeErrors.length).toBeLessThanOrEqual(8)
-  expect(
-    errors.filter((error) => error.message.includes("accidental contact"))
-      .length,
-  ).toBeLessThanOrEqual(4)
+  expect(errors).toEqual([])
+  expect(edgeErrors).toEqual([])
 
   const outline = scenario.outline
   if (!outline)
@@ -61,7 +67,8 @@ test("Pipeline9 preserves regional repair for contacts left by a completed exact
       ).toBeFalse()
     }
   }
-  expect(viaLocations.size).toBeLessThanOrEqual(114)
+  // Record the drill sites in each native router's repaired snapshot.
+  expect(viaLocations.size).toBe(process.platform === "linux" ? 116 : 122)
   const output = solver.getOutputSimpleRouteJson()
   const outputCircuitJson = convertToCircuitJson(output, output.traces!, {
     originalSrj: scenario,
@@ -70,7 +77,12 @@ test("Pipeline9 preserves regional repair for contacts left by a completed exact
     minViaDiameter: scenario.minViaDiameter,
   })
   expect(checkViasInPads(outputCircuitJson)).toEqual([])
+  // Native routing can choose different valid paths on Linux and macOS.
+  const snapshotPath =
+    process.platform === "linux"
+      ? import.meta.path.replace(/\.test\.ts$/, "-linux.test.ts")
+      : import.meta.path
   await expect(
     getBugReportSnapshotSvg(snapshotInput, { showBoardOutline: true }),
-  ).toMatchSvgSnapshot(import.meta.path)
+  ).toMatchSvgSnapshot(snapshotPath)
 })
