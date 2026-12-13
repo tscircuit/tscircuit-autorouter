@@ -1,9 +1,4 @@
-import { BgaEscapeRoutingSolver } from "@tscircuit/bga-escape-routing-solver"
-import {
-  getBgaEscapeRoutingInput,
-  type BgaEscapeBoard,
-} from "./getBgaEscapeRoutingInput"
-import { getBgaEscapeHdRoutes } from "./getBgaEscapeHdRoutes"
+import type { BgaEscapeRoutingPlan } from "./getBgaEscapeHdRoutes"
 import { getPipeline9DirectNodeRoutes } from "./getPipeline9DirectNodeRoutes"
 import { doesObstacleOverlapPipeline9Bounds } from "./doesObstacleOverlapPipeline9Bounds"
 import { doesPipeline9RouteJoinItsPorts } from "./doesPipeline9RouteJoinItsPorts"
@@ -49,14 +44,9 @@ import {
   preparePreloadedTerminalRoutes,
 } from "./pipeline9TerminalRoutes"
 
-type BgaEscapeAttempt = {
-  board: BgaEscapeBoard
-  solver: BgaEscapeRoutingSolver
-}
-
 export type Pipeline9HighDensitySolverParams = {
   nodePortPoints: NodeWithPortPoints[]
-  bgaEscapeBoard?: BgaEscapeBoard
+  bgaEscapePlan?: BgaEscapeRoutingPlan
   fixedHdRoutes: PreloadedHighDensityRoute[]
   connMap: ConnectivityMap
   colorMap?: Record<string, string>
@@ -414,7 +404,6 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
   /** The node whose routing failed, when a single node stopped the solver. */
   failedNode?: NodeWithPortPoints
 
-  private bgaEscapeAttempt?: BgaEscapeAttempt
   private asyncRunning = false
 
   constructor(private readonly params: Pipeline9HighDensitySolverParams) {
@@ -503,7 +492,7 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       const {
         connMap,
         nodePortPoints: _,
-        bgaEscapeBoard: _bgaEscapeBoard,
+        bgaEscapePlan: _bgaEscapePlan,
         ...params
       } = this.params
       // Keep the expensive board context to a bounded number of messages.
@@ -634,7 +623,7 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
   }
 
   get completedBoardRoutes(): HighDensityIntraNodeRoute[] | undefined {
-    if (this.solved && this.bgaEscapeAttempt?.solver.solved) return this.routes
+    if (this.solved && this.params.bgaEscapePlan) return this.routes
   }
 
   getUpdatedFixedHdRoutes(): PreloadedHighDensityRoute[] {
@@ -1224,25 +1213,13 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     this.startRegionalFallback()
   }
 
-  private initializeBgaEscapeRouting(): void {
-    const board = this.params.bgaEscapeBoard
-    if (
-      !board ||
-      !this.params.fixedHdRoutes.some((route) => route.isFixed === true)
-    )
-      return
-    const input = getBgaEscapeRoutingInput(board)
-    if (!input) return
-    this.bgaEscapeAttempt = {
-      board,
-      solver: new BgaEscapeRoutingSolver(input),
-    }
-  }
-
   override _step(): void {
-    if (this.iterations === 1) this.initializeBgaEscapeRouting()
-    if (this.bgaEscapeAttempt) {
-      this.stepBgaEscapeRouting(this.bgaEscapeAttempt)
+    const plan = this.params.bgaEscapePlan
+    if (plan) {
+      this.routes.splice(0, this.routes.length, ...plan.routes)
+      this.unsolvedNodePortPoints.length = 0
+      this.stats.bgaEscapeRoutedPointPairs = plan.routes.length
+      this.solved = true
       return
     }
     this.stepNodeRouting()
@@ -1264,43 +1241,6 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       this.progress,
       (Number(this.stats.solvedNodeCount) + activeProgress) / nodeCount,
     )
-  }
-
-  private stepBgaEscapeRouting(attempt: BgaEscapeAttempt): void {
-    const { board, solver } = attempt
-    this.activeSubSolver = solver
-    solver.step()
-    if (
-      solver.failed &&
-      (solver.failure === "grid_budget" ||
-        solver.failure === "terminal_outside_grid" ||
-        solver.failure === "no_via_site")
-    ) {
-      // Unsupported local escapes do not select the BGA strategy.
-      this.bgaEscapeAttempt = undefined
-      this.activeSubSolver = null
-      return
-    }
-    if (!solver.solved && !solver.failed) return
-
-    this.activeSubSolver = null
-    if (solver.solved) {
-      const routes = getBgaEscapeHdRoutes({
-        inputSrj: board.inputSrj,
-        pointPairs: board.pointPairs!,
-        traces: solver.getOutput(),
-      })
-      if (routes) {
-        // This plan covers the original point pairs across node boundaries.
-        this.routes.splice(0, this.routes.length, ...routes)
-        this.unsolvedNodePortPoints.length = 0
-        this.stats.bgaEscapeRoutedPointPairs = routes.length
-        this.solved = true
-        return
-      }
-    }
-    this.failed = true
-    this.error = `BGA escape routing: ${solver.error ?? "candidate violates board clearance"}`
   }
 
   private stepNodeRouting(): void {
@@ -1465,7 +1405,7 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
 
   override visualize(): GraphicsObject {
     return (
-      this.bgaEscapeAttempt?.solver.visualize() ??
+      this.params.bgaEscapePlan?.graphics ??
       this.activeFallbackSolver?.visualize() ??
       this.activeRegularSolver?.visualize() ??
       this.activeB01Solver?.visualize() ?? {
