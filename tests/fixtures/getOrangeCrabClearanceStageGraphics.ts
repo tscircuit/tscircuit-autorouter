@@ -43,6 +43,8 @@ export function getOrangeCrabClearanceStageGraphics(): GraphicsObject {
     // The parent clears completed children in the same step. Keep the actual
     // child so its native view is captured before regional fallback runs.
     if (b01 && (b01.solved || b01.failed)) return b01.visualize()
+    const graph = pipeline.preloadedTraceGraphSolver
+    if (graph?.bgaEscapePlan) return graph.visualize()
   }
-  throw new Error("OrangeCrab pipeline did not reach the DDR B01 region")
+  throw new Error("OrangeCrab pipeline did not reach the DDR high-density stage")
 }

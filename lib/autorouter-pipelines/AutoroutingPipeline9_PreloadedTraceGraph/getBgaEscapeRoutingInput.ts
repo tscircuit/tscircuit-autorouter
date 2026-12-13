@@ -77,12 +77,7 @@ export function getBgaEscapeRoutingInput({
       "BGA routing requires point-paired connections and detected components",
     )
   }
-  const expectedPairs = inputSrj.connections.reduce(
-    (total, connection) => total + connection.pointsToConnect.length - 1,
-    0,
-  )
   if (
-    pointPairs.length !== expectedPairs ||
     pointPairs.some(
       (pair) =>
         pair.pointsToConnect.length !== 2 ||
@@ -91,6 +86,25 @@ export function getBgaEscapeRoutingInput({
   )
     return
 
+  const terminalIds = new Set(
+    pointPairs.flatMap((pair) =>
+      pair.pointsToConnect.map((point) => point.pcb_port_id),
+    ),
+  )
+  // The MST omits branches that supplied copper already connects.
+  const connections = inputSrj.connections
+    .map((connection) => ({
+      ...connection,
+      pointsToConnect: connection.pointsToConnect.filter((point) =>
+        terminalIds.has(point.pcb_port_id),
+      ),
+    }))
+    .filter((connection) => connection.pointsToConnect.length >= 2)
+  const expectedPairs = connections.reduce(
+    (total, connection) => total + connection.pointsToConnect.length - 1,
+    0,
+  )
+  if (pointPairs.length !== expectedPairs) return
   const signalLayers = getBgaSignalLayers(inputSrj)
   if (!signalLayers.some((z) => z > 0 && z < inputSrj.layerCount - 1)) return
   const bgaIds = new Set(
@@ -139,7 +153,7 @@ export function getBgaEscapeRoutingInput({
           viaToPadClearance: getViaToPadClearance(inputSrj) ?? clearance,
           via: getViaDimensions(inputSrj),
           obstacles: inputSrj.obstacles,
-          connections: inputSrj.connections,
+          connections,
           fixedTraces: inputSrj.traces,
         },
         pointPairs,

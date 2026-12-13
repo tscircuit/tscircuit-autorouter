@@ -11,12 +11,15 @@ export function getPipeline9PortPointPathingInput(
   segmentPortPoints: SegmentPortPoint[],
   pipeline: AutoroutingPipelineSolver9_PreloadedTraceGraph,
 ): HgPortPointPathingSolverParams & { captureSearchDebug: boolean } {
+  // A validated board plan already covers its original point pairs.
   const { graph, connections } = buildHyperGraph({
     capacityMeshNodes: pipeline.capacityNodes!,
     layerCount: pipeline.srj.layerCount,
     connectivityMap: pipeline.connMap,
     segmentPortPoints,
-    simpleRouteJsonConnections: pipeline.srjWithPointPairs!.connections,
+    simpleRouteJsonConnections: pipeline.preloadedTraceGraphSolver!.bgaEscapePlan
+      ? []
+      : pipeline.srjWithPointPairs!.connections,
     existingViaInPadByPcbPortId: getExistingViaInPadByPcbPortId(
       pipeline.srjWithPointPairs!,
     ),
