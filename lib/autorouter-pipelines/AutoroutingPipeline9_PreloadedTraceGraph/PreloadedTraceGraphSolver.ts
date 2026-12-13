@@ -6,7 +6,7 @@ import {
 } from "./getBgaEscapeRoutingInput"
 import {
   getBgaEscapeHdRoutes,
-  type BgaEscapeRoutingPlan,
+  type CompletedBoardPlan,
 } from "./getBgaEscapeHdRoutes"
 import Flatbush from "flatbush"
 import { BaseSolver } from "lib/solvers/BaseSolver"
@@ -45,7 +45,7 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
     board: BgaEscapeBoard
     solver: BgaEscapeRoutingSolver
   }
-  bgaEscapePlan?: BgaEscapeRoutingPlan
+  completedBoardPlan?: CompletedBoardPlan
 
   constructor({
     sharedEdgeSegments,
@@ -65,6 +65,7 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
     if (bgaEscapeBoard && routingInput) {
       const solver = new BgaEscapeRoutingSolver(routingInput)
       this.boardRouting = { board: bgaEscapeBoard, solver }
+      // Keep the board router's existing budget, then load the fixed graph.
       this.MAX_ITERATIONS = solver.MAX_ITERATIONS + 1
     }
     this.primitives = getPreloadedTracePrimitives(srj)
@@ -187,7 +188,7 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
       this.error = "BGA escape routing: candidate violates board clearance"
       return
     }
-    this.bgaEscapePlan = { routes, graphics: solver.visualize() }
+    this.completedBoardPlan = { routes, graphics: solver.visualize() }
     this.boardRouting = undefined
   }
 
@@ -220,7 +221,7 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
     if (this.boardRouting) {
       return this.boardRouting.solver.visualize()
     }
-    if (this.bgaEscapePlan) return this.bgaEscapePlan.graphics
+    if (this.completedBoardPlan) return this.completedBoardPlan.graphics
     return super.visualize()
   }
 

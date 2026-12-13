@@ -64,7 +64,7 @@ test("crowded nodes are scheduled first in bounded batches while results retain 
   expect(tasks).toHaveLength(16)
   expect(tasks[0]!.input.nodePortPoints[0]!.capacityMeshNodeId).toBe("node-2")
   for (const { input, resolve } of tasks.toReversed()) {
-    expect(input).not.toHaveProperty("bgaEscapePlan")
+    expect(input).not.toHaveProperty("completedBoardPlan")
     expect(
       [...(input.nodePfById as Map<string, number | null>)].map(([id]) => id),
     ).toEqual(input.nodePortPoints.map((node) => node.capacityMeshNodeId))
