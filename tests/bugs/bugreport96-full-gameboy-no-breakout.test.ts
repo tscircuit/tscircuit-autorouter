@@ -28,6 +28,19 @@ test("Pipeline9 routes the full Game Boy Advance parent directly to MCU pads", (
   expect(solver.failed).toBeFalse()
   expect(solver.solved).toBeTrue()
   const routedTraces = solver.getOutputSimplifiedPcbTraces()
+  for (const connectionName of ["source_net_2", "source_net_3"]) {
+    const supplyTraces = routedTraces.filter(
+      (trace) => trace.connection_name === connectionName,
+    )
+    expect(supplyTraces.length).toBeGreaterThan(0)
+    for (const trace of supplyTraces) {
+      expect(
+        trace.route.every(
+          (point) => point.route_type !== "wire" || point.width === 0.4,
+        ),
+      ).toBe(true)
+    }
+  }
   const { errors } = evaluateRelaxedDrc({
     inputSrj: srj,
     srjWithPointPairs: solver.srjWithPointPairs!,
