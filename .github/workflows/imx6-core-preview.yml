@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v3
         with:
-          ref: 778d97616050849d8943278c8e8df9a4f6ded45d
+          ref: 166c1129f6b785496ad313b4ac45027a724f165b
           persist-credentials: false
 
       - name: Setup bun
