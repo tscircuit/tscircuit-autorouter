@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { getSvgFromGraphicsObject } from "graphics-debug"
 import { getOrangeCrabClearanceStageGraphics } from "tests/fixtures/getOrangeCrabClearanceStageGraphics"
 
-test("OrangeCrab native DDR clearance at high-density completion", async (): Promise<void> => {
+test("OrangeCrab native DDR clearance at B01 completion", async (): Promise<void> => {
   const svg: string = getSvgFromGraphicsObject(
     getOrangeCrabClearanceStageGraphics(),
     { backgroundColor: "white", includeTextLabels: false },
