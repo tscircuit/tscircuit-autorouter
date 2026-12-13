@@ -41,10 +41,8 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
   private readonly boundaryIndex: Flatbush | null
   private readonly sharedEdgeSegments: SharedEdgeSegment[]
   private readonly srj: SimpleRouteJson
-  private boardRouting?: {
-    board: BgaEscapeBoard
-    solver: BgaEscapeRoutingSolver
-  }
+  override activeSubSolver: BgaEscapeRoutingSolver | null = null
+  private readonly bgaEscapeBoard?: BgaEscapeBoard
   completedBoardPlan?: CompletedBoardPlan
 
   constructor({
@@ -59,14 +57,14 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
     super()
     this.sharedEdgeSegments = sharedEdgeSegments
     this.srj = srj
+    this.bgaEscapeBoard = bgaEscapeBoard
     this.MAX_ITERATIONS = 1
     const routingInput =
       bgaEscapeBoard && getBgaEscapeRoutingInput(bgaEscapeBoard)
     if (bgaEscapeBoard && routingInput) {
-      const solver = new BgaEscapeRoutingSolver(routingInput)
-      this.boardRouting = { board: bgaEscapeBoard, solver }
+      this.activeSubSolver = new BgaEscapeRoutingSolver(routingInput)
       // Keep the board router's existing budget, then load the fixed graph.
-      this.MAX_ITERATIONS = solver.MAX_ITERATIONS + 1
+      this.MAX_ITERATIONS = this.activeSubSolver.MAX_ITERATIONS + 1
     }
     this.primitives = getPreloadedTracePrimitives(srj)
     this.boundaryIndex =
@@ -91,9 +89,9 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
   }
 
   override _step(): void {
-    if (this.boardRouting) {
+    if (this.activeSubSolver) {
       this.stepBoardRouting()
-      if (this.boardRouting || this.failed) return
+      if (this.activeSubSolver || this.failed) return
     }
     const inputPortCount = this.sharedEdgeSegments.reduce(
       (count, segment) => count + segment.portPoints.length,
@@ -161,23 +159,15 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
   }
 
   private stepBoardRouting(): void {
-    const { board, solver } = this.boardRouting!
+    const solver = this.activeSubSolver!
     solver.step()
-    if (
-      solver.failed &&
-      (solver.failure === "grid_budget" ||
-        solver.failure === "terminal_outside_grid" ||
-        solver.failure === "no_via_site")
-    ) {
-      this.boardRouting = undefined
-      return
-    }
     if (solver.failed) {
       this.failed = true
       this.error = `BGA escape routing: ${solver.error}`
       return
     }
     if (!solver.solved) return
+    const board = this.bgaEscapeBoard!
     const routes = getBgaEscapeHdRoutes({
       inputSrj: board.inputSrj,
       pointPairs: board.pointPairs!,
@@ -189,7 +179,7 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
       return
     }
     this.completedBoardPlan = { routes, graphics: solver.visualize() }
-    this.boardRouting = undefined
+    this.activeSubSolver = null
   }
 
   private addClearanceGapPorts(): void {
@@ -218,8 +208,8 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
   }
 
   override visualize(): GraphicsObject {
-    if (this.boardRouting) {
-      return this.boardRouting.solver.visualize()
+    if (this.activeSubSolver) {
+      return this.activeSubSolver.visualize()
     }
     if (this.completedBoardPlan) return this.completedBoardPlan.graphics
     return super.visualize()

@@ -104,7 +104,7 @@ test("automatic branches reuse connected vias without changing fixed copper", ()
       getInitiallyConnectedMapFromSimpleRouteJson(item.input),
     )
     solver.solve()
-    expect(solver.originalPointPairs[0]!.pointsToConnect).toEqual(
+    expect(solver.pointPairsBeforeViaAttachments[0]!.pointsToConnect).toEqual(
       original.connections[0]!.pointsToConnect,
     )
     const output = solver.getNewSimpleRouteJson()

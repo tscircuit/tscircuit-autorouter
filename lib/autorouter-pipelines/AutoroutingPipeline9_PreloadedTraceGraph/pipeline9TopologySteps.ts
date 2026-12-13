@@ -283,7 +283,8 @@ export const pipeline9TopologySteps = [
         srj: pipeline.srjWithPointPairs!,
         bgaEscapeBoard: {
           inputSrj: pipeline.originalSrj,
-          pointPairs: pipeline.netToPointPairsSolver?.originalPointPairs,
+          pointPairs:
+            pipeline.netToPointPairsSolver?.pointPairsBeforeViaAttachments,
           components: pipeline.componentDetectionSolver?.getOutput(),
         },
       },
