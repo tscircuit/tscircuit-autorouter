@@ -9,10 +9,12 @@ test("routes native OrangeCrab termination branches that share one pad", (): voi
   // Keep all original pads and both completed clock trunks.
   const input: SimpleRouteJson = JSON.parse(
     gunzipSync(
-      readFileSync(
-        new URL(
-          "../fixtures/orangecrab-native-clock-termination.srj.json.gz",
-          import.meta.url,
+      Uint8Array.from(
+        readFileSync(
+          new URL(
+            "../fixtures/orangecrab-native-clock-termination.srj.json.gz",
+            import.meta.url,
+          ),
         ),
       ),
     ).toString(),
