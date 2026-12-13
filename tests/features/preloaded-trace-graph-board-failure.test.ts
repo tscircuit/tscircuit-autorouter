@@ -7,18 +7,18 @@ test("a selected board router exposes its child and propagates failure", (): voi
     layerCount: 4,
     minTraceWidth: 0.19,
     minTraceToPadEdgeClearance: 0.1,
-    bounds: { minX: -2, minY: -2, maxX: 10002, maxY: 10002 },
+    bounds: { minX: -0.4, minY: -0.4, maxX: 2, maxY: 2 },
     connections: [
       {
         name: "signal",
         pointsToConnect: [
-          { x: 0, y: 0, layer: "top", pcb_port_id: "start" },
-          { x: 10000, y: 10000, layer: "top", pcb_port_id: "end" },
+          { x: 0, y: 0.8, layer: "top", pcb_port_id: "pad-0-0.8" },
+          { x: 1.6, y: 0.8, layer: "top", pcb_port_id: "pad-1.6-0.8" },
         ],
       },
     ],
-    obstacles: [-0.8, 0, 0.8].flatMap((x) =>
-      [-0.8, 0, 0.8].map((y) => ({
+    obstacles: [0, 0.8, 1.6].flatMap((x) =>
+      [0, 0.8, 1.6].map((y) => ({
         type: "rect",
         shape: "circle",
         componentId: "U1",
@@ -26,21 +26,19 @@ test("a selected board router exposes its child and propagates failure", (): voi
         width: 0.4,
         height: 0.4,
         layers: ["top"],
-        connectedTo: [],
+        connectedTo: [`pad-${x}-${y}`],
       })),
     ),
-    traces: [
-      {
-        type: "pcb_trace",
-        pcb_trace_id: "fixed",
-        connection_name: "fixed",
-        isFixed: true,
-        route: [
-          { route_type: "wire", x: 5, y: 5, layer: "inner1", width: 0.19 },
-          { route_type: "wire", x: 6, y: 5, layer: "inner1", width: 0.19 },
-        ],
-      },
-    ],
+    traces: ["top", "inner1", "inner2", "bottom"].map((layer) => ({
+      type: "pcb_trace",
+      pcb_trace_id: `barrier-${layer}`,
+      connection_name: "barrier",
+      isFixed: true,
+      route: [
+        { route_type: "wire", x: 0.8, y: -0.4, layer, width: 0.19 },
+        { route_type: "wire", x: 0.8, y: 2, layer, width: 0.19 },
+      ],
+    })),
   }
   const solver = new PreloadedTraceGraphSolver({
     sharedEdgeSegments: [],
@@ -52,15 +50,21 @@ test("a selected board router exposes its child and propagates failure", (): voi
         {
           componentId: "U1",
           componentKind: "bga",
-          bounds: { __type: "rect", minX: -1, minY: -1, maxX: 1, maxY: 1 },
+          bounds: {
+            __type: "rect",
+            minX: -0.2,
+            minY: -0.2,
+            maxX: 1.8,
+            maxY: 1.8,
+          },
         },
       ],
     },
   })
   const child = solver.activeSubSolver
   expect(child).not.toBeNull()
-  solver.step()
-  expect(child!.failure).toBe("grid_budget")
+  solver.solve()
+  expect(child!.failure).toBe("no_path")
   expect(solver.failed).toBeTrue()
   expect(solver.solved).toBeFalse()
   expect(solver.error).toBe(`BGA escape routing: ${child!.error}`)

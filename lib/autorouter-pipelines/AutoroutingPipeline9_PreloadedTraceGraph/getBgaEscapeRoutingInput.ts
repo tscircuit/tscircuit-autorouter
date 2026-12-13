@@ -2,6 +2,7 @@ import {
   cellsPerBallPitch,
   type BgaEscapeRoutingSolverInput,
   type BgaTrace,
+  hasLocalThroughViaEscapes,
 } from "@tscircuit/bga-escape-routing-solver"
 import { BgaGrid } from "lib/solvers/BgaTopologyGeneratorSolver/bga-grid"
 import type { DetectedComponent } from "lib/solvers/ComponentDetectionSolver/ComponentDetectionSolver"
@@ -141,7 +142,7 @@ export function getBgaEscapeRoutingInput({
       return freeWidth >= width && freeWidth - width < pitch / cellsPerBallPitch
     })
     if (narrowChannel) {
-      return {
+      const routingInput: BgaEscapeRoutingSolverInput = {
         board: {
           bounds: inputSrj.bounds,
           layerCount: inputSrj.layerCount,
@@ -160,6 +161,8 @@ export function getBgaEscapeRoutingInput({
         signalLayers,
         bga: { center: balls[0]!.center, pitch },
       }
+      if (!hasLocalThroughViaEscapes(routingInput)) return
+      return routingInput
     }
   }
 }
