@@ -26,6 +26,7 @@ export class Pipeline9BoardEdgeRepairSolver extends BaseSolver {
   override stats = {
     attempted: false,
     accepted: false,
+    addedViaCount: 0,
     pathSearchNodeCount: 0,
   }
   private routes: HighDensityRoute[]
@@ -98,6 +99,9 @@ export class Pipeline9BoardEdgeRepairSolver extends BaseSolver {
       context.traceContactGuard.getNewContactPairs(result.routes).length === 0
     ) {
       this.stats.accepted = true
+      this.stats.addedViaCount =
+        result.routes.reduce((sum, route) => sum + route.vias.length, 0) -
+        this.routes.reduce((sum, route) => sum + route.vias.length, 0)
       this.routes = result.routes
     }
     this.activeSubSolver = undefined

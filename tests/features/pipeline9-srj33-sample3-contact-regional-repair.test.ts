@@ -67,8 +67,7 @@ test("Pipeline9 clears pad and outline violations on SRJ33 sample 3", async (): 
       ).toBeFalse()
     }
   }
-  // Record the drill sites in each native router's repaired snapshot.
-  expect(viaLocations.size).toBe(process.platform === "linux" ? 116 : 122)
+  expect(viaLocations.size).toBeLessThanOrEqual(114)
   const output = solver.getOutputSimpleRouteJson()
   const outputCircuitJson = convertToCircuitJson(output, output.traces!, {
     originalSrj: scenario,
