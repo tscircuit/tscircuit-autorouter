@@ -38,7 +38,14 @@ test("plans the A64 data strobes beside fixed inner-layer DQ13 copper", async ()
         (node.height + cell.height) / 2 - 1e-6,
   )
   const pairs = inCell.flatMap((node) => node.portPointsInPairs!)
-  expect(pairs.length).toBeGreaterThan(0)
+  const boardPlan = solver.preloadedTraceGraphSolver?.bgaEscapePlan
+  if (boardPlan) {
+    expect(boardPlan.routes).toHaveLength(
+      solver.netToPointPairsSolver!.newConnections.length,
+    )
+  } else {
+    expect(pairs.length).toBeGreaterThan(0)
+  }
   const layerChanges = pairs.filter(([entry, exit]) => entry.z !== exit.z)
 
   const dq13 = input.traces!.find(
@@ -66,6 +73,16 @@ test("plans the A64 data strobes beside fixed inner-layer DQ13 copper", async ()
   })
   expect(coveringWire).toHaveLength(1)
   const wire = coveringWire[0]!
+  if (boardPlan) {
+    const vias = boardPlan.routes.flatMap((route) => route.vias ?? [])
+    expect(
+      vias.every(
+        (via): boolean =>
+          pointToSegmentDistance(via, wire.points[0]!, wire.points[1]!) >=
+          (wire.width + solver.viaDiameter) / 2,
+      ),
+    ).toBeTrue()
+  }
 
   const svg = getSvgFromGraphicsObject(
     {
