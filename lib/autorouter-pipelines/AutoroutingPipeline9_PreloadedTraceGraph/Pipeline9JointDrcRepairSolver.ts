@@ -17,6 +17,7 @@ import { BaseSolver } from "lib/solvers/BaseSolver"
 import { isObstacleConnectedToRoute } from "lib/solvers/TraceWidthSolver/isObstacleConnectedToRoute"
 import { combinePreloadedAndRoutedTraces } from "lib/utils/combinePreloadedAndRoutedTraces"
 import { createPipeline9AutoroutingDrcEvaluator } from "./createPipeline9AutoroutingDrcEvaluator"
+import { getPreloadedTraceClearanceSettings } from "./hasImmutableCopper"
 import { createPipeline9ReferenceDrcGuard } from "./createPipeline9ReferenceDrcGuard"
 import { canValidatePipeline9ReferenceCopper } from "./canValidatePipeline9ReferenceCopper"
 import { convertToCircuitJson } from "lib/utils/convertToCircuitJson"
@@ -928,10 +929,8 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
     const hasNativePreloadedTraces =
       params.updatedPreloadedTraces.length > 0 ||
       (params.originalSrj.traces?.length ?? 0) > 0
-    const hasFixedPreloadedTraces = params.updatedPreloadedTraces.some(
-      (trace) => trace.isFixed === true,
-    )
-    const clearanceTolerance = hasFixedPreloadedTraces ? 1e-8 : undefined
+    const { hasFixedPreloadedTraces, clearanceTolerance } =
+      getPreloadedTraceClearanceSettings(params.updatedPreloadedTraces)
     const evaluateInitialDrc = createPipeline9AutoroutingDrcEvaluator({
       clearanceTolerance,
       includeBoardClearance: true,
