@@ -7,17 +7,19 @@ import type { HighDensityRoute } from "lib/types/high-density-types"
 import { getConnectivityMapFromSimpleRouteJson } from "lib/utils/getConnectivityMapFromSimpleRouteJson"
 
 test("a board-edge finding alone starts regional repair on a rectangular board", () => {
-  const routes: HighDensityRoute[] = [{
-    connectionName: "signal",
-    traceThickness: 0.2,
-    viaDiameter: 0.4,
-    vias: [],
-    route: [
-      { x: 2, y: 2, z: 0, pcb_port_id: "a" },
-      { x: 4, y: 0.15, z: 0 },
-      { x: 6, y: 2, z: 0, pcb_port_id: "b" },
-    ],
-  }]
+  const routes: HighDensityRoute[] = [
+    {
+      connectionName: "signal",
+      traceThickness: 0.2,
+      viaDiameter: 0.4,
+      vias: [],
+      route: [
+        { x: 2, y: 2, z: 0, pcb_port_id: "a" },
+        { x: 4, y: 0.15, z: 0 },
+        { x: 6, y: 2, z: 0, pcb_port_id: "b" },
+      ],
+    },
+  ]
   const srj: SimpleRouteJson = {
     layerCount: 2,
     minTraceWidth: 0.2,
@@ -31,13 +33,15 @@ test("a board-edge finding alone starts regional repair on a rectangular board",
       layers: ["top"],
       connectedTo: ["signal", i === 0 ? "a" : "b"],
     })),
-    connections: [{
-      name: "signal",
-      pointsToConnect: [
-        { x: 2, y: 2, layer: "top", pcb_port_id: "a" },
-        { x: 6, y: 2, layer: "top", pcb_port_id: "b" },
-      ],
-    }],
+    connections: [
+      {
+        name: "signal",
+        pointsToConnect: [
+          { x: 2, y: 2, layer: "top", pcb_port_id: "a" },
+          { x: 6, y: 2, layer: "top", pcb_port_id: "b" },
+        ],
+      },
+    ],
   }
   const connMap = getConnectivityMapFromSimpleRouteJson(srj)
   const joint = new Pipeline9JointDrcRepairSolver({

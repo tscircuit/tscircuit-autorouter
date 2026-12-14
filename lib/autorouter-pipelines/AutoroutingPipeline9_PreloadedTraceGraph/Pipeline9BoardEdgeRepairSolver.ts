@@ -110,7 +110,8 @@ export class Pipeline9BoardEdgeRepairSolver extends BaseSolver {
   }
 
   override visualize(): GraphicsObject {
-    const { originalSrj, newConnections, viaHoleDiameter, connMap } = this.params
+    const { originalSrj, newConnections, viaHoleDiameter, connMap } =
+      this.params
     const traces = convertHdRoutesToSimplifiedPcbTraces({
       hdRoutes: this.routes,
       originalConnections: originalSrj.connections,
