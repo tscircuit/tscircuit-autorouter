@@ -87,17 +87,18 @@ export function getBgaEscapeRoutingInput({
   )
     return
 
-  const terminalIds = new Set(
-    pointPairs.flatMap((pair) =>
-      pair.pointsToConnect.map((point) => point.pcb_port_id),
-    ),
+  const terminalIds = pointPairs.flatMap((pair) =>
+    pair.pointsToConnect.map((point) => point.pcb_port_id),
   )
+  const distinctTerminalIds = new Set(terminalIds)
+  // Branches of one pad must share one escape, rather than compete for vias.
+  const hasSharedTerminal = distinctTerminalIds.size < terminalIds.length
   // The MST omits branches that supplied copper already connects.
   const connections = inputSrj.connections
     .map((connection) => ({
       ...connection,
       pointsToConnect: connection.pointsToConnect.filter((point) =>
-        terminalIds.has(point.pcb_port_id),
+        distinctTerminalIds.has(point.pcb_port_id),
       ),
     }))
     .filter((connection) => connection.pointsToConnect.length >= 2)
@@ -141,7 +142,7 @@ export function getBgaEscapeRoutingInput({
         inputSrj.minTraceWidth
       return freeWidth >= width && freeWidth - width < pitch / cellsPerBallPitch
     })
-    if (narrowChannel) {
+    if (narrowChannel || hasSharedTerminal) {
       const routingInput: BgaEscapeRoutingSolverInput = {
         board: {
           bounds: inputSrj.bounds,
@@ -150,6 +151,8 @@ export function getBgaEscapeRoutingInput({
           minBoardEdgeClearance: inputSrj.minBoardEdgeClearance,
           minViaHoleEdgeToViaHoleEdgeClearance:
             inputSrj.minViaHoleEdgeToViaHoleEdgeClearance,
+          minPadEdgeToPadEdgeClearance:
+            inputSrj.minPadEdgeToPadEdgeClearance ?? 0.1,
           traceClearance: clearance,
           viaToPadClearance: getViaToPadClearance(inputSrj) ?? clearance,
           via: getViaDimensions(inputSrj),

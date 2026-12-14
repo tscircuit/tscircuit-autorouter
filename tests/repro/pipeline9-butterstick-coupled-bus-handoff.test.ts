@@ -4,19 +4,19 @@ import { getBugReportSnapshotSvg } from "lib/testing/getBugReportSnapshotSvg"
 import type { SimpleRouteJson } from "lib/types"
 import inputJson from "../../fixtures/bug-reports/butterstick-coupled-bus-handoff/butterstick-coupled-bus-handoff.srj.json"
 
-test("ButterStick cannot finish after its coupled buses", async (): Promise<void> => {
+test("ButterStick finishes without moving its coupled buses", async (): Promise<void> => {
   const input = structuredClone(inputJson) as SimpleRouteJson
   const solver = new AutoroutingPipelineSolver9_PreloadedTraceGraph(input, {
     capacityDepth: 8,
     cacheProvider: null,
   })
   solver.solve()
-  expect(solver.failed).toBe(true)
+  expect(solver.solved).toBe(true)
   await expect(
     getBugReportSnapshotSvg({
       inputSrj: input,
       srjWithPointPairs: solver.srjWithPointPairs!,
-      routedTraces: [],
+      routedTraces: solver.getOutputSimplifiedPcbTraces(),
       drcOptions: {
         traceClearance: input.minTraceToPadEdgeClearance,
         viaToPadClearance: input.minViaEdgeToPadEdgeClearance,
