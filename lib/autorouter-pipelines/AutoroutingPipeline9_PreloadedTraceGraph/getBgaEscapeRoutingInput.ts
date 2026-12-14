@@ -1,5 +1,4 @@
 import {
-  cellsPerBallPitch,
   type BgaEscapeRoutingSolverInput,
   type BgaTrace,
   hasLocalThroughViaEscapes,
@@ -132,37 +131,27 @@ export function getBgaEscapeRoutingInput({
     const grid = BgaGrid.fromObstacles(balls)
     if (!grid) continue
     const pitch = Math.round(Math.min(grid.pitchX, grid.pitchY) * 1e6) / 1e6
-    const freeWidth =
-      pitch - Math.max(grid.padWidth, grid.padHeight) - 2 * clearance
-    const narrowChannel = inputSrj.connections.some((connection) => {
-      const width =
-        connection.nominalTraceWidth ??
-        connection.width ??
-        inputSrj.minTraceWidth
-      return freeWidth >= width && freeWidth - width < pitch / cellsPerBallPitch
-    })
-    if (narrowChannel) {
-      const routingInput: BgaEscapeRoutingSolverInput = {
-        board: {
-          bounds: inputSrj.bounds,
-          layerCount: inputSrj.layerCount,
-          minTraceWidth: inputSrj.minTraceWidth,
-          minBoardEdgeClearance: inputSrj.minBoardEdgeClearance,
-          minViaHoleEdgeToViaHoleEdgeClearance:
-            inputSrj.minViaHoleEdgeToViaHoleEdgeClearance,
-          traceClearance: clearance,
-          viaToPadClearance: getViaToPadClearance(inputSrj) ?? clearance,
-          via: getViaDimensions(inputSrj),
-          obstacles: inputSrj.obstacles,
-          connections,
-          fixedTraces: inputSrj.traces,
-        },
-        pointPairs,
-        signalLayers,
-        bga: { center: balls[0]!.center, pitch },
-      }
-      if (!hasLocalThroughViaEscapes(routingInput)) return
-      return routingInput
+    // Fixed copper can narrow a channel even when the original ball spacing does not.
+    const routingInput: BgaEscapeRoutingSolverInput = {
+      board: {
+        bounds: inputSrj.bounds,
+        layerCount: inputSrj.layerCount,
+        minTraceWidth: inputSrj.minTraceWidth,
+        minBoardEdgeClearance: inputSrj.minBoardEdgeClearance,
+        minViaHoleEdgeToViaHoleEdgeClearance:
+          inputSrj.minViaHoleEdgeToViaHoleEdgeClearance,
+        traceClearance: clearance,
+        viaToPadClearance: getViaToPadClearance(inputSrj) ?? clearance,
+        via: getViaDimensions(inputSrj),
+        obstacles: inputSrj.obstacles,
+        connections,
+        fixedTraces: inputSrj.traces,
+      },
+      pointPairs,
+      signalLayers,
+      bga: { center: balls[0]!.center, pitch },
     }
+    if (!hasLocalThroughViaEscapes(routingInput)) return
+    return routingInput
   }
 }
