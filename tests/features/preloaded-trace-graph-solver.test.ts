@@ -68,7 +68,7 @@ test("preloaded traces reserve existing ports without changing graph topology", 
     getConnectivityMapFromSimpleRouteJson(srj).getNetConnectedToId(
       "fixed-trace",
     )
-  const solver = new PreloadedTraceGraphSolver(sharedEdgeSegments, srj)
+  const solver = new PreloadedTraceGraphSolver({ sharedEdgeSegments, srj })
 
   solver.solve()
 

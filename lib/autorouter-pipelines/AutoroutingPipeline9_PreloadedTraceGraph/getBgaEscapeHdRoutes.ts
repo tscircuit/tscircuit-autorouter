@@ -1,3 +1,4 @@
+import type { GraphicsObject } from "graphics-debug"
 import type { HighDensityIntraNodeRoute } from "lib/types/high-density-types"
 import type {
   SimpleRouteConnection,
@@ -7,6 +8,11 @@ import type {
 import { getViaDimensions } from "lib/utils/getViaDimensions"
 import { mapLayerNameToZ } from "lib/utils/mapLayerNameToZ"
 import { createPipeline9AutoroutingDrcEvaluator } from "./createPipeline9AutoroutingDrcEvaluator"
+
+export type CompletedBoardPlan = {
+  routes: HighDensityIntraNodeRoute[]
+  graphics: GraphicsObject
+}
 
 export function getBgaEscapeHdRoutes({
   inputSrj,

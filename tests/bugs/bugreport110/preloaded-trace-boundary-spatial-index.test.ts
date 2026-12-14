@@ -53,7 +53,10 @@ test("preloaded copper indexes nearby boundaries without losing tolerance or lay
       },
     ],
   }
-  const solver = new PreloadedTraceGraphSolver(boundaries, srj)
+  const solver = new PreloadedTraceGraphSolver({
+    sharedEdgeSegments: boundaries,
+    srj,
+  })
   solver.solve()
   expect(solver.solved).toBe(true)
   expect(solver.getOutput()).toBe(boundaries)
@@ -64,7 +67,7 @@ test("preloaded copper indexes nearby boundaries without losing tolerance or lay
       .map((port) => port.segmentPortPointId),
   ).toEqual(["port-0-0", "port-1-0"])
   expect(solver.stats.boundaryDistanceCheckCount).toBe(2)
-  const empty = new PreloadedTraceGraphSolver([], srj)
+  const empty = new PreloadedTraceGraphSolver({ sharedEdgeSegments: [], srj })
   empty.solve()
   expect(empty.getOutput()).toEqual([])
   expect(empty.stats.boundaryDistanceCheckCount).toBe(0)
