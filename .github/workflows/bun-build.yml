@@ -1,5 +1,5 @@
 # Created using @tscircuit/plop (npm install -g @tscircuit/plop)
-name: Verify ButterStick Bus package
+name: Verify final ButterStick Bus and autorouter packages
 
 on:
   workflow_dispatch:
@@ -12,12 +12,22 @@ jobs:
   build:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - repository: tscircuit/bus-lanes-solver
+            ref: f58093c9ccdf11b09a5c3135f4f27627f638866d
+            runtime-check: scripts/check-package.ts
+          - repository: tscircuit/tscircuit-autorouter
+            ref: 707b4b29dec640afe42aae7eec3701d0b28776f5
+            runtime-check: scripts/check-solver-runtime-packaging.ts
 
     steps:
       - uses: actions/checkout@v3
         with:
-          repository: tscircuit/bus-lanes-solver
-          ref: fb7652fe7530fbfbcf0948ebbb09e44727765742
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.ref }}
 
       - name: Setup bun
         uses: oven-sh/setup-bun@v1
@@ -34,7 +44,7 @@ jobs:
         run: bun run build
 
       - name: Check packed solver runtime consumers
-        run: bun scripts/check-package.ts
+        run: bun ${{ matrix.runtime-check }}
 
       - name: Create npm package tarball
         id: create-npm-package-tarball
