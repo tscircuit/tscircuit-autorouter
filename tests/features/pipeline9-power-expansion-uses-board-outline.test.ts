@@ -9,8 +9,11 @@ test("power expansion receives the physical outline and declared clearance befor
     minBoardEdgeClearance: 0.25,
     bounds: { minX: 0, minY: 0, maxX: 8, maxY: 8 },
     outline: [
-      { x: 0, y: 0 }, { x: 8, y: 0 }, { x: 8, y: 8 },
-      { x: 4, y: 3 }, { x: 0, y: 8 },
+      { x: 0, y: 0 },
+      { x: 8, y: 0 },
+      { x: 8, y: 8 },
+      { x: 4, y: 3 },
+      { x: 0, y: 8 },
     ],
     connections: [],
     obstacles: [],
@@ -19,8 +22,11 @@ test("power expansion receives the physical outline and declared clearance befor
   pipeline.getNewTracesBeforePowerExpansion = () => []
   pipeline.getUpdatedPreloadedTraces = () => []
   expect(pipeline.pipeline9JointDrcRepairSolver).toBeUndefined()
-  const expansion = pipeline.pipelineDef.find(step => step.solverName === "powerTraceExpansionSolver")!
+  const expansion = pipeline.pipelineDef.find(
+    (step) => step.solverName === "powerTraceExpansionSolver",
+  )!
   expect(expansion.getConstructorParams(pipeline)[0]).toMatchObject({
-    boardOutline: srj.outline, minBoardEdgeClearance: 0.25,
+    boardOutline: srj.outline,
+    minBoardEdgeClearance: 0.25,
   })
 })
