@@ -151,6 +151,8 @@ export function getBgaEscapeRoutingInput({
           minBoardEdgeClearance: inputSrj.minBoardEdgeClearance,
           minViaHoleEdgeToViaHoleEdgeClearance:
             inputSrj.minViaHoleEdgeToViaHoleEdgeClearance,
+          minPadEdgeToPadEdgeClearance:
+            inputSrj.minPadEdgeToPadEdgeClearance,
           traceClearance: clearance,
           viaToPadClearance: getViaToPadClearance(inputSrj) ?? clearance,
           via: getViaDimensions(inputSrj),
