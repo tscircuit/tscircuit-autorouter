@@ -2,6 +2,7 @@ import {
   cellsPerBallPitch,
   type BgaEscapeRoutingSolverInput,
   type BgaTrace,
+  hasLocalThroughViaEscapes,
 } from "@tscircuit/bga-escape-routing-solver"
 import { BgaGrid } from "lib/solvers/BgaTopologyGeneratorSolver/bga-grid"
 import type { DetectedComponent } from "lib/solvers/ComponentDetectionSolver/ComponentDetectionSolver"
@@ -77,12 +78,7 @@ export function getBgaEscapeRoutingInput({
       "BGA routing requires point-paired connections and detected components",
     )
   }
-  const expectedPairs = inputSrj.connections.reduce(
-    (total, connection) => total + connection.pointsToConnect.length - 1,
-    0,
-  )
   if (
-    pointPairs.length !== expectedPairs ||
     pointPairs.some(
       (pair) =>
         pair.pointsToConnect.length !== 2 ||
@@ -91,6 +87,26 @@ export function getBgaEscapeRoutingInput({
   )
     return
 
+  const terminalIds = pointPairs.flatMap((pair) =>
+    pair.pointsToConnect.map((point) => point.pcb_port_id),
+  )
+  const distinctTerminalIds = new Set(terminalIds)
+  // Branches of one pad must share one escape, rather than compete for vias.
+  const hasSharedTerminal = distinctTerminalIds.size < terminalIds.length
+  // The MST omits branches that supplied copper already connects.
+  const connections = inputSrj.connections
+    .map((connection) => ({
+      ...connection,
+      pointsToConnect: connection.pointsToConnect.filter((point) =>
+        distinctTerminalIds.has(point.pcb_port_id),
+      ),
+    }))
+    .filter((connection) => connection.pointsToConnect.length >= 2)
+  const expectedPairs = connections.reduce(
+    (total, connection) => total + connection.pointsToConnect.length - 1,
+    0,
+  )
+  if (pointPairs.length !== expectedPairs) return
   const signalLayers = getBgaSignalLayers(inputSrj)
   if (!signalLayers.some((z) => z > 0 && z < inputSrj.layerCount - 1)) return
   const bgaIds = new Set(
@@ -126,8 +142,8 @@ export function getBgaEscapeRoutingInput({
         inputSrj.minTraceWidth
       return freeWidth >= width && freeWidth - width < pitch / cellsPerBallPitch
     })
-    if (narrowChannel) {
-      return {
+    if (narrowChannel || hasSharedTerminal) {
+      const routingInput: BgaEscapeRoutingSolverInput = {
         board: {
           bounds: inputSrj.bounds,
           layerCount: inputSrj.layerCount,
@@ -135,17 +151,21 @@ export function getBgaEscapeRoutingInput({
           minBoardEdgeClearance: inputSrj.minBoardEdgeClearance,
           minViaHoleEdgeToViaHoleEdgeClearance:
             inputSrj.minViaHoleEdgeToViaHoleEdgeClearance,
+          minPadEdgeToPadEdgeClearance:
+            inputSrj.minPadEdgeToPadEdgeClearance ?? 0.1,
           traceClearance: clearance,
           viaToPadClearance: getViaToPadClearance(inputSrj) ?? clearance,
           via: getViaDimensions(inputSrj),
           obstacles: inputSrj.obstacles,
-          connections: inputSrj.connections,
+          connections,
           fixedTraces: inputSrj.traces,
         },
         pointPairs,
         signalLayers,
         bga: { center: balls[0]!.center, pitch },
       }
+      if (!hasLocalThroughViaEscapes(routingInput)) return
+      return routingInput
     }
   }
 }
