@@ -1,5 +1,5 @@
 # Created using @tscircuit/plop (npm install -g @tscircuit/plop)
-name: Verify final ButterStick Bus and autorouter packages
+name: Verify final ButterStick autorouter default spacing
 
 on:
   workflow_dispatch:
@@ -16,11 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - repository: tscircuit/bus-lanes-solver
-            ref: f58093c9ccdf11b09a5c3135f4f27627f638866d
-            runtime-check: scripts/check-package.ts
           - repository: tscircuit/tscircuit-autorouter
-            ref: 707b4b29dec640afe42aae7eec3701d0b28776f5
+            ref: 6184978d879bf0870b98839f05d0039b634d4f36
             runtime-check: scripts/check-solver-runtime-packaging.ts
 
     steps:
