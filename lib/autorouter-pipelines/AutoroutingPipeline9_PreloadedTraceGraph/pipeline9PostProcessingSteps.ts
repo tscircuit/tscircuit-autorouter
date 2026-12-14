@@ -9,6 +9,7 @@ import { getRepairCenter } from "./applyPipeline9RegionalB01Repairs"
 import { getViaToPadClearance } from "lib/utils/getViaToPadClearance"
 import { RELAXED_DRC_OPTIONS } from "lib/utils/drcPresets"
 import { createPipeline9AutoroutingDrcEvaluator } from "./createPipeline9AutoroutingDrcEvaluator"
+import { getPreloadedTraceClearanceSettings } from "./hasImmutableCopper"
 import {
   GlobalDrcForceImproveSolver,
   type GlobalDrcForceImproveSolverParams,
@@ -218,7 +219,10 @@ export const pipeline9PostProcessingSteps = [
       const hdRoutes = canonicalizePipeline9HdRoutes(
         pipeline.exactRerouteSolver!.getOutput(),
       )
+      const { clearanceTolerance } =
+        getPreloadedTraceClearanceSettings(preloadedTraces)
       const evaluateCleanupDrc = createPipeline9AutoroutingDrcEvaluator({
+        clearanceTolerance,
         inputSrj,
         srjWithPointPairs: pipeline.srjWithPointPairs!,
         includeBoardClearance: true,
@@ -381,7 +385,10 @@ export const pipeline9PostProcessingSteps = [
         resolveConnectedTraceAliases: true,
       })
       return [
-        { ...input, boardOutline: input.outline },
+        {
+          ...input,
+          boardOutline: input.outline?.length ? input.outline : undefined,
+        },
         {
           allowNewVias: false,
           widenInPlaceAtSearchLimit: true,
