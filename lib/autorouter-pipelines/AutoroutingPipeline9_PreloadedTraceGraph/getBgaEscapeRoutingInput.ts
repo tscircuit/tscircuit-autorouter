@@ -1,4 +1,5 @@
 import {
+  cellsPerBallPitch,
   type BgaEscapeRoutingSolverInput,
   type BgaTrace,
   hasLocalThroughViaEscapes,
@@ -86,17 +87,18 @@ export function getBgaEscapeRoutingInput({
   )
     return
 
-  const terminalIds = new Set(
-    pointPairs.flatMap((pair) =>
-      pair.pointsToConnect.map((point) => point.pcb_port_id),
-    ),
+  const terminalIds = pointPairs.flatMap((pair) =>
+    pair.pointsToConnect.map((point) => point.pcb_port_id),
   )
+  const distinctTerminalIds = new Set(terminalIds)
+  // Branches of one pad must share one escape, rather than compete for vias.
+  const hasSharedTerminal = distinctTerminalIds.size < terminalIds.length
   // The MST omits branches that supplied copper already connects.
   const connections = inputSrj.connections
     .map((connection) => ({
       ...connection,
       pointsToConnect: connection.pointsToConnect.filter((point) =>
-        terminalIds.has(point.pcb_port_id),
+        distinctTerminalIds.has(point.pcb_port_id),
       ),
     }))
     .filter((connection) => connection.pointsToConnect.length >= 2)
@@ -131,27 +133,37 @@ export function getBgaEscapeRoutingInput({
     const grid = BgaGrid.fromObstacles(balls)
     if (!grid) continue
     const pitch = Math.round(Math.min(grid.pitchX, grid.pitchY) * 1e6) / 1e6
-    // Fixed copper can narrow a channel even when the original ball spacing does not.
-    const routingInput: BgaEscapeRoutingSolverInput = {
-      board: {
-        bounds: inputSrj.bounds,
-        layerCount: inputSrj.layerCount,
-        minTraceWidth: inputSrj.minTraceWidth,
-        minBoardEdgeClearance: inputSrj.minBoardEdgeClearance,
-        minViaHoleEdgeToViaHoleEdgeClearance:
-          inputSrj.minViaHoleEdgeToViaHoleEdgeClearance,
-        traceClearance: clearance,
-        viaToPadClearance: getViaToPadClearance(inputSrj) ?? clearance,
-        via: getViaDimensions(inputSrj),
-        obstacles: inputSrj.obstacles,
-        connections,
-        fixedTraces: inputSrj.traces,
-      },
-      pointPairs,
-      signalLayers,
-      bga: { center: balls[0]!.center, pitch },
+    const freeWidth =
+      pitch - Math.max(grid.padWidth, grid.padHeight) - 2 * clearance
+    const narrowChannel = inputSrj.connections.some((connection) => {
+      const width =
+        connection.nominalTraceWidth ??
+        connection.width ??
+        inputSrj.minTraceWidth
+      return freeWidth >= width && freeWidth - width < pitch / cellsPerBallPitch
+    })
+    if (narrowChannel || hasSharedTerminal) {
+      const routingInput: BgaEscapeRoutingSolverInput = {
+        board: {
+          bounds: inputSrj.bounds,
+          layerCount: inputSrj.layerCount,
+          minTraceWidth: inputSrj.minTraceWidth,
+          minBoardEdgeClearance: inputSrj.minBoardEdgeClearance,
+          minViaHoleEdgeToViaHoleEdgeClearance:
+            inputSrj.minViaHoleEdgeToViaHoleEdgeClearance,
+          traceClearance: clearance,
+          viaToPadClearance: getViaToPadClearance(inputSrj) ?? clearance,
+          via: getViaDimensions(inputSrj),
+          obstacles: inputSrj.obstacles,
+          connections,
+          fixedTraces: inputSrj.traces,
+        },
+        pointPairs,
+        signalLayers,
+        bga: { center: balls[0]!.center, pitch },
+      }
+      if (!hasLocalThroughViaEscapes(routingInput)) return
+      return routingInput
     }
-    if (!hasLocalThroughViaEscapes(routingInput)) return
-    return routingInput
   }
 }
