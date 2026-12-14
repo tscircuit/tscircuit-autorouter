@@ -18,7 +18,10 @@ test("cleanup removes a layer excursion through staggered obstacles only after v
       { x: 5, y: 3, z: 0 },
       { x: 6, y: 3, z: 0, pcb_port_id: "b" },
     ],
-    vias: [{ x: 2, y: 3 }, { x: 5, y: 3 }],
+    vias: [
+      { x: 2, y: 3 },
+      { x: 5, y: 3 },
+    ],
   }
   const clearance = 0.1
   const srj: SimpleRouteJson = {
@@ -29,9 +32,17 @@ test("cleanup removes a layer excursion through staggered obstacles only after v
     minViaDiameter: signal.viaDiameter,
     minTraceToPadEdgeClearance: clearance,
     minBoardEdgeClearance: 0.2,
-    obstacles: [{ x: 3, y: 1.9 }, { x: 4, y: 4.1 }].map((center, index) => ({
-      type: "rect", center, width: 0.5, height: 2.9,
-      layers: ["top"], zLayers: [0], connectedTo: [`pad${index}`],
+    obstacles: [
+      { x: 3, y: 1.9 },
+      { x: 4, y: 4.1 },
+    ].map((center, index) => ({
+      type: "rect",
+      center,
+      width: 0.5,
+      height: 2.9,
+      layers: ["top"],
+      zLayers: [0],
+      connectedTo: [`pad${index}`],
     })),
   }
   const original = structuredClone(signal)
@@ -55,16 +66,21 @@ test("cleanup removes a layer excursion through staggered obstacles only after v
         vias: trace!.vias.length,
         points: trace!.route.length,
       }),
-      isValid: ([trace]) => trace!.route.every((point, i, points) => {
-        const next = points[i + 1]
-        if (!next || point.z !== 0 || next.z !== 0) return true
-        return srj.obstacles.every(({ center, width, height }) =>
-          segmentToBoundsMinDistance(point, next, {
-            minX: center.x - width / 2, maxX: center.x + width / 2,
-            minY: center.y - height / 2, maxY: center.y + height / 2,
-          }) >= clearance + signal.traceThickness / 2,
-        )
-      }),
+      isValid: ([trace]) =>
+        trace!.route.every((point, i, points) => {
+          const next = points[i + 1]
+          if (!next || point.z !== 0 || next.z !== 0) return true
+          return srj.obstacles.every(
+            ({ center, width, height }) =>
+              segmentToBoundsMinDistance(point, next, {
+                minX: center.x - width / 2,
+                maxX: center.x + width / 2,
+                minY: center.y - height / 2,
+                maxY: center.y + height / 2,
+              }) >=
+              clearance + signal.traceThickness / 2,
+          )
+        }),
     })
     solver.solve()
     const result = solver.getOutput()[0]!
@@ -74,7 +90,7 @@ test("cleanup removes a layer excursion through staggered obstacles only after v
     expect(signal).toEqual(original)
     if (targetViaCount === 0) {
       expect(solver.planarViaRemoval!.iterations).toBeGreaterThan(1)
-      expect(result.route.every(point => point.z === 0)).toBeTrue()
+      expect(result.route.every((point) => point.z === 0)).toBeTrue()
       expect(solver.params.isValid([result])).toBeTrue()
     } else {
       expect(solver.planarViaRemoval).toBeUndefined()

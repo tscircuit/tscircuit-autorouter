@@ -194,9 +194,11 @@ export class Pipeline9EffortCleanupSolver extends BaseSolver {
           srj,
           viaHoleDiameter: cleanup.viaHoleDiameter,
           traceClearance:
-            srj.minTraceToPadEdgeClearance ?? RELAXED_DRC_OPTIONS.traceClearance,
+            srj.minTraceToPadEdgeClearance ??
+            RELAXED_DRC_OPTIONS.traceClearance,
           viaClearance:
-            srj.minPadEdgeToPadEdgeClearance ?? RELAXED_DRC_OPTIONS.viaClearance,
+            srj.minPadEdgeToPadEdgeClearance ??
+            RELAXED_DRC_OPTIONS.viaClearance,
           gridSize: 0.1,
           heuristicWeight: 1.5,
         }),
