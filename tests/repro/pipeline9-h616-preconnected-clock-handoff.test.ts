@@ -8,10 +8,12 @@ import type { SimpleRouteJson } from "lib/types"
 
 const input = JSON.parse(
   gunzipSync(
-    readFileSync(
-      new URL(
-        "../fixtures/h616-native-clock-handoff.srj.json.gz",
-        import.meta.url,
+    Uint8Array.from(
+      readFileSync(
+        new URL(
+          "../fixtures/h616-native-clock-handoff.srj.json.gz",
+          import.meta.url,
+        ),
       ),
     ),
   ).toString("utf8"),
