@@ -1,7 +1,7 @@
 {
   "name": "@tscircuit/capacity-autorouter",
   "main": "./dist/index.js",
-  "version": "0.0.1180",
+  "version": "0.0.1181",
   "type": "module",
   "repository": {
     "type": "git",
