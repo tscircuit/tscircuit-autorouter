@@ -1,7 +1,7 @@
 {
   "name": "@tscircuit/capacity-autorouter",
   "main": "./dist/index.js",
-  "version": "0.0.1176",
+  "version": "0.0.1179",
   "type": "module",
   "repository": {
     "type": "git",
@@ -64,11 +64,11 @@
     "@tscircuit/length-matching-solver": "git+https://github.com/tscircuit/length-matching-solver.git#807fcd9286ad1d8b1caaab96a2875c836da0db97",
     "@tscircuit/math-utils": "0.0.39",
     "@tscircuit/pcb-trace-linter": "github:tscircuit/pcb-trace-linter#4c035f9d40ffb03ba547a08975b5e64b20371123",
-    "@tscircuit/power-trace-expander": "git+https://github.com/tscircuit/power-trace-expander.git#ac846d4572cf61ad095f0fac3a88f70e85e02532",
+    "@tscircuit/power-trace-expander": "git+https://github.com/tscircuit/power-trace-expander.git#6fe3f13fc086cd9cca9d04093a3114b64fa74d75",
     "@tscircuit/power-trace-expander-baseline": "git+https://github.com/tscircuit/power-trace-expander.git#01ce27085607c0ee22573a39cce232d73580b7c0",
     "@tscircuit/rectdiff": "0.0.56",
     "@tscircuit/repair04": "https://codeload.github.com/tscircuit/repair04/tar.gz/fb3e307cc2b1cac2968f641f6a85e9d54cdbbe77",
-    "@tscircuit/trace-simplification-solver": "github:tscircuit/trace-simplification-solver#eb95771ae6bbc6f56ea67eda3e82bafa97fadaab",
+    "@tscircuit/trace-simplification-solver": "github:tscircuit/trace-simplification-solver#75adb029d7fabb8aa4b3dec172608c97468e3cc5",
     "@types/bun": "^1.2.23",
     "@types/fast-json-stable-stringify": "^2.1.2",
     "@types/object-hash": "^3.0.6",
@@ -116,7 +116,7 @@
     "high-density-repair01": "git+https://github.com/tscircuit/high-density-repair01.git#bf60f51a6afb008485136749f8365d56d2f99475",
     "high-density-repair02": "https://codeload.github.com/tscircuit/high-density-repair02/tar.gz/cac656f51535aca0d9c7f09e5860b4e82a78f3cf",
     "high-density-repair03": "https://codeload.github.com/tscircuit/high-density-repair03/tar.gz/166b6153464b24735db47a35979d93dccb7ec888",
-    "@tscircuit/bga-escape-routing-solver": "github:tscircuit/bga-escape-routing-solver#254ee497ce98c59763a4e8be7865d5538cc8f266",
+    "@tscircuit/bga-escape-routing-solver": "github:tscircuit/bga-escape-routing-solver#9bd0e5b2d4e9481b84ebe3edad99fae42387a28c",
     "@tscircuit/high-density-a01": "git+https://github.com/tscircuit/high-density-a01.git#e9a3642aae9d45aadb197cd1386dec2142529217",
     "@tscircuit/high-density-a13": "git+https://github.com/tscircuit/high-density-a01.git#4ae21d7a15c9fbfb30378c10f948aa168d7c9cb7",
     "@tscircuit/high-density-b01": "git+https://github.com/tscircuit/high-density-b01.git#4db89e45384cbf9090d1ab9193cec3c42d1d1e51"

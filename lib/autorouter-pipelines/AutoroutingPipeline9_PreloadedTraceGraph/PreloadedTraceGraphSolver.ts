@@ -1,3 +1,13 @@
+import { BgaEscapeRoutingSolver } from "@tscircuit/bga-escape-routing-solver"
+import type { GraphicsObject } from "graphics-debug"
+import {
+  getBgaEscapeRoutingInput,
+  type BgaEscapeBoard,
+} from "./getBgaEscapeRoutingInput"
+import {
+  getBgaEscapeHdRoutes,
+  type CompletedBoardPlan,
+} from "./getBgaEscapeHdRoutes"
 import Flatbush from "flatbush"
 import { BaseSolver } from "lib/solvers/BaseSolver"
 import type {
@@ -29,13 +39,33 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
   private readonly primitives: PreloadedTracePrimitive[]
   readonly clearanceGapsByPortId = new Map<PortPointId, ClearanceGapPort>()
   private readonly boundaryIndex: Flatbush | null
+  private readonly sharedEdgeSegments: SharedEdgeSegment[]
+  private readonly srj: SimpleRouteJson
+  override activeSubSolver: BgaEscapeRoutingSolver | null = null
+  private readonly bgaEscapeBoard?: BgaEscapeBoard
+  completedBoardPlan?: CompletedBoardPlan
 
-  constructor(
-    private readonly sharedEdgeSegments: SharedEdgeSegment[],
-    private readonly srj: SimpleRouteJson,
-  ) {
+  constructor({
+    sharedEdgeSegments,
+    srj,
+    bgaEscapeBoard,
+  }: {
+    sharedEdgeSegments: SharedEdgeSegment[]
+    srj: SimpleRouteJson
+    bgaEscapeBoard?: BgaEscapeBoard
+  }) {
     super()
+    this.sharedEdgeSegments = sharedEdgeSegments
+    this.srj = srj
+    this.bgaEscapeBoard = bgaEscapeBoard
     this.MAX_ITERATIONS = 1
+    const routingInput =
+      bgaEscapeBoard && getBgaEscapeRoutingInput(bgaEscapeBoard)
+    if (bgaEscapeBoard && routingInput) {
+      this.activeSubSolver = new BgaEscapeRoutingSolver(routingInput)
+      // Keep the board router's existing budget, then load the fixed graph.
+      this.MAX_ITERATIONS = this.activeSubSolver.MAX_ITERATIONS + 1
+    }
     this.primitives = getPreloadedTracePrimitives(srj)
     this.boundaryIndex =
       sharedEdgeSegments.length > 0
@@ -59,6 +89,10 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
   }
 
   override _step(): void {
+    if (this.activeSubSolver) {
+      this.stepBoardRouting()
+      if (this.activeSubSolver || this.failed) return
+    }
     const inputPortCount = this.sharedEdgeSegments.reduce(
       (count, segment) => count + segment.portPoints.length,
       0,
@@ -124,6 +158,30 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
     this.solved = true
   }
 
+  private stepBoardRouting(): void {
+    const solver = this.activeSubSolver!
+    solver.step()
+    if (solver.failed) {
+      this.failed = true
+      this.error = `BGA escape routing: ${solver.error}`
+      return
+    }
+    if (!solver.solved) return
+    const board = this.bgaEscapeBoard!
+    const routes = getBgaEscapeHdRoutes({
+      inputSrj: board.inputSrj,
+      pointPairs: board.pointPairs!,
+      traces: solver.getOutput(),
+    })
+    if (!routes) {
+      this.failed = true
+      this.error = "BGA escape routing: candidate violates board clearance"
+      return
+    }
+    this.completedBoardPlan = { routes, graphics: solver.visualize() }
+    this.activeSubSolver = null
+  }
+
   private addClearanceGapPorts(): void {
     if (!this.srj.traces?.some((trace) => trace.isFixed)) return
     const copperLookup = createPreloadedCopperLookup({
@@ -147,6 +205,14 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
         }
       }
     }
+  }
+
+  override visualize(): GraphicsObject {
+    if (this.activeSubSolver) {
+      return this.activeSubSolver.visualize()
+    }
+    if (this.completedBoardPlan) return this.completedBoardPlan.graphics
+    return super.visualize()
   }
 
   getRoutablePortPoints(excludedGaps: ClearanceGapIndex): SegmentPortPoint[] {
