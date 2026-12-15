@@ -9,6 +9,7 @@ import type { DetectedComponent } from "lib/solvers/ComponentDetectionSolver/Com
 import { getBgaLikeObstacleSubset } from "lib/solvers/ComponentDetectionSolver/detectors/bga/BgaComponentDetector"
 import type { SimpleRouteConnection, SimpleRouteJson } from "lib/types"
 import { getViaDimensions } from "lib/utils/getViaDimensions"
+import { getInitiallyConnectedMapFromSimpleRouteJson } from "lib/utils/get-initially-connected-map-from-simple-route-json"
 import { getViaToPadClearance } from "lib/utils/getViaToPadClearance"
 import { getBgaSignalLayers } from "./getBgaSignalLayers"
 
@@ -91,8 +92,13 @@ export function getBgaEscapeRoutingInput({
     pair.pointsToConnect.map((point) => point.pcb_port_id),
   )
   const distinctTerminalIds = new Set(terminalIds)
-  // Branches of one pad must share one escape, rather than compete for vias.
-  const hasSharedTerminal = distinctTerminalIds.size < terminalIds.length
+  const initiallyConnected =
+    getInitiallyConnectedMapFromSimpleRouteJson(inputSrj)
+  // Pads already joined by fixed copper share the same routed component.
+  const terminalComponents = new Set(
+    terminalIds.map((id) => initiallyConnected.getNetConnectedToId(id!) ?? id),
+  )
+  const hasSharedTerminal = terminalComponents.size < terminalIds.length
   // The MST omits branches that supplied copper already connects.
   const connections = inputSrj.connections
     .map((connection) => ({
@@ -103,7 +109,16 @@ export function getBgaEscapeRoutingInput({
     }))
     .filter((connection) => connection.pointsToConnect.length >= 2)
   const expectedPairs = connections.reduce(
-    (total, connection) => total + connection.pointsToConnect.length - 1,
+    (total, connection) =>
+      total +
+      new Set(
+        connection.pointsToConnect.map(
+          (point) =>
+            initiallyConnected.getNetConnectedToId(point.pcb_port_id!) ??
+            point.pcb_port_id,
+        ),
+      ).size -
+      1,
     0,
   )
   if (pointPairs.length !== expectedPairs) return
@@ -164,6 +179,10 @@ export function getBgaEscapeRoutingInput({
         signalLayers,
         bga: { center: balls[0]!.center, pitch },
       }
+      // Preserve reserved escapes when every pad has via access. A pad with
+      // no drill access can instead start on its permitted signal surface.
+      if (hasLocalThroughViaEscapes(routingInput)) return routingInput
+      routingInput.terminalRouting = "start_on_pad"
       if (!hasLocalThroughViaEscapes(routingInput)) return
       return routingInput
     }
