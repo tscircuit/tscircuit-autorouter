@@ -92,13 +92,14 @@ export function getBgaEscapeRoutingInput({
     pair.pointsToConnect.map((point) => point.pcb_port_id),
   )
   const distinctTerminalIds = new Set(terminalIds)
+  const hasSharedTerminal = distinctTerminalIds.size < terminalIds.length
   const initiallyConnected =
     getInitiallyConnectedMapFromSimpleRouteJson(inputSrj)
   // Pads already joined by fixed copper share the same routed component.
   const terminalComponents = new Set(
     terminalIds.map((id) => initiallyConnected.getNetConnectedToId(id!) ?? id),
   )
-  const hasSharedTerminal = terminalComponents.size < terminalIds.length
+  const hasSharedComponent = terminalComponents.size < terminalIds.length
   // The MST omits branches that supplied copper already connects.
   const connections = inputSrj.connections
     .map((connection) => ({
@@ -157,7 +158,7 @@ export function getBgaEscapeRoutingInput({
         inputSrj.minTraceWidth
       return freeWidth >= width && freeWidth - width < pitch / cellsPerBallPitch
     })
-    if (narrowChannel || hasSharedTerminal) {
+    if (narrowChannel || hasSharedComponent) {
       const routingInput: BgaEscapeRoutingSolverInput = {
         board: {
           bounds: inputSrj.bounds,
@@ -182,6 +183,8 @@ export function getBgaEscapeRoutingInput({
       // Preserve reserved escapes when every pad has via access. A pad with
       // no drill access can instead start on its permitted signal surface.
       if (hasLocalThroughViaEscapes(routingInput)) return routingInput
+      // Pad starts need independent branch endpoints, without a shared hub escape.
+      if (hasSharedTerminal) return
       routingInput.terminalRouting = "start_on_pad"
       if (!hasLocalThroughViaEscapes(routingInput)) return
       return routingInput
