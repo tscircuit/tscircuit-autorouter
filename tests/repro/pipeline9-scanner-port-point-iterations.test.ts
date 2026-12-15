@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test"
 import { createHash } from "node:crypto"
 import { brotliDecompressSync } from "node:zlib"
+import { getSvgFromGraphicsObject } from "graphics-debug"
 import { AutoroutingPipelineSolver9_PreloadedTraceGraph } from "lib/autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/AutoroutingPipelineSolver9_PreloadedTraceGraph"
-import { getBugReportSnapshotSvg } from "lib/testing/getBugReportSnapshotSvg"
 import type { SimpleRouteJson } from "lib/types"
+import { convertSrjToGraphicsObject } from "lib/utils/convertSrjToGraphicsObject"
 
 // The original scanner-full-board.simple-route.json from #2868. Brotli keeps
 // the repeated connectedTo arrays intact without a 46 MB fixture.
@@ -40,14 +41,12 @@ test("Pipeline 9 exhausts port-point search on the six-layer scanner board", asy
     solver.portPointPathingSolver!.stats.greedyFinalRouteRemainingRouteCount
   expect(unplanned).toBeGreaterThan(0)
 
-  // Planning failed before high-density routing could emit any copper.
-  const srjWithPointPairs = solver.srjWithPointPairs!
-  const svg = getBugReportSnapshotSvg({
-    inputSrj: srj,
-    srjWithPointPairs,
-    routedTraces: [],
-  })
-  const caption = `<text x="320" y="622" text-anchor="middle" font-family="Arial, sans-serif" font-size="20" font-weight="600" fill="#172554" stroke="white" stroke-width="4" paint-order="stroke">Port-point search stopped · ${unplanned}/${srjWithPointPairs.connections.length} pairs unplanned</text>`
+  // Planning stopped before routing, so there is no copper to check for DRC.
+  const graphics = convertSrjToGraphicsObject(srj)
+  graphics.points = [] // Keep connection markers from obscuring the pads.
+  const svg = getSvgFromGraphicsObject(graphics, { backgroundColor: "white" })
+  const totalPairs = solver.srjWithPointPairs!.connections.length
+  const caption = `<text x="320" y="622" text-anchor="middle" font-family="Arial, sans-serif" font-size="20" font-weight="600" fill="#172554" stroke="white" stroke-width="4" paint-order="stroke">Port-point search stopped · ${unplanned}/${totalPairs} pairs unplanned</text>`
   // A change to a single digit falls below the default image tolerance.
   await expect(svg.replace("</svg>", `${caption}</svg>`)).toMatchSvgSnapshot(
     import.meta.path,
