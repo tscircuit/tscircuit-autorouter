@@ -1,0 +1,12 @@
+{
+  "source": "Core native H616 remaining-routing stage on the unchanged public TSX circuit",
+  "benchmarkCommit": "963e0deb3f8c915d09b42ec3e80eda45cfe86d82",
+  "sdk": "0.0.3359",
+  "core": "0.0.2534",
+  "autorouter": "0.0.1179",
+  "inputSha256": "7ffa63867358ae03f2a100b693a260be2999e525df98dfbf4b70dd0384c1daa1",
+  "connections": 3,
+  "suppliedFixedTraces": 52,
+  "newPointPairs": 5,
+  "geometryOrRuleChanges": false
+}
