@@ -36,8 +36,8 @@ function solveBoundary({
   "edgeId" | "nodeIds" | "start" | "end"
 >): PreloadedTraceGraphSolver {
   const availableZ = [0, 1]
-  const solver = new PreloadedTraceGraphSolver(
-    [
+  const solver = new PreloadedTraceGraphSolver({
+    sharedEdgeSegments: [
       {
         edgeId,
         nodeIds,
@@ -59,7 +59,7 @@ function solveBoundary({
       },
     ],
     srj,
-  )
+  })
   solver.solve()
   return solver
 }

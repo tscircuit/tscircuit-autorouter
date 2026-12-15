@@ -79,11 +79,8 @@ export const pipeline9HighDensitySteps = [
       return [
         {
           nodePortPoints: nodePortPointsSource,
-          bgaEscapeBoard: {
-            inputSrj: pipeline.originalSrj,
-            pointPairs: pipeline.srjWithPointPairs?.connections,
-            components: pipeline.componentDetectionSolver?.getOutput(),
-          },
+          completedBoardPlan:
+            pipeline.preloadedTraceGraphSolver?.completedBoardPlan,
           boardGeometry: {
             bounds: pipeline.originalSrj.bounds,
             outline: pipeline.originalSrj.outline,
