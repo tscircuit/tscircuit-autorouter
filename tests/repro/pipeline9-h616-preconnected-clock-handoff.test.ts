@@ -35,6 +35,6 @@ test("routes the H616 clock branches beside the completed native buses", async (
         routedTraces: traces,
       },
       { bounds: { minX: -13, maxX: 12, minY: 2, maxY: 19 } },
-    ),
+    ).replace(/[ \t]+$/gm, ""),
   ).toMatchSvgSnapshot(import.meta.path)
 })
