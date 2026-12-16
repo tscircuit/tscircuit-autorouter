@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test"
-import "bun-match-svg"
 import { getSvgFromGraphicsObject } from "graphics-debug"
 import { SingleHighDensityRouteStitchSolver3 } from "lib/solvers/RouteStitchingSolver/SingleHighDensityRouteStitchSolver3"
 import type { HighDensityIntraNodeRoute } from "lib/types/high-density-types"
