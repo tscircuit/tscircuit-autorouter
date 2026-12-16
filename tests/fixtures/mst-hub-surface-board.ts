@@ -16,13 +16,11 @@ export const getMstHubSurfaceBoard = (): BgaEscapeBoard => {
       pcb_port_id: `pad_${ball}`,
     },
   }))
-  const points = pads
-    .slice(0, 3)
-    .map((pad, ball) => ({
-      ...pad.center,
-      layer: "top",
-      pcb_port_id: `pad_${ball}`,
-    }))
+  const points = pads.slice(0, 3).map((pad, ball) => ({
+    ...pad.center,
+    layer: "top",
+    pcb_port_id: `pad_${ball}`,
+  }))
   return {
     inputSrj: {
       layerCount: 4,
