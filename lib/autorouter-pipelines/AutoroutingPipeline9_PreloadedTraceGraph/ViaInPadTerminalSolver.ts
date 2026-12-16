@@ -236,13 +236,15 @@ export class ViaInPadTerminalSolver extends BaseSolver {
         // Electrical identity cannot waive physical drill spacing. Earlier
         // phases may already have placed an off-centre escape at this pad.
         const crowdsExistingVia = (srj.traces ?? []).some((trace) =>
-          trace.route.some((routePoint) =>
-            routePoint.route_type === "via" &&
-            Math.hypot(routePoint.x - point.x, routePoint.y - point.y) <
-              rules.minViaCenterSpacing +
-                ((routePoint.via_hole_diameter ?? rules.viaHoleDiameter) -
-                  rules.viaHoleDiameter) / 2 -
-                VIA_IN_PAD_EPSILON,
+          trace.route.some(
+            (routePoint) =>
+              routePoint.route_type === "via" &&
+              Math.hypot(routePoint.x - point.x, routePoint.y - point.y) <
+                rules.minViaCenterSpacing +
+                  ((routePoint.via_hole_diameter ?? rules.viaHoleDiameter) -
+                    rules.viaHoleDiameter) /
+                    2 -
+                  VIA_IN_PAD_EPSILON,
           ),
         )
         if (crowdsExistingVia) continue

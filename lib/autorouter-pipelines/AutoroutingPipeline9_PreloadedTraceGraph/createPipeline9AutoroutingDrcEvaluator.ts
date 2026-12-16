@@ -32,7 +32,10 @@ export type Pipeline9AutoroutingDrcResult = {
 
 export type Pipeline9AutoroutingDrcEvaluator = ((
   routedTraces: SimplifiedPcbTrace[],
-  options?: { includeTraceContinuity?: boolean; traceContinuityTraceIds?: ReadonlySet<PcbTrace["pcb_trace_id"]> },
+  options?: {
+    includeTraceContinuity?: boolean
+    traceContinuityTraceIds?: ReadonlySet<PcbTrace["pcb_trace_id"]>
+  },
 ) => Pipeline9AutoroutingDrcResult) & {
   readonly evaluateFixedCopper: (traces: SimplifiedPcbTrace[]) => DrcError[]
 }
@@ -101,7 +104,10 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
   })
   const evaluate = (
     routedTraces: SimplifiedPcbTrace[],
-    options: { includeTraceContinuity?: boolean; traceContinuityTraceIds?: ReadonlySet<PcbTrace["pcb_trace_id"]> } = {},
+    options: {
+      includeTraceContinuity?: boolean
+      traceContinuityTraceIds?: ReadonlySet<PcbTrace["pcb_trace_id"]>
+    } = {},
   ): Pipeline9AutoroutingDrcResult => {
     const traces = combinePreloadedAndRoutedTraces(
       inputSrj.traces ?? [],
