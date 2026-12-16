@@ -365,7 +365,7 @@ const getMissingConnectionCenter = (
 /** Validates routed endpoints and via alignment without invoking board-wide checks. */
 export const checkTraceContinuity = (
   circuitJson: AnyCircuitElement[],
-  options: { includeMissingPorts?: boolean } = {},
+  options: { includeMissingPorts?: boolean; traceIds?: ReadonlySet<PcbTrace["pcb_trace_id"]> } = {},
 ): Record<string, unknown>[] => {
   const errors: Record<string, unknown>[] = []
   const ports = circuitJson.filter((element) => element.type === "pcb_port")
@@ -844,6 +844,7 @@ export const checkTraceContinuity = (
   }
   const checkedSourceTraceIds = new Set<string>()
   for (const trace of traces) {
+    if (options.traceIds && !options.traceIds.has(trace.pcb_trace_id)) continue
     if (trace.route.length === 0) continue
     const first = trace.route[0]!
     const last = trace.route.at(-1)!

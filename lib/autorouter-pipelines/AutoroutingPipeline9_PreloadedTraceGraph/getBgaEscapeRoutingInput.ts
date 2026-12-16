@@ -14,6 +14,7 @@ import { getViaToPadClearance } from "lib/utils/getViaToPadClearance"
 import { getBgaSignalLayers } from "./getBgaSignalLayers"
 
 export type BgaEscapeBoard = {
+  gridMemoryBudgetBytes?: number
   inputSrj: SimpleRouteJson
   pointPairs?: SimpleRouteConnection[]
   components?: DetectedComponent[]
@@ -71,6 +72,7 @@ export function getBgaEscapeRoutingInput({
   inputSrj,
   pointPairs,
   components,
+  gridMemoryBudgetBytes,
 }: BgaEscapeBoard): BgaEscapeRoutingSolverInput | undefined {
   const clearance = inputSrj.minTraceToPadEdgeClearance
   if (clearance === undefined || !supportsBgaEscapeRouting(inputSrj)) return
@@ -92,7 +94,12 @@ export function getBgaEscapeRoutingInput({
     pair.pointsToConnect.map((point) => point.pcb_port_id),
   )
   const distinctTerminalIds = new Set(terminalIds)
-  const hasSharedTerminal = distinctTerminalIds.size < terminalIds.length
+  // An MST repeats its own hub terminal on several branches. Only terminals
+  // shared by distinct original requests have competing copper ownership.
+  const sourceTerminalIds = inputSrj.connections.flatMap((connection) =>
+    connection.pointsToConnect.map((point) => point.pcb_port_id!),
+  )
+  const hasSharedTerminal = new Set(sourceTerminalIds).size < sourceTerminalIds.length
   const initiallyConnected =
     getInitiallyConnectedMapFromSimpleRouteJson(inputSrj)
   // Pads already joined by fixed copper share the same routed component.
@@ -160,6 +167,7 @@ export function getBgaEscapeRoutingInput({
     })
     if (narrowChannel || hasSharedComponent) {
       const routingInput: BgaEscapeRoutingSolverInput = {
+        gridMemoryBudgetBytes,
         board: {
           bounds: inputSrj.bounds,
           layerCount: inputSrj.layerCount,
