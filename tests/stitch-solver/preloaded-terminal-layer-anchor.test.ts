@@ -22,9 +22,18 @@ test("a nearby inner-layer stub cannot replace a preloaded bottom-layer endpoint
     isStitchSegmentClear: () => true,
     stitchClearanceMode: "require_clear",
     hdRoutes: [
-      fragment([{ x: 0.05, y: 0, z: 2 }, { x: 9.98, y: 0, z: 2 }]),
-      fragment([{ x: 9.98, y: 0, z: 2 }, { x: 9.98, y: 0, z: 7 }]),
-      fragment([{ x: 9.98, y: 0, z: 2 }, { x: 10, y: 0, z: 2 }]),
+      fragment([
+        { x: 0.05, y: 0, z: 2 },
+        { x: 9.98, y: 0, z: 2 },
+      ]),
+      fragment([
+        { x: 9.98, y: 0, z: 2 },
+        { x: 9.98, y: 0, z: 7 },
+      ]),
+      fragment([
+        { x: 9.98, y: 0, z: 2 },
+        { x: 10, y: 0, z: 2 },
+      ]),
     ],
   })
   solver.solve()
