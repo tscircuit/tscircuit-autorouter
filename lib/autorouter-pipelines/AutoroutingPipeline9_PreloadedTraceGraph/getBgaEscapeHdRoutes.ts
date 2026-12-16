@@ -39,7 +39,12 @@ export function getBgaEscapeHdRoutes({
       holeClearance: inputSrj.minTraceToHoleEdgeClearance,
     },
   })
-  if (evaluateCopper(traces).errors.length > 0) return
+  // Supplied plane drops can intentionally end at a later pour. Their copper
+  // remains part of every clearance/contact check, but this stage must prove
+  // continuity only for the branches it has actually been asked to route.
+  if (evaluateCopper(traces, {
+    traceContinuityTraceIds: new Set(traces.map((trace) => trace.pcb_trace_id)),
+  }).errors.length > 0) return
 
   const routes = traces.map((trace): HighDensityIntraNodeRoute => {
     const pair = pointPairByName.get(trace.connection_name)
