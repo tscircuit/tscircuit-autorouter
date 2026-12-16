@@ -99,7 +99,8 @@ export function getBgaEscapeRoutingInput({
   const sourceTerminalIds = inputSrj.connections.flatMap((connection) =>
     connection.pointsToConnect.map((point) => point.pcb_port_id!),
   )
-  const hasSharedTerminal = new Set(sourceTerminalIds).size < sourceTerminalIds.length
+  const hasSharedTerminal =
+    new Set(sourceTerminalIds).size < sourceTerminalIds.length
   const initiallyConnected =
     getInitiallyConnectedMapFromSimpleRouteJson(inputSrj)
   // Pads already joined by fixed copper share the same routed component.
