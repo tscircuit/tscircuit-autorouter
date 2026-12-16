@@ -25,6 +25,7 @@ import {
   getFullConnectivityMapFromCircuitJson,
 } from "circuit-json-to-connectivity-map"
 import {
+  createDrcNameIndex,
   getDrcReadablePortName,
   getDrcReadableTraceName,
 } from "./drcReadableNames"
@@ -368,6 +369,7 @@ export const checkTraceContinuity = (
   options: { includeMissingPorts?: boolean } = {},
 ): Record<string, unknown>[] => {
   const errors: Record<string, unknown>[] = []
+  const nameIndex = createDrcNameIndex(circuitJson)
   const ports = circuitJson.filter((element) => element.type === "pcb_port")
   const traces = circuitJson.filter((element) => element.type === "pcb_trace")
   const sourceTraces = circuitJson.filter(
@@ -542,7 +544,7 @@ export const checkTraceContinuity = (
             ? [port.pcb_component_id]
             : [],
           center: { x: point.x, y: point.y },
-          message: `Trace [${getDrcReadableTraceName(circuitJson, trace.pcb_trace_id)}] on ${point.layer} is missing a via connection to port [${getDrcReadablePortName(circuitJson, port.pcb_port_id)}] on ${padLayers.join(", ")}.`,
+          message: `Trace [${getDrcReadableTraceName(nameIndex, trace.pcb_trace_id)}] on ${point.layer} is missing a via connection to port [${getDrcReadablePortName(nameIndex, port.pcb_port_id)}] on ${padLayers.join(", ")}.`,
         })
       }
     }
@@ -904,7 +906,7 @@ export const checkTraceContinuity = (
         (outgoingAtVia || next.layer === current.to_layer)
       )
         continue
-      traceName ??= getDrcReadableTraceName(circuitJson, trace.pcb_trace_id)
+      traceName ??= getDrcReadableTraceName(nameIndex, trace.pcb_trace_id)
       errors.push({
         ...commonError,
         message: `Via in trace [${traceName}] does not connect its adjacent wire layers at position {x: ${current.x}, y: ${current.y}}.`,
@@ -936,8 +938,8 @@ export const checkTraceContinuity = (
             touchedPortsByTrace.get(traceId)?.has(port.pcb_port_id),
           )
       if (connectedBySibling) continue
-      const portName = getDrcReadablePortName(circuitJson, port.pcb_port_id)
-      traceName ??= getDrcReadableTraceName(circuitJson, trace.pcb_trace_id)
+      const portName = getDrcReadablePortName(nameIndex, port.pcb_port_id)
+      traceName ??= getDrcReadableTraceName(nameIndex, trace.pcb_trace_id)
       const error: Record<string, unknown> = {
         ...commonError,
         message: `Trace [${traceName}] is missing a connection to ${portPads[0]!.type === "pcb_smtpad" ? "SMD pad" : "through-hole pad"} ${portName}`,
@@ -976,7 +978,7 @@ export const checkTraceContinuity = (
         endpointTouchesCopper(trace, index === 0 ? "start" : "end")
       )
         continue
-      traceName ??= getDrcReadableTraceName(circuitJson, trace.pcb_trace_id)
+      traceName ??= getDrcReadableTraceName(nameIndex, trace.pcb_trace_id)
       errors.push({
         ...commonError,
         message: `Trace [${traceName}] has disconnected endpoint at (${endpoint.x.toFixed(2)}, ${endpoint.y.toFixed(2)})`,

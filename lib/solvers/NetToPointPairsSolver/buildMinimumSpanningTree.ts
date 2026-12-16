@@ -1,6 +1,6 @@
 import type { PointKey } from "lib/types"
 
-type Point = { x: number; y: number }
+type Point = { x: number; y: number; layer?: string; layers?: string[] }
 
 export class KDNode<T extends Point = Point> {
   point: T
@@ -200,7 +200,12 @@ export class DisjointSet {
   }
 
   private pointToKey(point: Point): PointKey {
-    return `${point.x},${point.y}`
+    // Opposite-side pads at the same XY still need a routed connection.
+    // Plated terminals can expose the same layers in different orders.
+    const layers = point.layers
+      ? [...point.layers].sort().join(",")
+      : point.layer
+    return `${point.x},${point.y},${layers ?? ""}`
   }
 
   find(point: Point): PointKey {
@@ -290,10 +295,7 @@ export function buildMinimumSpanningTree<T extends Point>(
       const neighbors = kdTree.findKNearestNeighbors(point, k + 1) // +1 because it includes the point itself
 
       for (const neighbor of neighbors) {
-        // Skip self
-        if (point.x === neighbor.x && point.y === neighbor.y) {
-          continue
-        }
+        if (point === neighbor) continue
 
         const distance =
           Math.sqrt((point.x - neighbor.x) ** 2 + (point.y - neighbor.y) ** 2) +

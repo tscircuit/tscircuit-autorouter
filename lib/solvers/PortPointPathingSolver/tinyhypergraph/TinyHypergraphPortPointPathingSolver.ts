@@ -40,6 +40,7 @@ import type {
 } from "../hgportpointpathingsolver/types"
 import { convertToSerializedHyperGraph } from "tiny-hypergraph/lib/compat/convertToSerializedHyperGraph"
 import { createTinyRouteNetIndexer } from "./createTinyRouteNetIndexer"
+import { GoalAwarePortPointRoutingSolver } from "./GoalAwarePortPointRoutingSolver"
 import { getRegionNetIdByRegionId } from "./getRegionNetIdByRegionId"
 import { SelectiveReripTinyHyperGraphSolverWithStableInitialAssignments } from "tiny-hypergraph/lib/prepared/SelectiveReripTinyHyperGraphSolverWithStableInitialAssignments"
 import type { PortPointPlanSeed } from "./PortPointPlanSeed"
@@ -280,6 +281,13 @@ const getTinyViaSizeOptions = (
 /** Routes one base budget is expected to settle before a first assignment. */
 const ROUTES_PER_SOLVE_GRAPH_BUDGET = 64
 
+const getSolveGraphScale = (portCount: number): number => {
+  // The first budget also covers small graphs. Each additional full block
+  // of ports increases the search budget by one base allocation.
+  const portsPerBudget = 125_000
+  return Math.max(1, Math.floor(portCount / portsPerBudget))
+}
+
 /**
  * Iterations after which an existing complete assignment is accepted. Board
  * size and effort scale it; the number of routes does not, so boards that
@@ -293,7 +301,7 @@ const getTinyHyperGraphSolveGraphImprovementIterations = ({
   portCount: number
 }): number => {
   // A fixed budget can expire before large graphs settle congestion.
-  const graphScale = Math.max(1, Math.floor(portCount / 125_000))
+  const graphScale = getSolveGraphScale(portCount)
   return Math.ceil(2_000_000 * getEffortScale(effort) * graphScale)
 }
 
@@ -926,7 +934,7 @@ const clearPreloadedEndpointRegionNetIds = (loaded: LoadedTinyGraph) => {
 
 const applyPortMetadataPenalties = (
   loaded: LoadedTinyGraph,
-  crampedPortTraversalPenalty: number,
+  portPenaltyScale: number,
 ) => {
   let duplicatePortPenaltyCount = 0
   let crampedPortPenaltyCount = 0
@@ -940,13 +948,18 @@ const applyPortMetadataPenalties = (
       portPenalty[portId] += DUPLICATE_PORT_TRAVERSAL_PENALTY
       duplicatePortPenaltyCount++
     }
-    if (metadata?.cramped && crampedPortTraversalPenalty > 0) {
-      portPenalty[portId] += crampedPortTraversalPenalty
+    if (metadata?.cramped) {
+      portPenalty[portId] += DEFAULT_CRAMPED_PORT_TRAVERSAL_PENALTY
       crampedPortPenaltyCount++
     }
+    portPenalty[portId] *= portPenaltyScale
   }
 
-  if (duplicatePortPenaltyCount > 0 || crampedPortPenaltyCount > 0) {
+  if (
+    loaded.problem.portPenalty ||
+    duplicatePortPenaltyCount > 0 ||
+    crampedPortPenaltyCount > 0
+  ) {
     loaded.problem.portPenalty = portPenalty
   }
 
@@ -1015,7 +1028,7 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
   crampedPortPenaltyCount = 0
   preloadedPortCount = 0
   preloadedFixedSegmentCount = 0
-  readonly crampedPortTraversalPenalty: number
+  readonly portPenaltyScale: number
   readonly useSelectiveReripRouting: boolean
   /** Iterations after which solveGraph accepts its best complete state. */
   private readonly solveGraphImprovementIterations: number
@@ -1028,10 +1041,20 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
       solveGraphImprovementIterations,
     }: TinySectionPipelineRoutingOptions,
   ) {
+    // On graphs that need multiple port budgets, whole-board detours are
+    // expensive enough to dominate the work of routing all other pairs.
+    const useGoalAwareRouting =
+      useSelectiveReripRouting &&
+      usePreparedPortPointRouting &&
+      getSolveGraphScale(inputProblem.serializedHyperGraph.ports.length) > 1
     super(inputProblem)
     this.useSelectiveReripRouting = useSelectiveReripRouting
     this.solveGraphImprovementIterations = solveGraphImprovementIterations
-    this.crampedPortTraversalPenalty = DEFAULT_CRAMPED_PORT_TRAVERSAL_PENALTY
+    // Price one cramped crossing like one unit of congestion. Scale all soft
+    // penalties together so duplicates and narrow gaps keep their relative costs.
+    this.portPenaltyScale = useGoalAwareRouting
+      ? 1 / DEFAULT_CRAMPED_PORT_TRAVERSAL_PENALTY
+      : 1
     const preloadedStats = getSerializedPreloadedTraceStats(
       inputProblem.serializedHyperGraph,
     )
@@ -1046,11 +1069,24 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
           "Tiny hypergraph pipeline is missing the solveGraph stage",
         )
       }
-      solveGraphStep.solverClass = usePreparedPortPointRouting
-        ? PreparedPortPointRoutingSolver
-        : SelectiveReripTinyHyperGraphSolverWithStableInitialAssignments
+      if (useGoalAwareRouting) {
+        solveGraphStep.solverClass = GoalAwarePortPointRoutingSolver
+      } else if (usePreparedPortPointRouting) {
+        solveGraphStep.solverClass = PreparedPortPointRoutingSolver
+      } else {
+        solveGraphStep.solverClass =
+          SelectiveReripTinyHyperGraphSolverWithStableInitialAssignments
+      }
     }
     this.MAX_ITERATIONS = getTinyHyperGraphPipelineMaxIterations(inputProblem)
+  }
+
+  override getSolveGraphOptions(): TinyHyperGraphSolverOptions {
+    const options = super.getSolveGraphOptions()
+    // Prefer up to 5 mm of ordinary travel to a cramped crossing. The original
+    // 150 / 0.05 ratio makes even a 3 metre detour competitive.
+    if (this.portPenaltyScale !== 1) options.DISTANCE_TO_COST = 1 / 5
+    return options
   }
 
   override loadHyperGraph(serializedHyperGraph: SerializedHyperGraph) {
@@ -1061,7 +1097,7 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
     )
     const metadataPortPenaltyCount = applyMetadataPortPenalties(loaded)
     const { duplicatePortPenaltyCount, crampedPortPenaltyCount } =
-      applyPortMetadataPenalties(loaded, this.crampedPortTraversalPenalty)
+      applyPortMetadataPenalties(loaded, this.portPenaltyScale)
     applyGraphNetReservations(loaded)
     clearPreloadedEndpointRegionNetIds(loaded)
     this.metadataPortPenaltyCount = Math.max(
@@ -1826,12 +1862,17 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
         this.duplicateCongestedPortError,
       ),
       duplicateCongestedPortPenalty:
-        this.duplicatedPortCount > 0 ? DUPLICATE_PORT_TRAVERSAL_PENALTY : 0,
+        this.duplicatedPortCount > 0
+          ? DUPLICATE_PORT_TRAVERSAL_PENALTY *
+            this.tinyPipelineSolver.portPenaltyScale
+          : 0,
       duplicateCongestedPortPenaltyCount:
         this.tinyPipelineSolver.duplicatePortPenaltyCount,
       metadataPortPenaltyCount:
         this.tinyPipelineSolver.metadataPortPenaltyCount,
-      crampedPortPenalty: this.tinyPipelineSolver.crampedPortTraversalPenalty,
+      crampedPortPenalty:
+        DEFAULT_CRAMPED_PORT_TRAVERSAL_PENALTY *
+        this.tinyPipelineSolver.portPenaltyScale,
       crampedPortPenaltyCount: this.tinyPipelineSolver.crampedPortPenaltyCount,
       preloadedPortCount: this.tinyPipelineSolver.preloadedPortCount,
       preloadedFixedSegmentCount:
