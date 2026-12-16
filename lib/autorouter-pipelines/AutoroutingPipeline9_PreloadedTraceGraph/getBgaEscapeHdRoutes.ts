@@ -44,9 +44,7 @@ export function getBgaEscapeHdRoutes({
   // continuity only for the branches it has actually been asked to route.
   if (
     evaluateCopper(traces, {
-      endpointCheckTraceIds: new Set(
-        traces.map((trace) => trace.pcb_trace_id),
-      ),
+      endpointCheckTraceIds: new Set(traces.map((trace) => trace.pcb_trace_id)),
     }).errors.length > 0
   )
     return
