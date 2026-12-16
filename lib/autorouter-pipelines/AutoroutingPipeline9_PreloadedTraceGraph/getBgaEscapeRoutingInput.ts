@@ -103,11 +103,12 @@ export function getBgaEscapeRoutingInput({
     new Set(sourceTerminalIds).size < sourceTerminalIds.length
   const initiallyConnected =
     getInitiallyConnectedMapFromSimpleRouteJson(inputSrj)
-  // Pads already joined by fixed copper share the same routed component.
+  // Only distinct pads joined by fixed copper share a routed component.
+  // Repeating an MST hub does not establish a copper connection.
   const terminalComponents = new Set(
     terminalIds.map((id) => initiallyConnected.getNetConnectedToId(id!) ?? id),
   )
-  const hasSharedComponent = terminalComponents.size < terminalIds.length
+  const hasSharedComponent = terminalComponents.size < distinctTerminalIds.size
   // The MST omits branches that supplied copper already connects.
   const connections = inputSrj.connections
     .map((connection) => ({

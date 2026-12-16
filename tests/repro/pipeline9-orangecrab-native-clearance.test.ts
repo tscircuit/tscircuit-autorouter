@@ -1,11 +1,8 @@
 import { expect, test } from "bun:test"
-import { getSvgFromGraphicsObject } from "graphics-debug"
-import { getOrangeCrabClearanceStageGraphics } from "tests/fixtures/getOrangeCrabClearanceStageGraphics"
+import { getOrangeCrabCompletedDdrSnapshot } from "tests/fixtures/getOrangeCrabCompletedDdrSnapshot"
 
-test("OrangeCrab native DDR clearance at B01 completion", async (): Promise<void> => {
-  const svg: string = getSvgFromGraphicsObject(
-    getOrangeCrabClearanceStageGraphics(),
-    { backgroundColor: "white", includeTextLabels: false },
-  ).replace(/[ \t]+$/gm, "")
-  await expect(svg).toMatchSvgSnapshot(import.meta.path, { scale: 1 })
+test("OrangeCrab completes native DDR routing with fixed copper and declared clearances", async (): Promise<void> => {
+  await expect(getOrangeCrabCompletedDdrSnapshot()).toMatchSvgSnapshot(
+    import.meta.path,
+  )
 })
