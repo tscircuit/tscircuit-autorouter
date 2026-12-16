@@ -258,10 +258,13 @@ export const snapIslandEndpointToNearestTerminal = (params: {
 
   for (const terminal of sortedTerminals.slice(1)) {
     const terminalDistance = distance(params.islandEndpoint, terminal)
+    // XY distance ties for stacked pads. Prefer the endpoint's copper layer
+    // before using the deterministic order of the sorted terminals.
     if (
       terminalDistance < closestDistance - DISTANCE_TIE_TOLERANCE ||
       (Math.abs(terminalDistance - closestDistance) <= DISTANCE_TIE_TOLERANCE &&
-        comparePoints(terminal, closestTerminal) < 0)
+        closestTerminal.z !== params.islandEndpoint.z &&
+        terminal.z === params.islandEndpoint.z)
     ) {
       closestTerminal = terminal
       closestDistance = terminalDistance

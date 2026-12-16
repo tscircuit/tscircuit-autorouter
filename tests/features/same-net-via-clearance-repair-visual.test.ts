@@ -116,6 +116,9 @@ test("shows dataset 18 sample 11's production exact DRC repair", async () => {
   expect(inputDrc.errors.length).toBeGreaterThan(0)
   expect(pipeline.failed).toBe(false)
   expect(exactSolver.solved).toBe(true)
+  // Removing a terminal via can strand every other pad on its power net.
+  expect(outputDrc.errors.length).toBeLessThan(inputDrc.errors.length)
+  expect(outputDrc.errors.map((e) => e.type)).not.toContain("pcb_trace_error")
 
   await expect(
     getGraphicsSvgFrames({
