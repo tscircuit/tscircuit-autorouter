@@ -370,6 +370,7 @@ export const checkTraceContinuity = (
     endpointCheckTraceIds?: ReadonlySet<PcbTrace["pcb_trace_id"]>
   } = {},
 ): Record<string, unknown>[] => {
+  const endpointCheckTraceIds = options.endpointCheckTraceIds
   const errors: Record<string, unknown>[] = []
   const ports = circuitJson.filter((element) => element.type === "pcb_port")
   const traces = circuitJson.filter((element) => element.type === "pcb_trace")
@@ -917,10 +918,7 @@ export const checkTraceContinuity = (
     }
     // Every supplied barrel must still join its adjacent wire layers. Only
     // endpoint checks can be scoped to this phase's requested branches.
-    if (
-      options.endpointCheckTraceIds &&
-      !options.endpointCheckTraceIds.has(trace.pcb_trace_id)
-    )
+    if (endpointCheckTraceIds && !endpointCheckTraceIds.has(trace.pcb_trace_id))
       continue
     if (sourceTrace && expectedPorts.length > 0) {
       if (checkedSourceTraceIds.has(sourceTrace.source_trace_id)) continue

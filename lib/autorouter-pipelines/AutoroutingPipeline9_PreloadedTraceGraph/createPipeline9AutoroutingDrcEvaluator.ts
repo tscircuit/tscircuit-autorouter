@@ -132,10 +132,15 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
       ...((options.includeTraceContinuity ??
         drcOptions.includeTraceContinuity) === false
         ? []
-        : checkTraceContinuity(circuitJson, {
-            includeMissingPorts: includeMissingConnectionPorts,
-            endpointCheckTraceIds: options.endpointCheckTraceIds,
-          })),
+        : checkTraceContinuity(
+            circuitJson,
+            options.endpointCheckTraceIds
+              ? {
+                  includeMissingPorts: includeMissingConnectionPorts,
+                  endpointCheckTraceIds: options.endpointCheckTraceIds,
+                }
+              : { includeMissingPorts: includeMissingConnectionPorts },
+          )),
       ...(drcOptions.includeTypedTraceClearance === false
         ? []
         : [...obstacleErrors.viaErrors, ...obstacleErrors.padErrors]),
