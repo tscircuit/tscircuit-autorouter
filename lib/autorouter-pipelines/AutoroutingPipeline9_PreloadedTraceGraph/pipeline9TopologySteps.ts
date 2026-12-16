@@ -282,7 +282,6 @@ export const pipeline9TopologySteps = [
           pipeline.sharedEdgeSegmentsWithNecessaryCrampedPortPoints!,
         srj: pipeline.srjWithPointPairs!,
         bgaEscapeBoard: {
-          gridMemoryBudgetBytes: pipeline.opts.bgaEscapeMemoryBudgetBytes,
           inputSrj: pipeline.originalSrj,
           pointPairs:
             pipeline.netToPointPairsSolver?.pointPairsBeforeViaAttachments,

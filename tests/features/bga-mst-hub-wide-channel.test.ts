@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { hasLocalThroughViaEscapes } from "@tscircuit/bga-escape-routing-solver"
 import { getBgaEscapeRoutingInput } from "lib/autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/getBgaEscapeRoutingInput"
 import { getMstHubSurfaceBoard } from "tests/fixtures/mst-hub-surface-board"
 
@@ -12,5 +13,6 @@ test("wide MST channels retain through-via plans without enabling blocked surfac
   withDrillSpace.inputSrj.obstacles.pop()
   const qualified = getBgaEscapeRoutingInput(withDrillSpace)
   expect(qualified).toBeDefined()
-  expect(qualified?.terminalRouting).toBeUndefined()
+  if (!qualified) throw new Error("Expected a qualified through-via plan")
+  expect(hasLocalThroughViaEscapes(qualified)).toBe(true)
 })
