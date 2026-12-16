@@ -367,7 +367,7 @@ export const checkTraceContinuity = (
   circuitJson: AnyCircuitElement[],
   options: {
     includeMissingPorts?: boolean
-    traceIds?: ReadonlySet<PcbTrace["pcb_trace_id"]>
+    endpointCheckTraceIds?: ReadonlySet<PcbTrace["pcb_trace_id"]>
   } = {},
 ): Record<string, unknown>[] => {
   const errors: Record<string, unknown>[] = []
@@ -847,7 +847,6 @@ export const checkTraceContinuity = (
   }
   const checkedSourceTraceIds = new Set<string>()
   for (const trace of traces) {
-    if (options.traceIds && !options.traceIds.has(trace.pcb_trace_id)) continue
     if (trace.route.length === 0) continue
     const first = trace.route[0]!
     const last = trace.route.at(-1)!
@@ -916,6 +915,13 @@ export const checkTraceContinuity = (
         pcb_port_ids: [],
       })
     }
+    // Every supplied barrel must still join its adjacent wire layers. Only
+    // endpoint checks can be scoped to this phase's requested branches.
+    if (
+      options.endpointCheckTraceIds &&
+      !options.endpointCheckTraceIds.has(trace.pcb_trace_id)
+    )
+      continue
     if (sourceTrace && expectedPorts.length > 0) {
       if (checkedSourceTraceIds.has(sourceTrace.source_trace_id)) continue
       checkedSourceTraceIds.add(sourceTrace.source_trace_id)

@@ -135,5 +135,20 @@ test("a completed BGA branch retains unrelated supplied plane drops without acce
       traces: [broken],
     }),
   ).toBeUndefined()
+  const brokenBarrel = structuredClone(input)
+  brokenBarrel.traces![0]!.route[3] = {
+    route_type: "wire",
+    x: 2.5,
+    y: 2,
+    layer: "inner3",
+    width: 0.1,
+  }
+  expect(
+    getBgaEscapeHdRoutes({
+      inputSrj: brokenBarrel,
+      pointPairs: brokenBarrel.connections,
+      traces: [trace],
+    }),
+  ).toBeUndefined()
   expect(input).toEqual(original)
 })

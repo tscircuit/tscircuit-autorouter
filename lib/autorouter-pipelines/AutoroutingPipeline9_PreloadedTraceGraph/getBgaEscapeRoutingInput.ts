@@ -1,4 +1,5 @@
 import {
+  BgaEscapeRoutingSolver,
   cellsPerBallPitch,
   type BgaEscapeRoutingSolverInput,
   type BgaTrace,
@@ -14,7 +15,6 @@ import { getViaToPadClearance } from "lib/utils/getViaToPadClearance"
 import { getBgaSignalLayers } from "./getBgaSignalLayers"
 
 export type BgaEscapeBoard = {
-  gridMemoryBudgetBytes?: number
   inputSrj: SimpleRouteJson
   pointPairs?: SimpleRouteConnection[]
   components?: DetectedComponent[]
@@ -72,7 +72,6 @@ export function getBgaEscapeRoutingInput({
   inputSrj,
   pointPairs,
   components,
-  gridMemoryBudgetBytes,
 }: BgaEscapeBoard): BgaEscapeRoutingSolverInput | undefined {
   const clearance = inputSrj.minTraceToPadEdgeClearance
   if (clearance === undefined || !supportsBgaEscapeRouting(inputSrj)) return
@@ -171,7 +170,6 @@ export function getBgaEscapeRoutingInput({
     const allowsSurfaceStart = narrowChannel || hasSharedComponent
     if (allowsSurfaceStart || hasSharedMstTerminal) {
       const routingInput: BgaEscapeRoutingSolverInput = {
-        gridMemoryBudgetBytes,
         board: {
           bounds: inputSrj.bounds,
           layerCount: inputSrj.layerCount,
@@ -198,8 +196,8 @@ export function getBgaEscapeRoutingInput({
       // Wide MST requests retain their established through-via plan. Surface
       // starts are only qualified for narrow channels or preconnected pads.
       if (!allowsSurfaceStart || hasSharedTerminal) return
-      routingInput.terminalRouting = "start_on_pad"
-      if (!hasLocalThroughViaEscapes(routingInput)) return
+      const surfaceEscapes = new BgaEscapeRoutingSolver(routingInput)
+      if (!surfaceEscapes.prepareEscapes()) return
       return routingInput
     }
   }

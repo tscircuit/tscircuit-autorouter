@@ -100,8 +100,6 @@ interface CapacityMeshSolverOptions {
   visualizationTraceColorMode?: TraceColorMode
   /** Retain low-level high-density search history for visualization. */
   captureSearchDebug?: boolean
-  /** Optional native BGA grid-memory bound; its default remains 128 MiB. */
-  bgaEscapeMemoryBudgetBytes?: number
   powerTraceExpansion?: PowerTraceExpanderOptions
 }
 export type AutoroutingPipelineSolverOptions = CapacityMeshSolverOptions

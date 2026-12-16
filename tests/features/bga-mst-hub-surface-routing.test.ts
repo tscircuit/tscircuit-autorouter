@@ -11,11 +11,15 @@ test("an MST hub can route on the surface without a separate through-via escape"
   expect(input).toBeDefined()
   if (!input)
     throw new Error("Expected a qualified native surface routing request")
-  expect(input.terminalRouting).toBe("start_on_pad")
   const solver = new BgaEscapeRoutingSolver(input)
   solver.solve()
   expect(solver.solved).toBeTrue()
   expect(solver.getOutput()).toHaveLength(2)
+  expect(
+    solver.getOutput().flatMap((trace) =>
+      trace.route.filter((point) => point.route_type === "via"),
+    ),
+  ).toHaveLength(0)
   expect(
     getBgaEscapeHdRoutes({
       inputSrj: board.inputSrj,
