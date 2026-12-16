@@ -1,0 +1,44 @@
+<svg width="1000" height="650" viewBox="0 0 1000 650" xmlns="http://www.w3.org/2000/svg"><rect width="100%" height="100%" fill="white"/><g><polyline data-points="10,-7 9.98,-7 9.98,-2 0.05,-2 0,-2" data-type="line" data-label="" points="859.621451104101,556.0567823343849 858.1829652996846,556.0567823343849 858.1829652996846,196.43533123028388 143.97476340693999,196.43533123028388 140.37854889589897,196.43533123028388" fill="none" stroke="#2563eb" stroke-linejoin="round" stroke-width="9.134384858044164"/></g><circle data-type="circle" data-label="" data-x="10" data-y="-7" cx="859.621451104101" cy="556.0567823343849" r="21.577287066246058" fill="#fbbf24" stroke="#111827" stroke-width="0.013903508771929822"/><circle data-type="circle" data-label="" data-x="0" data-y="-2" cx="140.37854889589897" cy="196.43533123028388" r="21.577287066246058" fill="#fbbf24" stroke="#111827" stroke-width="0.013903508771929822"/><circle data-type="circle" data-label="" data-x="10" data-y="-7" cx="859.621451104101" cy="556.0567823343849" r="10.788643533123029" fill="#2563eb" stroke="black" stroke-width="0.013903508771929822"/><circle data-type="circle" data-label="" data-x="0" data-y="-2" cx="140.37854889589897" cy="196.43533123028388" r="10.788643533123029" fill="#2563eb" stroke="black" stroke-width="0.013903508771929822"/><text data-type="text" data-label="Stitched route must end on both declared layers" data-x="0" data-y="0" x="140.37854889589897" y="52.586750788643485" fill="black" font-size="25.173501577287066" font-family="sans-serif" text-anchor="start" dominant-baseline="central">Stitched route must end on both declared layers</text><text data-type="text" data-label="Blue endpoints: layer 7 and layer 2" data-x="0" data-y="-0.6" x="140.37854889589897" y="95.7413249211356" fill="black" font-size="21.577287066246058" font-family="sans-serif" text-anchor="start" dominant-baseline="central">Blue endpoints: layer 7 and layer 2</text><text data-type="text" data-label="Blue output endpoints must land on both orange terminal circles." data-x="0" data-y="-1.1" x="140.37854889589897" y="131.7034700315457" fill="black" font-size="15.823343848580443" font-family="sans-serif" text-anchor="start" dominant-baseline="central">Blue output endpoints must land on both orange terminal circles.</text><text data-type="text" data-label="Required: inner2 (layer 2)" data-x="0" data-y="-2.6" x="140.37854889589897" y="239.589905362776" fill="black" font-size="21.577287066246058" font-family="sans-serif" text-anchor="start" dominant-baseline="central">Required: inner2 (layer 2)</text><text data-type="text" data-label="Required: bottom (layer 7)" data-x="5.5" data-y="-7.6" x="535.9621451104101" y="599.211356466877" fill="black" font-size="21.577287066246058" font-family="sans-serif" text-anchor="start" dominant-baseline="central">Required: bottom (layer 7)</text><g id="crosshair" style="display: none"><line id="crosshair-h" y1="0" y2="650" stroke="#666" stroke-width="0.5"/><line id="crosshair-v" x1="0" x2="1000" stroke="#666" stroke-width="0.5"/><text id="coordinates" font-family="monospace" font-size="12" fill="#666"></text></g><script><![CDATA[
+              document.currentScript.parentElement.addEventListener('mousemove', (e) => {
+                const svg = e.currentTarget;
+                const rect = svg.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const y = e.clientY - rect.top;
+                const crosshair = svg.getElementById('crosshair');
+                const h = svg.getElementById('crosshair-h');
+                const v = svg.getElementById('crosshair-v');
+                const coords = svg.getElementById('coordinates');
+                
+                crosshair.style.display = 'block';
+                h.setAttribute('x1', '0');
+                h.setAttribute('x2', '1000');
+                h.setAttribute('y1', y);
+                h.setAttribute('y2', y);
+                v.setAttribute('x1', x);
+                v.setAttribute('x2', x);
+                v.setAttribute('y1', '0');
+                v.setAttribute('y2', '650');
+
+                // Calculate real coordinates using inverse transformation
+                const matrix = {"a":71.9242902208202,"c":0,"e":140.37854889589897,"b":0,"d":-71.9242902208202,"f":52.586750788643485};
+                // Manually invert and apply the affine transform
+                // Since we only use translate and scale, we can directly compute:
+                // x' = (x - tx) / sx
+                // y' = (y - ty) / sy
+                const sx = matrix.a;
+                const sy = matrix.d;
+                const tx = matrix.e; 
+                const ty = matrix.f;
+                const realPoint = {
+                  x: (x - tx) / sx,
+                  y: (y - ty) / sy // Flip y back since we used negative scale
+                }
+                
+                coords.textContent = `(${realPoint.x.toFixed(2)}, ${realPoint.y.toFixed(2)})`;
+                coords.setAttribute('x', (x + 5).toString());
+                coords.setAttribute('y', (y - 5).toString());
+              });
+              document.currentScript.parentElement.addEventListener('mouseleave', () => {
+                document.currentScript.parentElement.getElementById('crosshair').style.display = 'none';
+              });
+            ]]></script></svg>
