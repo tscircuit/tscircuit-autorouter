@@ -6,13 +6,15 @@ test("coincident pads on different layers need an edge in the spanning tree", ()
   const top = { x: 0, y: 0, layer: "top" }
   const bottom = { x: 0, y: 0, layer: "bottom" }
   const plated = { x: 2, y: 1, layers: ["top", "bottom"] }
-  const edges = buildMinimumSpanningTree<ConnectionPoint>([
+  const pads: ConnectionPoint[] = [
     top,
     bottom,
     { ...top },
     plated,
     { ...plated, layers: ["bottom", "top"] },
-  ])
+  ]
+  expect(buildMinimumSpanningTree(pads)).toHaveLength(1)
+  const edges = buildMinimumSpanningTree(pads, { distinguishLayers: true })
 
   expect(edges).toHaveLength(2)
   const coincident = edges.find((edge) => edge.weight === 0)!

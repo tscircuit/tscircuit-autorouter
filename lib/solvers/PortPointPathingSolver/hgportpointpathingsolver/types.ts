@@ -109,6 +109,8 @@ export interface HgPortPointPathingSolverParams {
     USE_SELECTIVE_RERIP_ROUTING?: boolean
     /** Preserve native routing with dense cost tables and SolverRuntime geometry preparation. */
     USE_PREPARED_PORT_POINT_ROUTING?: boolean
+    /** Estimate the cost of entering each destination on large prepared graphs. */
+    USE_GOAL_AWARE_ROUTING?: boolean
     /** Count preloaded assignments when applying partial-rip scale bounds. */
     USE_PARTIAL_RIP_ROUTING_WITH_PRELOADED_TRACES?: boolean
     /**

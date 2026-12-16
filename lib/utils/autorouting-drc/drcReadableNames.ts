@@ -25,6 +25,8 @@ type DrcNameIndex = {
   traceNames: Map<SourceTrace, string>
 }
 
+export type DrcNameSource = AnyCircuitElement[] | DrcNameIndex
+
 /** Scope names to one check. A repair candidate can reuse IDs with new data. */
 export function createDrcNameIndex(
   circuitJson: AnyCircuitElement[],
@@ -85,15 +87,34 @@ const firstReadableName = (
   return ""
 }
 
+const getSourceComponent = (
+  source: DrcNameSource,
+  id: string | undefined,
+): Extract<AnyCircuitElement, { type: "source_component" }> | undefined => {
+  if (id === undefined) return undefined
+  if (!Array.isArray(source)) return source.sourceComponents.get(id)
+  const component = source.find(
+    (e) => e.type === "source_component" && e.source_component_id === id,
+  )
+  return component?.type === "source_component" ? component : undefined
+}
+
+const getSourcePort = (
+  source: DrcNameSource,
+  id: string,
+): SourcePort | undefined => {
+  if (!Array.isArray(source)) return source.sourcePorts.get(id)
+  const port = source.find(
+    (e) => e.type === "source_port" && e.source_port_id === id,
+  )
+  return port?.type === "source_port" ? port : undefined
+}
+
 const getSourcePortName = (
-  index: DrcNameIndex,
+  source: DrcNameSource,
   sourcePort: SourcePort,
 ): string => {
-  const componentId = sourcePort.source_component_id
-  const component =
-    componentId === undefined
-      ? undefined
-      : index.sourceComponents.get(componentId)
+  const component = getSourceComponent(source, sourcePort.source_component_id)
   const componentName = component
     ? firstReadableName([component.name], component.source_component_id)
     : ""
@@ -110,18 +131,20 @@ const getSourcePortName = (
 }
 
 export const getDrcReadablePortName = (
-  index: DrcNameIndex,
+  source: DrcNameSource,
   pcbPortId: string,
 ): string => {
-  const port = index.ports.get(pcbPortId)
-  if (!port) return "unnamed port"
-  const sourcePort = index.sourcePorts.get(port.source_port_id)
+  const port = Array.isArray(source)
+    ? source.find((e) => e.type === "pcb_port" && e.pcb_port_id === pcbPortId)
+    : source.ports.get(pcbPortId)
+  if (port?.type !== "pcb_port") return "unnamed port"
+  const sourcePort = getSourcePort(source, port.source_port_id)
   if (!sourcePort) return "unnamed port"
-  return getSourcePortName(index, sourcePort) || "unnamed port"
+  return getSourcePortName(source, sourcePort) || "unnamed port"
 }
 
 export const getDrcReadableSourceTraceName = (
-  index: DrcNameIndex,
+  source: DrcNameSource,
   sourceTrace: SourceTrace,
 ): string => {
   const displayName = firstReadableName(
@@ -131,14 +154,18 @@ export const getDrcReadableSourceTraceName = (
   if (displayName) return displayName
   const names: string[] = []
   for (const sourcePortId of sourceTrace.connected_source_port_ids ?? []) {
-    const port = index.portsBySource.get(sourcePortId)
-    if (port) {
-      const name = getDrcReadablePortName(index, port.pcb_port_id)
+    const port = Array.isArray(source)
+      ? source.find(
+          (e) => e.type === "pcb_port" && e.source_port_id === sourcePortId,
+        )
+      : source.portsBySource.get(sourcePortId)
+    if (port?.type === "pcb_port") {
+      const name = getDrcReadablePortName(source, port.pcb_port_id)
       if (name !== "unnamed port") names.push(name)
     } else {
-      const sourcePort = index.sourcePorts.get(sourcePortId)
+      const sourcePort = getSourcePort(source, sourcePortId)
       if (!sourcePort) continue
-      const name = getSourcePortName(index, sourcePort)
+      const name = getSourcePortName(source, sourcePort)
       if (name) names.push(name)
     }
     if (names.length === 2) return `${names[0]} to ${names[1]}`
@@ -147,20 +174,30 @@ export const getDrcReadableSourceTraceName = (
 }
 
 export const getDrcReadableTraceName = (
-  index: DrcNameIndex,
+  source: DrcNameSource,
   pcbTraceId: string,
 ): string => {
-  const trace = index.traces.get(pcbTraceId)
-  if (!trace) return "unnamed trace"
-  const sourceTrace =
-    trace.source_trace_id === undefined
+  const trace = Array.isArray(source)
+    ? source.find(
+        (e) => e.type === "pcb_trace" && e.pcb_trace_id === pcbTraceId,
+      )
+    : source.traces.get(pcbTraceId)
+  if (trace?.type !== "pcb_trace") return "unnamed trace"
+  const traceId = trace.source_trace_id
+  const sourceTrace = Array.isArray(source)
+    ? source.find(
+        (e) => e.type === "source_trace" && e.source_trace_id === traceId,
+      )
+    : traceId === undefined
       ? undefined
-      : index.sourceTraces.get(trace.source_trace_id)
-  if (sourceTrace) {
-    const cached = index.traceNames.get(sourceTrace)
+      : source.sourceTraces.get(traceId)
+  if (sourceTrace?.type === "source_trace") {
+    if (Array.isArray(source))
+      return getDrcReadableSourceTraceName(source, sourceTrace)
+    const cached = source.traceNames.get(sourceTrace)
     if (cached !== undefined) return cached
-    const name = getDrcReadableSourceTraceName(index, sourceTrace)
-    index.traceNames.set(sourceTrace, name)
+    const name = getDrcReadableSourceTraceName(source, sourceTrace)
+    source.traceNames.set(sourceTrace, name)
     return name
   }
   const portIds = Array.from(
@@ -175,24 +212,25 @@ export const getDrcReadableTraceName = (
     ),
   )
   const names = portIds
-    .map((id) => getDrcReadablePortName(index, id))
+    .map((id) => getDrcReadablePortName(source, id))
     .filter((name) => name !== "unnamed port")
   if (names.length >= 2) return `${names[0]} to ${names[1]}`
   return names.length === 1 ? `trace connected to ${names[0]}` : "unnamed trace"
 }
 
 export const getDrcReadableElementName = (
-  index: DrcNameIndex,
+  source: DrcNameSource,
   elementId: string,
 ): string => {
-  const element = index.elements.get(elementId)
+  const element = Array.isArray(source)
+    ? source.find((e) => getPrimaryId(e) === elementId)
+    : source.elements.get(elementId)
   if (!element) return "unnamed element"
   if (
-    (element.type === "pcb_component" ||
-      element.type === "schematic_component") &&
-    element.source_component_id !== undefined
+    element.type === "pcb_component" ||
+    element.type === "schematic_component"
   ) {
-    const component = index.sourceComponents.get(element.source_component_id)
+    const component = getSourceComponent(source, element.source_component_id)
     if (component)
       return (
         firstReadableName([component.name], component.source_component_id) ||
@@ -203,11 +241,11 @@ export const getDrcReadableElementName = (
     (element.type === "pcb_smtpad" || element.type === "pcb_plated_hole") &&
     element.pcb_port_id
   ) {
-    const portName = getDrcReadablePortName(index, element.pcb_port_id)
+    const portName = getDrcReadablePortName(source, element.pcb_port_id)
     if (portName !== "unnamed port") return portName
   }
   if (element.type === "pcb_trace")
-    return getDrcReadableTraceName(index, elementId)
+    return getDrcReadableTraceName(source, elementId)
   const labels: Partial<Record<AnyCircuitElement["type"], string>> = {
     pcb_smtpad: "SMD pad",
     pcb_plated_hole: "through-hole pad",
@@ -227,7 +265,9 @@ export const getDrcReadableElementName = (
       [
         "name" in element ? element.name : undefined,
         "description" in element ? element.description : undefined,
-        getReadableNameForElement(index.circuitJson, element),
+        Array.isArray(source)
+          ? getReadableNameForElement(source, elementId)
+          : getReadableNameForElement(source.circuitJson, element),
       ],
       elementId,
     ) || `unnamed ${label}`

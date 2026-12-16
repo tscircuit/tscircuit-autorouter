@@ -952,11 +952,11 @@ const applyPortMetadataPenalties = (
       portPenalty[portId] += DEFAULT_CRAMPED_PORT_TRAVERSAL_PENALTY
       crampedPortPenaltyCount++
     }
-    portPenalty[portId] *= portPenaltyScale
+    if (portPenaltyScale !== 1) portPenalty[portId] *= portPenaltyScale
   }
 
   if (
-    loaded.problem.portPenalty ||
+    (portPenaltyScale !== 1 && loaded.problem.portPenalty) ||
     duplicatePortPenaltyCount > 0 ||
     crampedPortPenaltyCount > 0
   ) {
@@ -1016,8 +1016,7 @@ const applyMetadataPortPenalties = (loaded: LoadedTinyGraph) => {
 }
 
 type TinySectionPipelineRoutingOptions = {
-  useSelectiveReripRouting: boolean
-  usePreparedPortPointRouting: boolean
+  flags: HgPortPointPathingSolverParams["flags"]
   solveGraphImprovementIterations: number
 }
 
@@ -1035,17 +1034,18 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
 
   constructor(
     inputProblem: TinyHyperGraphSectionPipelineInput,
-    {
-      useSelectiveReripRouting,
-      usePreparedPortPointRouting,
-      solveGraphImprovementIterations,
-    }: TinySectionPipelineRoutingOptions,
+    options: TinySectionPipelineRoutingOptions,
   ) {
+    const { flags, solveGraphImprovementIterations } = options
+    const useSelectiveReripRouting = flags.USE_SELECTIVE_RERIP_ROUTING === true
+    const usePreparedPortPointRouting =
+      flags.USE_PREPARED_PORT_POINT_ROUTING === true
     // On graphs that need multiple port budgets, whole-board detours are
     // expensive enough to dominate the work of routing all other pairs.
     const useGoalAwareRouting =
       useSelectiveReripRouting &&
       usePreparedPortPointRouting &&
+      flags.USE_GOAL_AWARE_ROUTING === true &&
       getSolveGraphScale(inputProblem.serializedHyperGraph.ports.length) > 1
     super(inputProblem)
     this.useSelectiveReripRouting = useSelectiveReripRouting
@@ -1382,10 +1382,7 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
       : unscaledTinyPipelineInput
     this.tinyPipelineSolver =
       new TinyHyperGraphSectionPipelineWithTerminalNetIds(tinyPipelineInput, {
-        useSelectiveReripRouting:
-          params.flags.USE_SELECTIVE_RERIP_ROUTING === true,
-        usePreparedPortPointRouting:
-          params.flags.USE_PREPARED_PORT_POINT_ROUTING === true,
+        flags: params.flags,
         solveGraphImprovementIterations: this.solveGraphImprovementIterations,
       })
     this.primaryTinyPipelineSolver = this.tinyPipelineSolver
@@ -1737,10 +1734,7 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
           new TinyHyperGraphSectionPipelineWithTerminalNetIds(
             this.alternativeTinyPipelineInput!,
             {
-              useSelectiveReripRouting:
-                this.params.flags.USE_SELECTIVE_RERIP_ROUTING === true,
-              usePreparedPortPointRouting:
-                this.params.flags.USE_PREPARED_PORT_POINT_ROUTING === true,
+              flags: this.params.flags,
               solveGraphImprovementIterations:
                 this.solveGraphImprovementIterations,
             },

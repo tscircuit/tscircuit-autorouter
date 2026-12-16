@@ -17,6 +17,7 @@ import { checkTraceContinuity } from "lib/utils/autorouting-drc/checkTraceContin
 import { checkViaPairClearance } from "lib/utils/autorouting-drc/checkViaPairClearance"
 import { createTraceObstacleClearanceEvaluator } from "lib/utils/autorouting-drc/createTraceObstacleClearanceEvaluator"
 import { createViaPadClearanceEvaluator } from "lib/utils/autorouting-drc/createViaPadClearanceEvaluator"
+import { createDrcNameIndex } from "lib/utils/autorouting-drc/drcReadableNames"
 import { combinePreloadedAndRoutedTraces } from "lib/utils/combinePreloadedAndRoutedTraces"
 import { getViaToPadClearance } from "lib/utils/getViaToPadClearance"
 import { createPipeline9FixedCopperDrcEvaluator } from "./createPipeline9FixedCopperDrcEvaluator"
@@ -115,7 +116,10 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
     if (board) circuitJson.push(board)
     const connMap = createDrcConnectivityMap(circuitJson)
     annotateTraceEndpointPorts(circuitJson)
-    const obstacleErrors = evaluateTraceObstacles(circuitJson, connMap)
+    // The four checks share this candidate's net and pad names. The next
+    // candidate can reuse IDs with different copper.
+    const names = createDrcNameIndex(circuitJson)
+    const obstacleErrors = evaluateTraceObstacles(circuitJson, connMap, names)
     const errors = [
       ...obstacleErrors.traceErrors,
       ...evaluateFixedCopper(traces),
@@ -126,19 +130,26 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
       ...((options.includeTraceContinuity ??
         drcOptions.includeTraceContinuity) === false
         ? []
-        : checkTraceContinuity(circuitJson, {
-            includeMissingPorts: includeMissingConnectionPorts,
-          })),
+        : checkTraceContinuity(
+            circuitJson,
+            { includeMissingPorts: includeMissingConnectionPorts },
+            names,
+          )),
       ...(drcOptions.includeTypedTraceClearance === false
         ? []
         : [...obstacleErrors.viaErrors, ...obstacleErrors.padErrors]),
       ...obstacleErrors.holeErrors,
-      ...evaluateViaPads(circuitJson, connMap),
-      ...checkViaPairClearance(circuitJson, connMap, {
-        clearanceTolerance,
-        viaClearance:
-          drcOptions.viaClearance ?? RELAXED_DRC_OPTIONS.viaClearance,
-      }),
+      ...evaluateViaPads(circuitJson, connMap, names),
+      ...checkViaPairClearance(
+        circuitJson,
+        connMap,
+        {
+          clearanceTolerance,
+          viaClearance:
+            drcOptions.viaClearance ?? RELAXED_DRC_OPTIONS.viaClearance,
+        },
+        names,
+      ),
     ]
     const viasById = new Map(
       circuitJson.flatMap((element) =>

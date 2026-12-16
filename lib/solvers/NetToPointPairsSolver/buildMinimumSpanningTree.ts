@@ -189,7 +189,10 @@ export class DisjointSet {
   private rank: Map<PointKey, number> = new Map()
   componentCount: number
 
-  constructor(points: Point[]) {
+  constructor(
+    points: Point[],
+    private readonly distinguishLayers = false,
+  ) {
     // Initialize each point as a separate set
     for (const point of points) {
       const key = this.pointToKey(point)
@@ -200,6 +203,7 @@ export class DisjointSet {
   }
 
   private pointToKey(point: Point): PointKey {
+    if (!this.distinguishLayers) return `${point.x},${point.y}`
     // Opposite-side pads at the same XY still need a routed connection.
     // Plated terminals can expose the same layers in different orders.
     const layers = point.layers
@@ -265,6 +269,7 @@ export interface Edge<T extends Point> {
 
 interface BuildMinimumSpanningTreeOptions<T extends Point> {
   extraEdges?: Edge<T>[]
+  distinguishLayers?: boolean
   /** Nonnegative additional edge cost, in the same mm-equivalent units as XY distance. */
   getAdditionalEdgeCost?: (from: T, to: T) => number
 }
@@ -296,6 +301,12 @@ export function buildMinimumSpanningTree<T extends Point>(
 
       for (const neighbor of neighbors) {
         if (point === neighbor) continue
+        if (
+          !opts.distinguishLayers &&
+          point.x === neighbor.x &&
+          point.y === neighbor.y
+        )
+          continue
 
         const distance =
           Math.sqrt((point.x - neighbor.x) ** 2 + (point.y - neighbor.y) ** 2) +
@@ -317,7 +328,7 @@ export function buildMinimumSpanningTree<T extends Point>(
     edges.sort((a, b) => a.weight - b.weight)
 
     // Apply Kruskal's algorithm
-    const disjointSet = new DisjointSet(pointsCopy)
+    const disjointSet = new DisjointSet(pointsCopy, opts.distinguishLayers)
     const mstEdges: Edge<T>[] = []
 
     for (const edge of edges) {

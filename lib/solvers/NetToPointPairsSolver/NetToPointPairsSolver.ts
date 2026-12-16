@@ -16,6 +16,10 @@ import { mergeConnections } from "./mergeConnections"
 import { orderMstEdgesForStablePairNames } from "./orderMstEdgesForStablePairNames"
 
 type ConnectionName = SimpleRouteConnection["name"]
+export type NetToPointPairsOptions = {
+  /** Treat coincident pads with different copper layers as separate vertices. */
+  distinguishLayers?: boolean
+}
 interface PathHop {
   fromPointId: PointId
   toPointId: PointId
@@ -71,6 +75,7 @@ export class NetToPointPairsSolver extends BaseSolver {
     public ogSrj: SimpleRouteJson,
     public colorMap: Record<string, string> = {},
     initiallyConnectedMap: ConnectivityMap,
+    private readonly options: NetToPointPairsOptions = {},
   ) {
     super()
     const busTraceWidthsByConnectionName = new Map<ConnectionName, number>()
@@ -214,11 +219,13 @@ export class NetToPointPairsSolver extends BaseSolver {
     // Break nearly equal XY choices without buying fewer vias with long detours.
     const layerChangeCost = this.ogSrj.minTraceWidth * 0.05
     const originalEdges = buildMinimumSpanningTree(connection.pointsToConnect, {
+      distinguishLayers: this.options.distinguishLayers,
       extraEdges: [...pathEdges, ...zeroWeightEdges],
     })
     const optimizedEdges = buildMinimumSpanningTree(
       connection.pointsToConnect,
       {
+        distinguishLayers: this.options.distinguishLayers,
         extraEdges: [...pathEdges, ...zeroWeightEdges],
         getAdditionalEdgeCost: (from, to): number =>
           getConnectionPointLayers(from).some((layer) =>

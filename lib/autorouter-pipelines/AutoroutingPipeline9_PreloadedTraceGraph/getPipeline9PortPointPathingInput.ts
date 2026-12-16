@@ -56,6 +56,7 @@ export function getPipeline9PortPointPathingInput(
       RIPPING_ENABLED: true,
       USE_SELECTIVE_RERIP_ROUTING: true,
       USE_PREPARED_PORT_POINT_ROUTING: true,
+      USE_GOAL_AWARE_ROUTING: true,
       USE_PARTIAL_RIP_ROUTING_WITH_PRELOADED_TRACES: true,
       SCALE_SOLVE_GRAPH_BUDGET_WITH_ROUTE_COUNT: pipeline.hasImmutableCopper,
     },
