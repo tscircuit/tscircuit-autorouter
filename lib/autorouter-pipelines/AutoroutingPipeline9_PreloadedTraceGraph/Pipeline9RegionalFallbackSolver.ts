@@ -20,6 +20,10 @@ import {
   doPipeline9RoutesHaveCopperConflict,
   getPipeline9RouteCopperGeometry,
 } from "./pipeline9FixedRouteCopper"
+import {
+  type FixedRouteSection,
+  resolveFixedRouteSectionReplacement,
+} from "./pipeline9RegionalFallback"
 
 type Pipeline9RegionalFallbackSolverParams = {
   nodeWithPortPoints: NodeWithPortPoints
@@ -45,6 +49,7 @@ type Pipeline9RegionalFallbackSolverParams = {
    * covers what it meets.
    */
   boardImmutableHdRoutes?: HighDensityRoute[]
+  fixedRouteSectionsByConnectionName?: ReadonlyMap<string, FixedRouteSection>
   movablePreloadedConnectionNames?: ReadonlySet<string>
   viaToPadClearance?: number
   layerCount: number
@@ -293,8 +298,61 @@ export class Pipeline9RegionalFallbackSolver extends BaseSolver {
     return !hasViaConflict
   }
 
+  private normalizeFixedRouteReplacements(
+    routes: HighDensityRoute[],
+  ): HighDensityRoute[] | null {
+    const fixedSections = this.params.fixedRouteSectionsByConnectionName
+    if (!fixedSections || fixedSections.size === 0) return routes
+
+    const replacementRoutesByConnectionName = new Map<
+      string,
+      HighDensityRoute[]
+    >()
+    for (const route of routes) {
+      if (!fixedSections.has(route.connectionName)) continue
+      const existing =
+        replacementRoutesByConnectionName.get(route.connectionName) ?? []
+      existing.push(route)
+      replacementRoutesByConnectionName.set(route.connectionName, existing)
+    }
+
+    let hasMultipleReplacements = false
+    const resolvedByConnectionName = new Map<string, HighDensityRoute>()
+    for (const [
+      connectionName,
+      replacementRoutes,
+    ] of replacementRoutesByConnectionName) {
+      if (replacementRoutes.length <= 1) continue
+      hasMultipleReplacements = true
+      const section = fixedSections.get(connectionName)!
+      const resolved = resolveFixedRouteSectionReplacement(
+        section,
+        replacementRoutes,
+      )
+      if (!resolved) return null
+      resolvedByConnectionName.set(connectionName, resolved)
+    }
+    if (!hasMultipleReplacements) return routes
+
+    const emittedConnections = new Set<string>()
+    const normalizedRoutes: HighDensityRoute[] = []
+    for (const route of routes) {
+      const resolved = resolvedByConnectionName.get(route.connectionName)
+      if (!resolved) {
+        normalizedRoutes.push(route)
+        continue
+      }
+      if (emittedConnections.has(route.connectionName)) continue
+      emittedConnections.add(route.connectionName)
+      normalizedRoutes.push(resolved)
+    }
+    return normalizedRoutes
+  }
+
   private validateCandidateWithCleanup(routes: HighDensityRoute[]): boolean {
-    const routedCandidate = materializePipeline9HdRouteVias(routes)
+    const normalizedCandidate = this.normalizeFixedRouteReplacements(routes)
+    if (!normalizedCandidate) return false
+    const routedCandidate = materializePipeline9HdRouteVias(normalizedCandidate)
     if (!this.validateCandidateRoutes(routedCandidate)) return false
 
     let fixedHdRoutes = this.params.fixedHdRoutes

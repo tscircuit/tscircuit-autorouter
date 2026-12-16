@@ -42,6 +42,249 @@ export type RegionalFallbackProblem = {
 }
 
 const POINT_EPSILON = 1e-9
+const REPLACEMENT_ENDPOINT_STRICT_TOLERANCE_MM = 1e-4
+
+const getPointDistance = (a: RoutePoint, b: RoutePoint): number =>
+  Math.hypot(a.x - b.x, a.y - b.y)
+
+const getRouteLength = (points: readonly RoutePoint[]): number => {
+  let total = 0
+  for (let i = 1; i < points.length; i++) {
+    total += getPointDistance(points[i - 1]!, points[i]!)
+  }
+  return total
+}
+
+const getDirectSpanScore = (
+  route: HighDensityRoute,
+  section: FixedRouteSection,
+  endpointTolerance: number,
+): number | null => {
+  const first = route.route[0]
+  const last = route.route.at(-1)
+  if (!first || !last) return null
+
+  let bestEndpointError = Number.POSITIVE_INFINITY
+  if (first.z === section.start.point.z && last.z === section.end.point.z) {
+    const startDist = getPointDistance(first, section.start.point)
+    const endDist = getPointDistance(last, section.end.point)
+    if (startDist <= endpointTolerance && endDist <= endpointTolerance) {
+      bestEndpointError = Math.min(bestEndpointError, startDist + endDist)
+    }
+  }
+  if (first.z === section.end.point.z && last.z === section.start.point.z) {
+    const startDist = getPointDistance(last, section.start.point)
+    const endDist = getPointDistance(first, section.end.point)
+    if (startDist <= endpointTolerance && endDist <= endpointTolerance) {
+      bestEndpointError = Math.min(bestEndpointError, startDist + endDist)
+    }
+  }
+
+  return Number.isFinite(bestEndpointError) ? bestEndpointError : null
+}
+
+const selectDirectReplacementRoute = (
+  section: FixedRouteSection,
+  routes: readonly HighDensityRoute[],
+  endpointTolerance: number,
+): HighDensityRoute | null => {
+  let bestRoute: HighDensityRoute | null = null
+  let bestScore = Number.POSITIVE_INFINITY
+  let bestLength = Number.POSITIVE_INFINITY
+  let bestViaCount = Number.POSITIVE_INFINITY
+
+  for (const route of routes) {
+    const score = getDirectSpanScore(route, section, endpointTolerance)
+    if (score === null) continue
+    const length = getRouteLength(route.route)
+    const viaCount = getViasFromRoutePoints(route.route).length
+    const isBetter =
+      score < bestScore - POINT_EPSILON ||
+      (Math.abs(score - bestScore) <= POINT_EPSILON &&
+        (length < bestLength - POINT_EPSILON ||
+          (Math.abs(length - bestLength) <= POINT_EPSILON &&
+            viaCount < bestViaCount)))
+    if (!isBetter) continue
+    bestRoute = route
+    bestScore = score
+    bestLength = length
+    bestViaCount = viaCount
+  }
+
+  return bestRoute
+}
+
+const stitchReplacementRoutes = (
+  section: FixedRouteSection,
+  routes: readonly HighDensityRoute[],
+  endpointTolerance: number,
+): HighDensityRoute | null => {
+  const vertices: RoutePoint[] = []
+  const adjacency: Array<Array<{ to: number; cost: number }>> = []
+
+  const getOrAddVertex = (point: RoutePoint): number => {
+    for (let i = 0; i < vertices.length; i++) {
+      const vertex = vertices[i]!
+      if (
+        vertex.z === point.z &&
+        getPointDistance(vertex, point) <=
+          REPLACEMENT_ENDPOINT_STRICT_TOLERANCE_MM
+      ) {
+        return i
+      }
+    }
+    const index = vertices.length
+    vertices.push({ x: point.x, y: point.y, z: point.z })
+    adjacency.push([])
+    return index
+  }
+
+  for (const route of routes) {
+    let previousVertex: number | undefined
+    for (const point of route.route) {
+      const currentVertex = getOrAddVertex(point)
+      if (previousVertex !== undefined && previousVertex !== currentVertex) {
+        const a = vertices[previousVertex]!
+        const b = vertices[currentVertex]!
+        const cost = getPointDistance(a, b) + (a.z !== b.z ? 1e-3 : 0)
+        adjacency[previousVertex]!.push({ to: currentVertex, cost })
+        adjacency[currentVertex]!.push({ to: previousVertex, cost })
+      }
+      previousVertex = currentVertex
+    }
+  }
+
+  const startCandidates: Array<{ index: number; dist: number }> = []
+  const endCandidates: Array<{ index: number; dist: number }> = []
+  for (let i = 0; i < vertices.length; i++) {
+    const vertex = vertices[i]!
+    if (vertex.z === section.start.point.z) {
+      const dist = getPointDistance(vertex, section.start.point)
+      if (dist <= endpointTolerance) startCandidates.push({ index: i, dist })
+    }
+    if (vertex.z === section.end.point.z) {
+      const dist = getPointDistance(vertex, section.end.point)
+      if (dist <= endpointTolerance) endCandidates.push({ index: i, dist })
+    }
+  }
+  if (startCandidates.length === 0 || endCandidates.length === 0) return null
+
+  const distances = new Array<number>(vertices.length).fill(
+    Number.POSITIVE_INFINITY,
+  )
+  const previous = new Array<number>(vertices.length).fill(-1)
+  const visited = new Array<boolean>(vertices.length).fill(false)
+
+  for (const candidate of startCandidates) {
+    if (candidate.dist < distances[candidate.index]!) {
+      distances[candidate.index] = candidate.dist
+    }
+  }
+
+  for (let step = 0; step < vertices.length; step++) {
+    let current = -1
+    let currentDistance = Number.POSITIVE_INFINITY
+    for (let i = 0; i < vertices.length; i++) {
+      if (!visited[i] && distances[i]! < currentDistance) {
+        current = i
+        currentDistance = distances[i]!
+      }
+    }
+    if (current === -1) break
+    visited[current] = true
+    for (const edge of adjacency[current]!) {
+      const nextDistance = currentDistance + edge.cost
+      if (nextDistance < distances[edge.to]!) {
+        distances[edge.to] = nextDistance
+        previous[edge.to] = current
+      }
+    }
+  }
+
+  let bestEndVertex = -1
+  let bestTotalCost = Number.POSITIVE_INFINITY
+  for (const candidate of endCandidates) {
+    const totalCost = distances[candidate.index]! + candidate.dist
+    if (totalCost < bestTotalCost) {
+      bestTotalCost = totalCost
+      bestEndVertex = candidate.index
+    }
+  }
+  if (bestEndVertex === -1 || !Number.isFinite(bestTotalCost)) return null
+
+  const vertexPath: number[] = []
+  for (let cursor = bestEndVertex; cursor !== -1; cursor = previous[cursor]!) {
+    vertexPath.push(cursor)
+  }
+  vertexPath.reverse()
+
+  const stitchedPoints: RoutePoint[] = []
+  const appendUniquePoint = (point: RoutePoint): void => {
+    const last = stitchedPoints.at(-1)
+    if (last && pointsAreEqual(last, point)) return
+    stitchedPoints.push({ x: point.x, y: point.y, z: point.z })
+  }
+
+  appendUniquePoint(section.start.point)
+  for (const vertexIndex of vertexPath) {
+    appendUniquePoint(vertices[vertexIndex]!)
+  }
+  appendUniquePoint(section.end.point)
+
+  const templateRoute = routes[0]!
+  return {
+    ...templateRoute,
+    connectionName: section.sourceRoutes[0]!.connectionName,
+    rootConnectionName:
+      section.sourceRoutes[0]!.rootConnectionName ??
+      templateRoute.rootConnectionName,
+    traceThickness: Math.max(...routes.map((route) => route.traceThickness)),
+    viaDiameter: Math.max(...routes.map((route) => route.viaDiameter)),
+    route: stitchedPoints,
+    vias: getViasFromRoutePoints(stitchedPoints),
+  }
+}
+
+/**
+ * Resolves one or more regional fallback routes emitted for a single fixed
+ * route section into one continuous replacement spanning `section.start.point`
+ * to `section.end.point` (e.g. when same-net port repair appends a bridge
+ * segment or duplicate route under the same connection name). Returns `null`
+ * when no valid spanning replacement can be formed.
+ */
+export const resolveFixedRouteSectionReplacement = (
+  section: FixedRouteSection,
+  replacementRoutes: readonly HighDensityRoute[],
+): HighDensityRoute | null => {
+  const validRoutes = replacementRoutes.filter(
+    (route) => route.route.length > 0,
+  )
+  if (validRoutes.length === 0) return null
+  if (validRoutes.length === 1) return validRoutes[0]!
+
+  const strictDirect = selectDirectReplacementRoute(
+    section,
+    validRoutes,
+    REPLACEMENT_ENDPOINT_STRICT_TOLERANCE_MM,
+  )
+  if (strictDirect) return strictDirect
+
+  const strictStitched = stitchReplacementRoutes(
+    section,
+    validRoutes,
+    REPLACEMENT_ENDPOINT_STRICT_TOLERANCE_MM,
+  )
+  if (strictStitched) return strictStitched
+
+  const endCapTolerance = Math.max(
+    REPLACEMENT_ENDPOINT_STRICT_TOLERANCE_MM,
+    Math.max(...validRoutes.map((route) => route.traceThickness)) / 2,
+  )
+  return (
+    selectDirectReplacementRoute(section, validRoutes, endCapTolerance) ??
+    stitchReplacementRoutes(section, validRoutes, endCapTolerance)
+  )
+}
 
 const getNodeBounds = (node: NodeWithPortPoints): NodeBounds => ({
   minX: node.center.x - node.width / 2,
