@@ -14,7 +14,11 @@ test("a costly terminal approach keeps the same paths with fewer forward expansi
     }
   }
 
-  const original = new PreparedPortPointRoutingSolver(topology, problem, options)
+  const original = new PreparedPortPointRoutingSolver(
+    topology,
+    problem,
+    options,
+  )
   const solver = new GoalAwarePortPointRoutingSolver(topology, problem, options)
   original.solve()
   solver.solve()

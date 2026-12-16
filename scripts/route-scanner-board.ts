@@ -43,7 +43,9 @@ if (solver.traceWidthSolver?.solved) {
 }
 solver.solve()
 if (!solver.solved || solver.failed) {
-  throw new Error(`Scanner failed in ${solver.getCurrentPhase()}: ${solver.error}`)
+  throw new Error(
+    `Scanner failed in ${solver.getCurrentPhase()}: ${solver.error}`,
+  )
 }
 
 const srjWithPointPairs = solver.srjWithPointPairs!
@@ -72,7 +74,8 @@ function reachesTerminal(
   if (!Number.isFinite(gap) || gap >= tolerance) return false
   const pad = terminal.pcb_port_id && platedPads.get(terminal.pcb_port_id)
   const layers =
-    pad && Math.hypot(pad.center.x - point.x, pad.center.y - point.y) < tolerance
+    pad &&
+    Math.hypot(pad.center.x - point.x, pad.center.y - point.y) < tolerance
       ? pad.layers
       : getConnectionPointLayers(terminal)
   if ("layer" in step) return layers.includes(step.layer)

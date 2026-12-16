@@ -12,7 +12,10 @@ import {
   compileTraceClearanceObstacle,
   getTraceObstacleClearance,
 } from "./createTraceObstacleClearanceEvaluator"
-import { createDrcNameIndex, getDrcReadableElementName } from "./drcReadableNames"
+import {
+  createDrcNameIndex,
+  getDrcReadableElementName,
+} from "./drcReadableNames"
 
 type Pad = Extract<
   AnyCircuitElement,

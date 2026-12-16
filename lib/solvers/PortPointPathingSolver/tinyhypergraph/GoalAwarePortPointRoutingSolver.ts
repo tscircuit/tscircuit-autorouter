@@ -28,7 +28,8 @@ export class GoalAwarePortPointRoutingSolver extends PreparedPortPointRoutingSol
       !this.isolatedGoal ||
       this.generation !== state.candidateBestCostGeneration ||
       state.currentRouteId === undefined
-    ) return
+    )
+      return
 
     // Even the relaxed graph has no way into the destination. Look for
     // movable owners from inside the cut, avoiding a flood of the open side.
@@ -67,8 +68,10 @@ export class GoalAwarePortPointRoutingSolver extends PreparedPortPointRoutingSol
     }
     // Weighted A* emphasizes progress across the board. Keep the local
     // congestion and via costs at their actual weight.
-    return DISTANCE_WEIGHT * distance +
+    return (
+      DISTANCE_WEIGHT * distance +
       (this.approachCosts.get(portId) ?? this.frontierCost)
+    )
   }
 
   private findApproachCosts(routeId: RouteId): boolean {

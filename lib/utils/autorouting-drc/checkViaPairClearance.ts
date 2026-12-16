@@ -3,7 +3,10 @@ import { MIN_VIA_TO_VIA_CLEARANCE } from "lib/utils/drcPresets"
 import type { AnyCircuitElement, PcbVia } from "circuit-json"
 import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
 import RBush from "rbush"
-import { createDrcNameIndex, getDrcReadableElementName } from "./drcReadableNames"
+import {
+  createDrcNameIndex,
+  getDrcReadableElementName,
+} from "./drcReadableNames"
 
 type IndexedVia = Bounds & {
   order: number

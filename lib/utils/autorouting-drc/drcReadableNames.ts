@@ -17,7 +17,10 @@ type DrcNameIndex = {
   portsBySource: Map<string, PcbPort>
   traces: Map<string, PcbTrace>
   sourcePorts: Map<string, SourcePort>
-  sourceComponents: Map<string, Extract<AnyCircuitElement, { type: "source_component" }>>
+  sourceComponents: Map<
+    string,
+    Extract<AnyCircuitElement, { type: "source_component" }>
+  >
   sourceTraces: Map<string, SourceTrace>
   traceNames: Map<SourceTrace, string>
 }
@@ -88,7 +91,9 @@ const getSourcePortName = (
 ): string => {
   const componentId = sourcePort.source_component_id
   const component =
-    componentId === undefined ? undefined : index.sourceComponents.get(componentId)
+    componentId === undefined
+      ? undefined
+      : index.sourceComponents.get(componentId)
   const componentName = component
     ? firstReadableName([component.name], component.source_component_id)
     : ""
