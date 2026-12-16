@@ -1,119 +1,134 @@
 import { expect, test } from "bun:test"
-import { getSvgFromGraphicsObject } from "graphics-debug"
+import { getSvgFromGraphicsObject, type GraphicsObject } from "graphics-debug"
 import { SingleHighDensityRouteStitchSolver3 } from "lib/solvers/RouteStitchingSolver/SingleHighDensityRouteStitchSolver3"
-import type { HighDensityIntraNodeRoute } from "lib/types/high-density-types"
+import capture from "./fixtures/stm32-preloaded-section.json"
 
-type RoutePoint = HighDensityIntraNodeRoute["route"][number]
-
-function fragment(route: RoutePoint[]): HighDensityIntraNodeRoute {
+function visualizeStitchedSection(
+  solver: SingleHighDensityRouteStitchSolver3,
+): GraphicsObject {
+  const { route, traceThickness } = solver.mergedHdRoute
+  const first = route[0]!
+  const capturedStart = solver.start
+  const aligned = first.z === capturedStart.z
+  const startColor = aligned ? "#2563eb" : "#c2410c"
+  // Both panels run along the same board Y axis. The lower panel separates the
+  // copper layers at equal intervals so coincident XY points remain visible.
+  const xy = (point: { x: number; y: number }) => ({
+    x: point.y - capturedStart.y,
+    y: point.x - capturedStart.x + 2.5,
+  })
+  const layerView = (point: { y: number; z: number }) => ({
+    x: point.y - capturedStart.y,
+    y: (2 - point.z) * 0.65,
+  })
+  const layers = ["inner2", "inner3", "inner4", "inner5", "inner6", "bottom"]
   return {
-    connectionName: "clock_section",
-    traceThickness: 0.127,
-    viaDiameter: 0.327,
-    route,
-    vias: [],
+    coordinateSystem: "cartesian",
+    rects: capture.pads.map((pad) => ({
+      center: xy(pad.center),
+      width: pad.height,
+      height: pad.width,
+      fill: "#e2e8f0",
+      stroke: "#94a3b8",
+    })),
+    lines: [
+      ...capture.fanouts.map((fanout) => ({
+        points: fanout.map(xy),
+        strokeColor: "#b45309",
+        strokeWidth: traceThickness,
+      })),
+      {
+        points: route.map(xy),
+        strokeColor: "#2563eb",
+        strokeWidth: traceThickness,
+      },
+      ...layers.map((_, index) => ({
+        points: [
+          { x: -0.65, y: -index * 0.65 },
+          { x: 12.65, y: -index * 0.65 },
+        ],
+        strokeColor: "#cbd5e1",
+        strokeWidth: 0.018,
+      })),
+      {
+        points: route.map(layerView),
+        strokeColor: "#2563eb",
+        strokeWidth: traceThickness,
+      },
+    ],
+    circles: [
+      {
+        center: layerView(capturedStart),
+        radius: 0.22,
+        stroke: "#b45309",
+        fill: "#fef3c7",
+      },
+      { center: layerView(first), radius: 0.105, fill: startColor },
+      { center: layerView(solver.end), radius: 0.105, fill: "#2563eb" },
+    ],
+    texts: [
+      {
+        x: -1.65,
+        y: 4.9,
+        text: "STM32MP157 · preloaded DDR section",
+        fontSize: 0.42,
+        anchorSide: "center_left",
+      },
+      {
+        x: -1.65,
+        y: 4.25,
+        text: "Board crop · retained pad fanouts in amber, stitched route in blue",
+        fontSize: 0.28,
+        anchorSide: "center_left",
+      },
+      {
+        x: -1.65,
+        y: 0.8,
+        text: "Layer view · dot shows the route start, amber circle shows the required start",
+        fontSize: 0.28,
+        anchorSide: "center_left",
+      },
+      ...layers.map((text, index) => ({
+        x: -1.65,
+        y: -index * 0.65,
+        text,
+        fontSize: 0.25,
+        anchorSide: "center_left" as const,
+      })),
+      {
+        x: -1.65,
+        y: -4.05,
+        text: aligned
+          ? "The stitched start lands on the bottom-layer fanout."
+          : "The route starts on inner2. Endpoint matching rejects the replacement.",
+        fontSize: 0.29,
+        color: startColor,
+        anchorSide: "center_left",
+      },
+    ],
   }
 }
 
-test("a nearby inner-layer stub cannot replace a preloaded bottom-layer endpoint", async (): Promise<void> => {
+// Captured at the stitching stage of the real STM32MP157 benchmark, after
+// local routing split the preloaded section into 25 fragments.
+test("stitches the STM32 preloaded DDR section to both declared terminal layers", async (): Promise<void> => {
   const solver = new SingleHighDensityRouteStitchSolver3({
-    connectionName: "clock_section",
-    start: { x: 10, y: 0, z: 7 },
-    end: { x: 0, y: 0, z: 2 },
+    ...capture,
     isStitchSegmentClear: () => true,
-    stitchClearanceMode: "require_clear",
-    hdRoutes: [
-      fragment([
-        { x: 0.05, y: 0, z: 2 },
-        { x: 9.98, y: 0, z: 2 },
-      ]),
-      fragment([
-        { x: 9.98, y: 0, z: 2 },
-        { x: 9.98, y: 0, z: 7 },
-      ]),
-      fragment([
-        { x: 9.98, y: 0, z: 2 },
-        { x: 10, y: 0, z: 2 },
-      ]),
-    ],
+    stitchClearanceMode: "prefer_clear",
   })
   solver.solve()
 
+  expect(solver.solved).toBe(true)
   expect(solver.error).toBeNull()
   const route = solver.mergedHdRoute.route
-  // Side view: board X in mm, vertical position is the negative layer index.
-  // This is a layer diagram, not a physical stackup drawing.
+  expect(route[0]).toEqual({ x: capture.end.x, y: capture.end.y, z: 7 })
+  expect(route.at(-1)).toEqual({ x: capture.start.x, y: capture.start.y, z: 2 })
   await expect(
-    getSvgFromGraphicsObject(
-      {
-        coordinateSystem: "cartesian",
-        lines: [
-          {
-            points: route.map((point) => ({ x: point.x, y: -point.z })),
-            strokeColor: "#2563eb",
-            strokeWidth: solver.mergedHdRoute.traceThickness,
-          },
-        ],
-        circles: [
-          {
-            center: { x: 10, y: -7 },
-            radius: 0.3,
-            stroke: "#111827",
-            fill: "#fbbf24",
-          },
-          {
-            center: { x: 0, y: -2 },
-            radius: 0.3,
-            stroke: "#111827",
-            fill: "#fbbf24",
-          },
-          ...[route[0]!, route.at(-1)!].map((point) => ({
-            center: { x: point.x, y: -point.z },
-            radius: 0.15,
-            fill: "#2563eb",
-          })),
-        ],
-        texts: [
-          {
-            x: 0,
-            y: 0,
-            text: "Stitched route must end on both declared layers",
-            fontSize: 0.35,
-            anchorSide: "center_left",
-          },
-          {
-            x: 0,
-            y: -0.6,
-            text: `Blue endpoints: layer ${route[0]!.z} and layer ${route.at(-1)!.z}`,
-            fontSize: 0.3,
-            anchorSide: "center_left",
-          },
-          {
-            x: 0,
-            y: -1.1,
-            text: "Blue output endpoints must land on both orange terminal circles.",
-            fontSize: 0.22,
-            anchorSide: "center_left",
-          },
-          {
-            x: 0,
-            y: -2.6,
-            text: "Required: inner2 (layer 2)",
-            fontSize: 0.3,
-            anchorSide: "center_left",
-          },
-          {
-            x: 5.5,
-            y: -7.6,
-            text: "Required: bottom (layer 7)",
-            fontSize: 0.3,
-            anchorSide: "center_left",
-          },
-        ],
-      },
-      { backgroundColor: "white", svgWidth: 1000, svgHeight: 650 },
-    ),
+    getSvgFromGraphicsObject(visualizeStitchedSection(solver), {
+      backgroundColor: "white",
+      svgWidth: 1200,
+      svgHeight: 850,
+    }),
   ).toMatchSvgSnapshot(import.meta.path)
-  expect([route[0], route.at(-1)]).toContainEqual({ x: 0, y: 0, z: 2 })
-  expect([route[0], route.at(-1)]).toContainEqual({ x: 10, y: 0, z: 7 })
 })
