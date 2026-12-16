@@ -1,7 +1,17 @@
 import { expect, test } from "bun:test"
-import { getSvgFromGraphicsObject, type GraphicsObject } from "graphics-debug"
+import { getSvgFromGraphicsObject, type GraphicsObject, type Point } from "graphics-debug"
 import { SingleHighDensityRouteStitchSolver3 } from "lib/solvers/RouteStitchingSolver/SingleHighDensityRouteStitchSolver3"
-import capture from "./fixtures/stm32-preloaded-section.json"
+import fixture from "./fixtures/stm32-preloaded-section.json"
+
+type StitchCapture = Omit<
+  ConstructorParameters<typeof SingleHighDensityRouteStitchSolver3>[0],
+  "isStitchSegmentClear" | "stitchClearanceMode"
+> & {
+  pads: Array<{ center: Point; width: number; height: number }>
+  fanouts: Point[][]
+}
+
+const { pads, fanouts, ...capture }: StitchCapture = fixture
 
 function visualizeStitchedSection(
   solver: SingleHighDensityRouteStitchSolver3,
@@ -13,18 +23,18 @@ function visualizeStitchedSection(
   const startColor = aligned ? "#2563eb" : "#c2410c"
   // Both panels run along the same board Y axis. The lower panel separates the
   // copper layers at equal intervals so coincident XY points remain visible.
-  const xy = (point: { x: number; y: number }) => ({
+  const xy = (point: Point): Point => ({
     x: point.y - capturedStart.y,
     y: point.x - capturedStart.x + 2.5,
   })
-  const layerView = (point: { y: number; z: number }) => ({
+  const layerView = (point: { y: number; z: number }): Point => ({
     x: point.y - capturedStart.y,
     y: (2 - point.z) * 0.65,
   })
   const layers = ["inner2", "inner3", "inner4", "inner5", "inner6", "bottom"]
   return {
     coordinateSystem: "cartesian",
-    rects: capture.pads.map((pad) => ({
+    rects: pads.map((pad) => ({
       center: xy(pad.center),
       width: pad.height,
       height: pad.width,
@@ -32,7 +42,7 @@ function visualizeStitchedSection(
       stroke: "#94a3b8",
     })),
     lines: [
-      ...capture.fanouts.map((fanout) => ({
+      ...fanouts.map((fanout) => ({
         points: fanout.map(xy),
         strokeColor: "#b45309",
         strokeWidth: traceThickness,
