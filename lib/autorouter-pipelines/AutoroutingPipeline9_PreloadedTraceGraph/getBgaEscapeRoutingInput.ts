@@ -93,7 +93,6 @@ export function getBgaEscapeRoutingInput({
     pair.pointsToConnect.map((point) => point.pcb_port_id),
   )
   const distinctTerminalIds = new Set(terminalIds)
-  const hasSharedMstTerminal = distinctTerminalIds.size < terminalIds.length
   // An MST repeats its own hub terminal on several branches. Only terminals
   // shared by distinct original requests have competing copper ownership.
   const sourceTerminalIds = inputSrj.connections.flatMap((connection) =>
@@ -167,8 +166,7 @@ export function getBgaEscapeRoutingInput({
         inputSrj.minTraceWidth
       return freeWidth >= width && freeWidth - width < pitch / cellsPerBallPitch
     })
-    const allowsSurfaceStart = narrowChannel || hasSharedComponent
-    if (allowsSurfaceStart || hasSharedMstTerminal) {
+    if (narrowChannel || hasSharedComponent) {
       const routingInput: BgaEscapeRoutingSolverInput = {
         board: {
           bounds: inputSrj.bounds,
@@ -193,9 +191,8 @@ export function getBgaEscapeRoutingInput({
       // Preserve reserved escapes when every pad has via access. A pad with
       // no drill access can instead start on its permitted signal surface.
       if (hasLocalThroughViaEscapes(routingInput)) return routingInput
-      // Wide MST requests retain their established through-via plan. Surface
-      // starts are only qualified for narrow channels or preconnected pads.
-      if (!allowsSurfaceStart || hasSharedTerminal) return
+      // Distinct original requests cannot compete for one surface terminal.
+      if (hasSharedTerminal) return
       const surfaceEscapes = new BgaEscapeRoutingSolver(routingInput)
       if (!surfaceEscapes.prepareEscapes()) return
       return routingInput
