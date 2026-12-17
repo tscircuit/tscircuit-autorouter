@@ -964,7 +964,11 @@ export function createPcbPadElements(
     )
     if (id === undefined) continue
 
-    if (obstacle.shape === "circle") {
+    // Imported SRJ can contain oval pads beyond the router's rectangle type.
+    if (
+      obstacle.shape === "circle" ||
+      (String(obstacle.type) === "oval" && width === height)
+    ) {
       pads.push({
         type: "pcb_smtpad",
         pcb_smtpad_id: id,
