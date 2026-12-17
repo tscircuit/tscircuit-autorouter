@@ -85,7 +85,9 @@ test("via-in-pad terminals cross reference pours while retaining native-layer cl
     landViaInPadTerminals: true,
   })
   nativePour.solve()
-  expect(nativePour.viaInPadTerminals.map((terminal) => terminal.x)).toEqual([1])
+  expect(nativePour.viaInPadTerminals.map((terminal) => terminal.x)).toEqual([
+    1,
+  ])
   const foreignPad = new ViaInPadTerminalSolver({
     srj: {
       ...input,
@@ -104,6 +106,8 @@ test("via-in-pad terminals cross reference pours while retaining native-layer cl
     landViaInPadTerminals: true,
   })
   foreignPad.solve()
-  expect(foreignPad.viaInPadTerminals.map((terminal) => terminal.x)).toEqual([1])
+  expect(foreignPad.viaInPadTerminals.map((terminal) => terminal.x)).toEqual([
+    1,
+  ])
   expect(input).toEqual(original)
 })
