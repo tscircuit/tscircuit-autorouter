@@ -3,6 +3,7 @@ import type { SimplifiedPcbTrace } from "lib/types"
 import type { HighDensityRoute } from "lib/types/high-density-types"
 import type { Obstacle } from "lib/types/srj-types"
 import { convertHdRouteToSimplifiedRoute } from "lib/utils/convertHdRouteToSimplifiedRoute"
+import { mapLayerNameToZ } from "lib/utils/mapLayerNameToZ"
 import type { PreloadedHighDensityRoute } from "./convertPreloadedTraceToHdRoutes"
 
 type ApplyFixedRouteReplacementsParams = {
@@ -146,14 +147,32 @@ const convertUpdatedTraceRoutes = ({
     const hasWireSection = updatedTraceRoute.route.some(
       (point, index, points) => index > 0 && point.z === points[index - 1]!.z,
     )
+    const routePositionStart =
+      updatedTraceRoute.preloadedRoutePositionStart ??
+      updatedTraceRoute.preloadedRouteIndex
+    const routePositionEnd =
+      updatedTraceRoute.preloadedRoutePositionEnd ??
+      updatedTraceRoute.preloadedRouteIndex + 1
     const sectionWidth = getMaximumOriginalTraceThickness(
       trace,
-      updatedTraceRoute.preloadedRoutePositionStart ??
-        updatedTraceRoute.preloadedRouteIndex,
-      updatedTraceRoute.preloadedRoutePositionEnd ??
-        updatedTraceRoute.preloadedRouteIndex + 1,
+      routePositionStart,
+      routePositionEnd,
     )
-    if (hasWireSection && sectionWidth === undefined) {
+    const viaSideWidths = new Map<number, number>()
+    if (
+      hasWireSection &&
+      routePositionStart === routePositionEnd &&
+      trace.route[routePositionStart]?.route_type === "via"
+    ) {
+      // A moved via adds wire to a section that originally held only the drill.
+      for (const position of [routePositionStart - 1, routePositionStart + 1]) {
+        const point = trace.route[position]
+        if (point?.route_type !== "wire") continue
+        viaSideWidths.set(mapLayerNameToZ(point.layer, layerCount), point.width)
+      }
+    }
+    const wireWidth = sectionWidth ?? Math.max(...viaSideWidths.values())
+    if (hasWireSection && !(wireWidth > 0)) {
       throw new Error(
         `Pipeline9 cannot resolve the original width of preloaded section "${updatedTraceRoute.connectionName}"`,
       )
@@ -164,7 +183,8 @@ const convertUpdatedTraceRoutes = ({
         ...point,
         ...(hasWireSection
           ? {
-              traceThickness: point.traceThickness ?? sectionWidth,
+              traceThickness:
+                point.traceThickness ?? viaSideWidths.get(point.z) ?? wireWidth,
             }
           : {}),
       })),
