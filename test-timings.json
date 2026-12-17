@@ -1,8 +1,9 @@
 {
-  "_comment": "Measured per-file bun test wall time in seconds. Regenerate with: bun scripts/record-test-timings.ts <run-id>",
+  "_comment": "Measured per-file bun test wall time in seconds. Regenerate with: bun scripts/record-test-timings.ts <run-id> The bugreport110 full-route time is a lower bound from a cancelled job.",
   "_generatedFrom": [
     "36590200281",
-    "36592267061"
+    "36592267061",
+    "50147582001"
   ],
   "timings": {
     "tests/auto-capacity-depth.test.ts": 0,
@@ -32,6 +33,7 @@
     "tests/bug-report-snapshot-drc-overrides.test.ts": 0,
     "tests/bug-report-snapshot-replaced-copper.test.ts": 0,
     "tests/bugs/am62l-hdmi-bus-length-skew.test.ts": 41.8,
+    "tests/bugs/beagleplay-am6254-ddr4.test.ts": 523.9,
     "tests/bugs/bugreport-b5b3b9d8-drc-count.test.ts": 16.7,
     "tests/bugs/bugreport03-fe4a17.test.ts": 1.7,
     "tests/bugs/bugreport04-aa1d41.test.ts": 7.2,
@@ -50,6 +52,7 @@
     "tests/bugs/bugreport107-board-1726.test.ts": 964,
     "tests/bugs/bugreport108-am3352-four-layer.test.ts": 0,
     "tests/bugs/bugreport11-b2de3c.test.ts": 0,
+    "tests/bugs/bugreport110/motherboard-power-full-route.test.ts": 343.4,
     "tests/bugs/bugreport12-35ce1c.test.ts": 0.3,
     "tests/bugs/bugreport13-b9a758.test.ts": 0,
     "tests/bugs/bugreport16-d95f38.test.ts": 0.6,
@@ -554,9 +557,16 @@
     "tests/repro/pipeline10-srj29-terminal-region-ownership.test.ts": 65.6,
     "tests/repro/pipeline9-bga36-phase2.test.ts": 0.4,
     "tests/repro/pipeline9-default-via-is-through-hole-visual.test.ts": 0.6,
+    "tests/repro/pipeline9-h616-eight-layer-solver-workers.test.ts": 314.1,
+    "tests/repro/pipeline9-h616-eight-layer-via-in-pad-terminals.test.ts": 486,
+    "tests/repro/pipeline9-h616-preload-reachability.test.ts": 251,
+    "tests/repro/pipeline9-h616-solitary-crossing.test.ts": 237.8,
     "tests/repro/pipeline9-length-matching-preloaded-clearance1.test.ts": 2,
     "tests/repro/pipeline9-length-matching-preloaded-clearance2.test.ts": 4.1,
     "tests/repro/pipeline9-multipoint-bus-trace-width.test.ts": 0.5,
+    "tests/repro/pipeline9-paper-ddr3-allwinner-h3-k51.test.ts": 200.6,
+    "tests/repro/pipeline9-paper-ddr3-zynq-clg400-full45.test.ts": 412.9,
+    "tests/repro/pipeline9-scanner-port-point-iterations.test.ts": 254,
     "tests/repro/pipeline9-silent-trace-width-neckdown.test.ts": 1,
     "tests/repro/pipeline9-sot23-missing-via.test.ts": 0.6,
     "tests/repro/pipeline9-t113-boot-fanout.test.ts": 20.7,
@@ -585,6 +595,7 @@
     "tests/solvers/merge-connections-missing-roots.test.ts": 0,
     "tests/solvers/net-to-point-pairs-explicit-initial-connectivity.test.ts": 0,
     "tests/solvers/net-to-point-pairs-root.test.ts": 0,
+    "tests/solvers/orangecrab-local-native-terminal-via.test.ts": 208.3,
     "tests/solvers/pipeline9-high-density-repair-all-nodes.test.ts": 0,
     "tests/solvers/pipeline9-preloaded-simplification-connectivity.test.ts": 0,
     "tests/solvers/repair02-connected-pad-approach.test.ts": 0,
