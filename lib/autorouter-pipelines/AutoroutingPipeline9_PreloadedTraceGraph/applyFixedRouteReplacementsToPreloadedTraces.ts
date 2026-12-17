@@ -58,39 +58,36 @@ const pointsHaveSamePosition = (
 const appendConnectedRoute = (
   combinedPoints: HighDensityRoute["route"],
   route: HighDensityRoute,
-) => {
+): void => {
   if (combinedPoints.length === 0) {
     combinedPoints.push(...route.route)
     return
   }
-
   const previousEnd = combinedPoints.at(-1)!
-  if (route.route[0] && pointsAreEqual(previousEnd, route.route[0])) {
-    combinedPoints.push(...route.route.slice(1))
+  const first = route.route[0]!
+  const last = route.route.at(-1)!
+  const reverse =
+    (!pointsAreEqual(previousEnd, first) &&
+      pointsAreEqual(previousEnd, last)) ||
+    (!pointsHaveSamePosition(previousEnd, first) &&
+      pointsHaveSamePosition(previousEnd, last))
+  const points = reverse ? [...route.route].reverse() : route.route
+  const nextStart = points[0]!
+  if (!pointsHaveSamePosition(previousEnd, nextStart)) {
+    throw new Error(
+      `Pipeline9 could not reconnect mutated preloaded segment "${route.connectionName}"`,
+    )
+  }
+  if (pointsAreEqual(previousEnd, nextStart)) {
+    // Via-only sections take their wire width from the adjoining section.
+    previousEnd.traceThickness ??= nextStart.traceThickness
+    const keepWidthTransition =
+      nextStart.traceThickness !== undefined &&
+      previousEnd.traceThickness !== nextStart.traceThickness
+    combinedPoints.push(...points.slice(keepWidthTransition ? 0 : 1))
     return
   }
-  if (route.route.at(-1) && pointsAreEqual(previousEnd, route.route.at(-1)!)) {
-    combinedPoints.push(...route.route.slice(0, -1).reverse())
-    return
-  }
-
-  // A rerouted section can end on another layer of the via where the rest of
-  // the trace continues; the via itself joins them.
-  if (route.route[0] && pointsHaveSamePosition(previousEnd, route.route[0])) {
-    combinedPoints.push(...route.route)
-    return
-  }
-  if (
-    route.route.at(-1) &&
-    pointsHaveSamePosition(previousEnd, route.route.at(-1)!)
-  ) {
-    combinedPoints.push(...[...route.route].reverse())
-    return
-  }
-
-  throw new Error(
-    `Pipeline9 could not reconnect mutated preloaded segment "${route.connectionName}"`,
-  )
+  combinedPoints.push(...points)
 }
 
 const comparePreloadedRouteOrder = (
@@ -112,13 +109,17 @@ const comparePreloadedRouteOrder = (
 
 const getMaximumOriginalTraceThickness = (
   trace: SimplifiedPcbTrace,
+  startRoutePosition = 0,
+  endRoutePosition = trace.route.length - 1,
 ): number | undefined => {
-  const traceWidths = trace.route.flatMap((routePoint) =>
-    routePoint.route_type === "wire" ||
-    routePoint.route_type === "through_obstacle"
-      ? [routePoint.width]
-      : [],
-  )
+  const traceWidths = trace.route
+    .slice(Math.floor(startRoutePosition), Math.ceil(endRoutePosition) + 1)
+    .flatMap((routePoint) =>
+      routePoint.route_type === "wire" ||
+      routePoint.route_type === "through_obstacle"
+        ? [routePoint.width]
+        : [],
+    )
   return traceWidths.length > 0 ? Math.max(...traceWidths) : undefined
 }
 
@@ -142,7 +143,33 @@ const convertUpdatedTraceRoutes = ({
   for (const updatedTraceRoute of [...updatedTraceRoutes].sort(
     comparePreloadedRouteOrder,
   )) {
-    appendConnectedRoute(combinedPoints, updatedTraceRoute)
+    const hasWireSection = updatedTraceRoute.route.some(
+      (point, index, points) => index > 0 && point.z === points[index - 1]!.z,
+    )
+    const sectionWidth = getMaximumOriginalTraceThickness(
+      trace,
+      updatedTraceRoute.preloadedRoutePositionStart ??
+        updatedTraceRoute.preloadedRouteIndex,
+      updatedTraceRoute.preloadedRoutePositionEnd ??
+        updatedTraceRoute.preloadedRouteIndex + 1,
+    )
+    if (hasWireSection && sectionWidth === undefined) {
+      throw new Error(
+        `Pipeline9 cannot resolve the original width of preloaded section "${updatedTraceRoute.connectionName}"`,
+      )
+    }
+    appendConnectedRoute(combinedPoints, {
+      ...updatedTraceRoute,
+      route: updatedTraceRoute.route.map((point) => ({
+        ...point,
+        ...(hasWireSection
+          ? {
+              traceThickness:
+                point.traceThickness ?? sectionWidth,
+            }
+          : {}),
+      })),
+    })
     traceThickness = Math.max(traceThickness, updatedTraceRoute.traceThickness)
     viaDiameter = Math.max(viaDiameter, updatedTraceRoute.viaDiameter)
     rootConnectionName ??= updatedTraceRoute.rootConnectionName
@@ -293,6 +320,7 @@ const rebuildThroughObstacleTrace = ({
 /**
  * Rebuilds only the preloaded traces touched by a regional fallback. Untouched
  * traces retain their original serialized representation and PCB trace ids.
+ * Points are in board-world mm (+X right, +Y up); z indexes copper layers.
  */
 export const applyFixedRouteReplacementsToPreloadedTraces = ({
   originalTraces,
