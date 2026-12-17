@@ -12,7 +12,6 @@ export function getFixedCopperObstacleIndexes({
     if (
       !representedPadObstacleIndexes.has(obstacleIndex) &&
       obstacle.connectedTo.length > 0 &&
-      !obstacle.isCopperPour &&
       !obstacle.isNonPlatedHole
     ) {
       fixedCopperObstacleIndexes.add(obstacleIndex)
