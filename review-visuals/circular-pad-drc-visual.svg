@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="551" viewBox="0 0 1080 551" role="img" aria-labelledby="title description">
+<title id="title">Circular SRJ pad in the DRC evaluator</title>
+<desc id="description">Before: Square footprint reports a clearance error. After: Circular copper passes clearance. Both panels use the same scale and viewport.</desc>
+<rect width="1080" height="551" fill="#fff"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="24" y="39" font-weight="700" font-size="29" fill="#0f172a">Circular SRJ pad in the DRC evaluator</text>
+<text x="24" y="79" font-size="22" font-weight="700" fill="#0f172a">Before</text>
+<rect x="24" y="97" width="508" height="355" rx="6" fill="#fff" stroke="#bdc8d4" stroke-width="1.5"/>
+<svg x="25" y="98" width="506" height="353" viewBox="231 88 139 140" overflow="hidden">
+<rect class="pcb-boundary" fill="none" stroke="#fff" stroke-width="0.3" x="227.5" y="82.5" width="165" height="165" /><path class="pcb-board" d="M 227.5 247.5 L 392.5 247.5 L 392.5 82.5 L 227.5 82.5 Z" fill="none" stroke="rgba(255, 255, 255, 0.5)" stroke-width="8.25" /><path class="pcb-trace" stroke="rgb(200, 52, 52)" fill="none" d="M 252.25 132 L 277 107.25" stroke-width="8.25" stroke-linecap="round" stroke-linejoin="round" shape-rendering="crispEdges" data-layer="top" /><rect class="pcb-pad" fill="rgb(200, 52, 52)" x="268.75" y="123.75" width="82.5" height="82.5" data-layer="top" /><circle cx="269" cy="124" r="9" fill="none" stroke="white" stroke-width="4" vector-effect="non-scaling-stroke"/><circle cx="269" cy="124" r="9" fill="none" stroke="#875600" stroke-width="2" vector-effect="non-scaling-stroke"/>
+</svg>
+<text x="24" y="486" font-size="19" font-weight="600" fill="#0f172a">Square footprint reports a clearance error</text>
+<text x="548" y="79" font-size="22" font-weight="700" fill="#0f172a">After</text>
+<rect x="548" y="97" width="508" height="355" rx="6" fill="#fff" stroke="#bdc8d4" stroke-width="1.5"/>
+<svg x="549" y="98" width="506" height="353" viewBox="231 88 139 140" overflow="hidden">
+<rect class="pcb-boundary" fill="none" stroke="#fff" stroke-width="0.3" x="227.5" y="82.5" width="165" height="165" /><path class="pcb-board" d="M 227.5 247.5 L 392.5 247.5 L 392.5 82.5 L 227.5 82.5 Z" fill="none" stroke="rgba(255, 255, 255, 0.5)" stroke-width="8.25" /><path class="pcb-trace" stroke="rgb(200, 52, 52)" fill="none" d="M 252.25 132 L 277 107.25" stroke-width="8.25" stroke-linecap="round" stroke-linejoin="round" shape-rendering="crispEdges" data-layer="top" /><circle class="pcb-pad" fill="rgb(200, 52, 52)" cx="310" cy="165" r="41.25" data-layer="top" /><circle cx="269" cy="124" r="9" fill="none" stroke="white" stroke-width="4" vector-effect="non-scaling-stroke"/><circle cx="269" cy="124" r="9" fill="none" stroke="#875600" stroke-width="2" vector-effect="non-scaling-stroke"/>
+</svg>
+<text x="548" y="486" font-size="19" font-weight="600" fill="#0f172a">Circular copper passes clearance</text>
+<path d="M 24 504 H 1056" stroke="#d7dfe8"/>
+<text x="24" y="530" font-size="18" fill="#334155">Red: rendered top copper    ·    Ring: corner where DRC differs</text>
+</g></svg>
