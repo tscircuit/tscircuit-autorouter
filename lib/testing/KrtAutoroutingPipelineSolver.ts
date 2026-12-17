@@ -14,15 +14,16 @@ import { combineVisualizations } from "lib/utils/combineVisualizations"
 import { convertSrjToGraphicsObject } from "lib/utils/convertSrjToGraphicsObject"
 import { filterObstaclesOutsideBoard } from "lib/utils/filterObstaclesOutsideBoard"
 
-export interface KrtAutoroutingPipelineSolverOptions {
-  effort?: number
-  krtOptions?: KiCadRoutingToolsAutorouterOptions
-}
-
 import {
   addKrtStitchesToTraces,
   type KrtConnectionStitch,
 } from "./addKrtStitchesToTraces"
+import { assertKrtStitchesClear } from "./assertKrtStitchesClear"
+
+export interface KrtAutoroutingPipelineSolverOptions {
+  effort?: number
+  krtOptions?: KiCadRoutingToolsAutorouterOptions
+}
 
 const getKrtClearance = (
   srj: SimpleRouteJson,
@@ -120,11 +121,19 @@ class KrtAutorouterSolver extends BaseSolver {
       maxIterations: Math.max(300_000, Math.round(300_000 * effort)),
       ...this.opts.krtOptions,
     })
-    this.traces = addKrtStitchesToTraces(
-      this.router.solveSync() as SimplifiedPcbTraces,
-      normalized.stitches,
-      this.srj.minTraceWidth,
-    )
+    const routedTraces = this.router.solveSync() as SimplifiedPcbTraces
+    const traces = addKrtStitchesToTraces({
+      traces: routedTraces,
+      stitches: normalized.stitches,
+      width: this.srj.minTraceWidth,
+    })
+    assertKrtStitchesClear({
+      inputSrj: this.srj,
+      traces,
+      firstStitchIndex: routedTraces.length,
+      clearance,
+    })
+    this.traces = traces
     this.stats.traceCount = this.traces.length
     this.stats.stitchCount = normalized.stitches.length
     this.solved = true

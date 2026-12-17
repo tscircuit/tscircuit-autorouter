@@ -16,17 +16,17 @@ test("an interior-terminal stitch does not add a jump from a distant trace end",
     },
   ]
   const before = structuredClone(traces)
-  const result = addKrtStitchesToTraces(
+  const result = addKrtStitchesToTraces({
     traces,
-    [
+    stitches: [
       {
         connectionName: "net",
         from: { x: 0, y: 0.1, layer: "top" },
         to: { x: 0, y: 0, layer: "top" },
       },
     ],
-    0.1,
-  )
+    width: 0.1,
+  })
   expect(traces).toEqual(before)
   expect(result[0]).toEqual(before[0])
   expect(result).toHaveLength(2)

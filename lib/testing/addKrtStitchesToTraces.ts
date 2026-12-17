@@ -6,11 +6,15 @@ export type KrtConnectionStitch = {
   to: Extract<ConnectionPoint, { layer: string }>
 }
 
-export const addKrtStitchesToTraces = (
-  traces: SimplifiedPcbTraces,
-  stitches: KrtConnectionStitch[],
-  width: number,
-): SimplifiedPcbTraces => {
+export function addKrtStitchesToTraces({
+  traces,
+  stitches,
+  width,
+}: {
+  traces: SimplifiedPcbTraces
+  stitches: KrtConnectionStitch[]
+  width: number
+}): SimplifiedPcbTraces {
   const result = [...traces]
   const usedIds = new Set(traces.map((trace) => trace.pcb_trace_id))
   let index = 0
