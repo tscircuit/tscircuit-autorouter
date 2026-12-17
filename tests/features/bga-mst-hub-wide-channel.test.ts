@@ -14,8 +14,8 @@ test("wide MST routing requires BGA terminals and drill access", (): void => {
     board.inputSrj.connections,
   )
 
-  const externalPad = withDrillSpace.inputSrj.obstacles.find((pad) =>
-    pad.circuitJsonMetadata?.pcb_port_id === "pad_2",
+  const externalPad = withDrillSpace.inputSrj.obstacles.find(
+    (pad) => pad.circuitJsonMetadata?.pcb_port_id === "pad_2",
   )!
   externalPad.componentId = "connector"
   expect(getBgaEscapeRoutingInput(withDrillSpace)).toBeUndefined()
