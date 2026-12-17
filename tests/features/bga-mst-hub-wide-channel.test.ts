@@ -11,5 +11,7 @@ test("wide MST hubs do not qualify BGA routing", (): void => {
   const withDrillSpace = structuredClone(board)
   withDrillSpace.inputSrj.obstacles.pop()
   expect(getBgaEscapeRoutingInput(withDrillSpace)).toBeUndefined()
-  expect(withDrillSpace.inputSrj.connections).toEqual(board.inputSrj.connections)
+  expect(withDrillSpace.inputSrj.connections).toEqual(
+    board.inputSrj.connections,
+  )
 })
