@@ -1,0 +1,61 @@
+// Run in tscircuit/core as tests/capture.test.tsx with MODE=12-gap.
+// The captured SRJ predates coupledHopIndex. Add 1 to select the second hop.
+import { test } from "bun:test"
+import { getTestFixture } from "tests/fixtures/get-test-fixture"
+import part from "tests/fixtures/assets/usb-c-C165948.circuit.json"
+import { getSimpleRouteJsonFromCircuitJson as srj } from "lib/utils/autorouting/getSimpleRouteJsonFromCircuitJson"
+const mode = process.env.MODE!
+const reverse = mode.startsWith("21")
+const constraints = mode.endsWith("gap")
+  ? { pcbTraceGap: 0.12, maxLengthSkew: 0.05 }
+  : {}
+test(mode, async () => {
+  const { circuit: c } = getTestFixture()
+  const inputs: any[] = []
+  c.on("autorouting:start", (e) =>
+    inputs.push(structuredClone(e.simpleRouteJson)),
+  )
+  c.add(
+    <board
+      width={28}
+      height={14}
+      schematicDisabled
+      partsEngine={{
+        findPart: async () => ({}),
+        fetchPartCircuitJson: async () => part as any,
+      }}
+    >
+      <connector
+        name="J1"
+        standard="usb_c"
+        supplierPartNumbers={{ jlcpcb: ["C165948"] }}
+        pcbX={-8}
+        pcbRotation={-90}
+      />
+      <chip name="U1" doNotPlace footprint="soic8" pcbX={8} />
+      <trace
+        name="DP"
+        path={
+          reverse
+            ? ["J1.DP2", "J1.DP1", "U1.pin3"]
+            : ["J1.DP1", "J1.DP2", "U1.pin3"]
+        }
+      />
+      <trace
+        name="DM"
+        path={
+          reverse
+            ? ["J1.DM2", "J1.DM1", "U1.pin2"]
+            : ["J1.DM1", "J1.DM2", "U1.pin2"]
+        }
+      />
+      <differentialpair
+        positiveConnection="DP"
+        negativeConnection="DM"
+        {...constraints}
+      />
+    </board>,
+  )
+  await c.renderUntilSettled()
+  await Bun.write("input.json", JSON.stringify(inputs[0], null, 2))
+})
