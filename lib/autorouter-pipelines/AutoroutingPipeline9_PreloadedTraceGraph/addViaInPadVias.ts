@@ -52,7 +52,7 @@ function getViaInPadJoin(
 /**
  * Drills the offered via-in-pad terminals that a route actually entered from
  * another layer. A route ending on the pad's own layer needs no via and is
- * left unchanged.
+ * left unchanged. Points are in board-world mm, +X right and +Y up.
  */
 export function addViaInPadVias(
   traces: SimplifiedPcbTrace[],
@@ -60,18 +60,75 @@ export function addViaInPadVias(
 ): SimplifiedPcbTrace[] {
   if (viaInPadTerminals.length === 0) return traces
   return traces.map((trace) => {
+    let drilledTransition = false
+    const route = trace.route.flatMap<RoutePoint>((point) => {
+      if (
+        point.route_type !== "through_obstacle" ||
+        point.from_layer === point.to_layer
+      )
+        return [point]
+      // Topology crosses the land's rectangular bounds; the drill stays centered.
+      const terminal = viaInPadTerminals.find((candidate) =>
+        [point.start, point.end].every(
+          (endpoint) =>
+            Math.abs(candidate.x - endpoint.x) <=
+              candidate.viaDiameter / 2 + VIA_IN_PAD_EPSILON &&
+            Math.abs(candidate.y - endpoint.y) <=
+              candidate.viaDiameter / 2 + VIA_IN_PAD_EPSILON,
+        ),
+      )
+      if (!terminal) return [point]
+      drilledTransition = true
+      return [
+        {
+          route_type: "wire",
+          ...point.start,
+          layer: point.from_layer,
+          width: point.width,
+        },
+        {
+          route_type: "wire",
+          x: terminal.x,
+          y: terminal.y,
+          layer: point.from_layer,
+          width: point.width,
+        },
+        {
+          route_type: "via",
+          x: terminal.x,
+          y: terminal.y,
+          from_layer: point.from_layer,
+          to_layer: point.to_layer,
+          via_diameter: terminal.viaDiameter,
+          via_hole_diameter: terminal.viaHoleDiameter,
+        },
+        {
+          route_type: "wire",
+          x: terminal.x,
+          y: terminal.y,
+          layer: point.to_layer,
+          width: point.width,
+        },
+        {
+          route_type: "wire",
+          ...point.end,
+          layer: point.to_layer,
+          width: point.width,
+        },
+      ]
+    })
     const startJoin = getViaInPadJoin(
-      { routePoint: trace.route[0], end: "start" },
+      { routePoint: route[0], end: "start" },
       viaInPadTerminals,
     )
     const endJoin = getViaInPadJoin(
-      { routePoint: trace.route.at(-1), end: "end" },
+      { routePoint: route.at(-1), end: "end" },
       viaInPadTerminals,
     )
-    if (!startJoin && !endJoin) return trace
+    if (!drilledTransition && !startJoin && !endJoin) return trace
     return {
       ...trace,
-      route: [...(startJoin ?? []), ...trace.route, ...(endJoin ?? [])],
+      route: [...(startJoin ?? []), ...route, ...(endJoin ?? [])],
     }
   })
 }

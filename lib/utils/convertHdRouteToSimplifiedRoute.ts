@@ -384,7 +384,8 @@ export const convertHdRouteToSimplifiedRoute = (
         !areSameXyPoint(
           currentLayerPoints[currentLayerPoints.length - 1],
           point,
-        )
+        ) ||
+        currentLayerPoints.at(-1)?.traceThickness !== point.traceThickness
       ) {
         currentLayerPoints.push(point)
       }
