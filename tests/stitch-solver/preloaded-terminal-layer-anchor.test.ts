@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test"
-import { getSvgFromGraphicsObject, type GraphicsObject, type Point } from "graphics-debug"
+import {
+  getSvgFromGraphicsObject,
+  type GraphicsObject,
+  type Point,
+} from "graphics-debug"
 import { SingleHighDensityRouteStitchSolver3 } from "lib/solvers/RouteStitchingSolver/SingleHighDensityRouteStitchSolver3"
 import fixture from "./fixtures/stm32-preloaded-section.json"
 

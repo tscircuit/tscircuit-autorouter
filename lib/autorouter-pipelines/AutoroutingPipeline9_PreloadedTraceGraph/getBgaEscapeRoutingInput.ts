@@ -138,15 +138,14 @@ export function getBgaEscapeRoutingInput({
       .filter((component) => component.componentKind === "bga")
       .map((component) => component.componentId),
   )
-  const ballsByComponent = Map.groupBy(
-    inputSrj.obstacles.filter(
-      (pad) =>
-        pad.shape === "circle" &&
-        pad.componentId &&
-        bgaIds.has(pad.componentId),
-    ),
-    (pad) => pad.componentId,
+  const bgaPads = inputSrj.obstacles.filter(
+    (pad) =>
+      pad.shape === "circle" && pad.componentId && bgaIds.has(pad.componentId),
   )
+  const bgaPortIds = new Set(bgaPads.flatMap((pad) => pad.connectedTo))
+  const bgaTerminalIds = terminalIds.filter((id) => id && bgaPortIds.has(id))
+  const hasBgaMstHub = new Set(bgaTerminalIds).size < bgaTerminalIds.length
+  const ballsByComponent = Map.groupBy(bgaPads, (pad) => pad.componentId)
   const packages = [...ballsByComponent.values()].sort(
     (a, b) => b.length - a.length,
   )
@@ -166,7 +165,8 @@ export function getBgaEscapeRoutingInput({
         inputSrj.minTraceWidth
       return freeWidth >= width && freeWidth - width < pitch / cellsPerBallPitch
     })
-    if (narrowChannel || hasSharedComponent) {
+    const allowsSurfaceStart = narrowChannel || hasSharedComponent
+    if (allowsSurfaceStart || hasBgaMstHub) {
       const routingInput: BgaEscapeRoutingSolverInput = {
         board: {
           bounds: inputSrj.bounds,
@@ -191,8 +191,9 @@ export function getBgaEscapeRoutingInput({
       // Preserve reserved escapes when every pad has via access. A pad with
       // no drill access can instead start on its permitted signal surface.
       if (hasLocalThroughViaEscapes(routingInput)) return routingInput
-      // Distinct original requests cannot compete for one surface terminal.
-      if (hasSharedTerminal) return
+      // A BGA hub qualifies a through-via plan. Surface routing still needs
+      // narrow channels or preconnected pads without competing terminals.
+      if (!allowsSurfaceStart || hasSharedTerminal) return
       const surfaceEscapes = new BgaEscapeRoutingSolver(routingInput)
       if (!surfaceEscapes.prepareEscapes()) return
       return routingInput
