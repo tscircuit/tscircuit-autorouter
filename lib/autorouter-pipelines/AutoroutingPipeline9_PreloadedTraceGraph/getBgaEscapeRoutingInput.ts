@@ -142,9 +142,16 @@ export function getBgaEscapeRoutingInput({
     (pad) =>
       pad.shape === "circle" && pad.componentId && bgaIds.has(pad.componentId),
   )
-  const bgaPortIds = new Set(bgaPads.flatMap((pad) => pad.connectedTo))
-  const bgaTerminalIds = terminalIds.filter((id) => id && bgaPortIds.has(id))
-  const hasBgaMstHub = new Set(bgaTerminalIds).size < bgaTerminalIds.length
+  const bgaPortIds = new Set(
+    bgaPads.map((pad) => pad.circuitJsonMetadata?.pcb_port_id),
+  )
+  // Pad connectivity includes remote terminals on the same net. Only a
+  // multi-terminal request between physical BGA pads needs a wide BGA plan.
+  const hasBgaMst = connections.some(
+    ({ pointsToConnect }) =>
+      pointsToConnect.length > 2 &&
+      pointsToConnect.every((point) => bgaPortIds.has(point.pcb_port_id!)),
+  )
   const ballsByComponent = Map.groupBy(bgaPads, (pad) => pad.componentId)
   const packages = [...ballsByComponent.values()].sort(
     (a, b) => b.length - a.length,
@@ -166,7 +173,7 @@ export function getBgaEscapeRoutingInput({
       return freeWidth >= width && freeWidth - width < pitch / cellsPerBallPitch
     })
     const allowsSurfaceStart = narrowChannel || hasSharedComponent
-    if (allowsSurfaceStart || hasBgaMstHub) {
+    if (allowsSurfaceStart || hasBgaMst) {
       const routingInput: BgaEscapeRoutingSolverInput = {
         board: {
           bounds: inputSrj.bounds,
@@ -191,7 +198,7 @@ export function getBgaEscapeRoutingInput({
       // Preserve reserved escapes when every pad has via access. A pad with
       // no drill access can instead start on its permitted signal surface.
       if (hasLocalThroughViaEscapes(routingInput)) return routingInput
-      // A BGA hub qualifies a through-via plan. Surface routing still needs
+      // A BGA-only MST qualifies a through-via plan. Surface routing needs
       // narrow channels or preconnected pads without competing terminals.
       if (!allowsSurfaceStart || hasSharedTerminal) return
       const surfaceEscapes = new BgaEscapeRoutingSolver(routingInput)
