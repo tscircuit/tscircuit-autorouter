@@ -16,7 +16,11 @@ test("shows the foreign pad in the legacy short-stitch repro", async () => {
   try {
     solver.solve()
   } catch (error) {
-    if (!(error instanceof Error && error.message.startsWith("Unsafe KRT stitch:"))) {
+    if (
+      !(
+        error instanceof Error && error.message.startsWith("Unsafe KRT stitch:")
+      )
+    ) {
       throw error
     }
   }
@@ -31,16 +35,13 @@ test("shows the foreign pad in the legacy short-stitch repro", async () => {
     ...krtForeignPadSrj,
     bounds: { minX: -0.12, maxX: 0.4, minY: -0.15, maxY: 0.15 },
   })
-  const svg = convertCircuitJsonToPcbSvg(
-    [board, ...circuitJson, ...errors],
-    {
-      width: 520,
-      height: 300,
-      backgroundColor: "white",
-      shouldDrawErrors: true,
-      drawPaddingOutsideBoard: false,
-      includeVersion: false,
-    },
-  )
+  const svg = convertCircuitJsonToPcbSvg([board, ...circuitJson, ...errors], {
+    width: 520,
+    height: 300,
+    backgroundColor: "white",
+    shouldDrawErrors: true,
+    drawPaddingOutsideBoard: false,
+    includeVersion: false,
+  })
   await expect(svg).toMatchSvgSnapshot(import.meta.path, { tolerance: 0 })
 })

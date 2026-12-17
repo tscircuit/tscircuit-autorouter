@@ -24,7 +24,9 @@ test("a circular SRJ oval keeps its copper outline during DRC conversion", () =>
     { route_type: "wire", x: -1, y: 0, layer: "top", width: 0.1 },
     { route_type: "wire", x: 1, y: 0, layer: "top", width: 0.1 },
   ]
-  expect(
-    getDrcErrors(convertToCircuitJson(circularPadSrj, [trace]), options).errors.length,
-  ).toBeGreaterThan(0)
+  const { errors } = getDrcErrors(
+    convertToCircuitJson(circularPadSrj, [trace]),
+    options,
+  )
+  expect(errors.length).toBeGreaterThan(0)
 })
