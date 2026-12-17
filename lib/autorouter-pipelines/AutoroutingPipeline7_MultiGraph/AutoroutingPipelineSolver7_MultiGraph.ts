@@ -717,15 +717,15 @@ export class AutoroutingPipelineSolver7_MultiGraph extends BaseSolver {
           throw new Error(
             "Pipeline7: length-matching post-processing requires NetToPointPairsSolver output",
           )
-        const hdRoutes = cms.exactGeometryDrcForceImproveSolver!.getOutput()
-        const { differentialPairs, differentialPairLanes } =
+        const inputRoutes = cms.exactGeometryDrcForceImproveSolver!.getOutput()
+        const { hdRoutes, differentialPairs, differentialPairLanes } =
           getDifferentialPairsForPostProcessing({
             pipelineName: "Pipeline7",
             srj: cms.srj,
             pointPairConnections: netToPointPairsSolver.newConnections,
             pathHopsByConnectionName:
               netToPointPairsSolver.pathHopsByConnectionName,
-            hdRoutes,
+            hdRoutes: inputRoutes,
           })
         return [
           {

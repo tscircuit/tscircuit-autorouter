@@ -1,3 +1,4 @@
+import { routeCoupledPathHop } from "./routeCoupledPathHop"
 import type {
   DifferentialPair,
   LengthMatchingPair,
@@ -20,6 +21,7 @@ export const getDifferentialPairsForPostProcessing = ({
   hdRoutes: HighDensityRoute[]
   pipelineName?: string
 }): {
+  hdRoutes: HighDensityRoute[]
   differentialPairs: DifferentialPair[]
   differentialPairLanes: LengthMatchingPair[]
 } => {
@@ -84,6 +86,10 @@ export const getDifferentialPairsForPostProcessing = ({
         )
       return routes[0]!
     })
+    if (pair.coupledHopIndex !== undefined && positiveHops.length > 1) {
+      hdRoutes = routeCoupledPathHop(srj, pair, pairRoutes, hdRoutes)
+      continue
+    }
     if (positiveHops.length > 1) {
       differentialPairLanes.push({
         connectionNames: [positiveHops, negativeHops],
@@ -106,5 +112,5 @@ export const getDifferentialPairsForPostProcessing = ({
     }
     differentialPairs.push(resolvedPair)
   }
-  return { differentialPairs, differentialPairLanes }
+  return { hdRoutes, differentialPairs, differentialPairLanes }
 }

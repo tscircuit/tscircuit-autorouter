@@ -287,15 +287,15 @@ export const pipeline9PostProcessingSteps = [
         throw new Error(
           "Pipeline9: length-matching post-processing requires NetToPointPairsSolver output",
         )
-      const hdRoutes = pipeline.effortCleanupSolver!.getOutput()
-      const { differentialPairs, differentialPairLanes } =
+      const inputRoutes = pipeline.effortCleanupSolver!.getOutput()
+      const { hdRoutes, differentialPairs, differentialPairLanes } =
         getDifferentialPairsForPostProcessing({
           pipelineName: "Pipeline9",
           srj: pipeline.srj,
           pointPairConnections: netToPointPairsSolver.newConnections,
           pathHopsByConnectionName:
             netToPointPairsSolver.pathHopsByConnectionName,
-          hdRoutes,
+          hdRoutes: inputRoutes,
         })
       return [
         {

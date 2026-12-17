@@ -106,6 +106,8 @@ export interface DifferentialPair {
   lengthTolerance: number
   /** Resolved edge-to-edge copper gap in millimeters. */
   traceGap?: number
+  /** Zero-based ordered hop to couple, leaving the adjacent local ties intact. */
+  coupledHopIndex?: number
   /** Maximum permitted length routed without pair coupling, in millimeters. */
   maxUncoupledLength?: number
 }
