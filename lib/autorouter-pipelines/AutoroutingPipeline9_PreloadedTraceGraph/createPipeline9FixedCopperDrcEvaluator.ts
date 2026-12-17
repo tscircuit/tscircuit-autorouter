@@ -151,7 +151,11 @@ export const createPipeline9FixedCopperDrcEvaluator = ({
     const errors = violations
       .filter(({ obstacleIndex, kind }) => {
         if (kind === "wire") return wireObstacleIndexes.has(obstacleIndex)
-        return fixedObstacleIndexes.has(obstacleIndex)
+        // Reference pours have openings at drilled vias.
+        return (
+          fixedObstacleIndexes.has(obstacleIndex) &&
+          !inputSrj.obstacles[obstacleIndex]!.isCopperPour
+        )
       })
       .map((violation): DrcError => {
         const trace = traces[routes[violation.routeIndex]!.preloadedTraceIndex]!
