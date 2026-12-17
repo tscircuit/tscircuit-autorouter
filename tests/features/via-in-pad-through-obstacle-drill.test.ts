@@ -41,7 +41,9 @@ test("offered terminal lands emit physical drills for through-obstacle crossings
     },
   ]
   const result = addViaInPadVias(traces, terminals)
-  expect(result[0]!.route.filter((point) => point.route_type === "via")).toEqual([
+  expect(
+    result[0]!.route.filter((point) => point.route_type === "via"),
+  ).toEqual([
     {
       route_type: "via",
       x: 0,

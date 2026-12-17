@@ -164,8 +164,7 @@ const convertUpdatedTraceRoutes = ({
         ...point,
         ...(hasWireSection
           ? {
-              traceThickness:
-                point.traceThickness ?? sectionWidth,
+              traceThickness: point.traceThickness ?? sectionWidth,
             }
           : {}),
       })),

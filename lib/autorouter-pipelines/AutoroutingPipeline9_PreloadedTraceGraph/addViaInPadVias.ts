@@ -68,15 +68,14 @@ export function addViaInPadVias(
       )
         return [point]
       // Topology crosses the land's rectangular bounds; the drill stays centered.
-      const terminal = viaInPadTerminals.find(
-        (candidate) =>
-          [point.start, point.end].every(
-            (endpoint) =>
-              Math.abs(candidate.x - endpoint.x) <=
-                candidate.viaDiameter / 2 + VIA_IN_PAD_EPSILON &&
-              Math.abs(candidate.y - endpoint.y) <=
-                candidate.viaDiameter / 2 + VIA_IN_PAD_EPSILON,
-          ),
+      const terminal = viaInPadTerminals.find((candidate) =>
+        [point.start, point.end].every(
+          (endpoint) =>
+            Math.abs(candidate.x - endpoint.x) <=
+              candidate.viaDiameter / 2 + VIA_IN_PAD_EPSILON &&
+            Math.abs(candidate.y - endpoint.y) <=
+              candidate.viaDiameter / 2 + VIA_IN_PAD_EPSILON,
+        ),
       )
       if (!terminal) return [point]
       drilledTransition = true
