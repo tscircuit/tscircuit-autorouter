@@ -365,8 +365,12 @@ const getMissingConnectionCenter = (
 /** Validates routed endpoints and via alignment without invoking board-wide checks. */
 export const checkTraceContinuity = (
   circuitJson: AnyCircuitElement[],
-  options: { includeMissingPorts?: boolean } = {},
+  options: {
+    includeMissingPorts?: boolean
+    endpointCheckTraceIds?: ReadonlySet<PcbTrace["pcb_trace_id"]>
+  } = {},
 ): Record<string, unknown>[] => {
+  const endpointCheckTraceIds = options.endpointCheckTraceIds
   const errors: Record<string, unknown>[] = []
   const ports = circuitJson.filter((element) => element.type === "pcb_port")
   const traces = circuitJson.filter((element) => element.type === "pcb_trace")
@@ -912,6 +916,10 @@ export const checkTraceContinuity = (
         pcb_port_ids: [],
       })
     }
+    // Every supplied barrel must still join its adjacent wire layers. Only
+    // endpoint checks can be scoped to this phase's requested branches.
+    if (endpointCheckTraceIds && !endpointCheckTraceIds.has(trace.pcb_trace_id))
+      continue
     if (sourceTrace && expectedPorts.length > 0) {
       if (checkedSourceTraceIds.has(sourceTrace.source_trace_id)) continue
       checkedSourceTraceIds.add(sourceTrace.source_trace_id)

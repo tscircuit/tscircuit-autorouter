@@ -50,7 +50,11 @@ export function createViaSiteSampler({
     viaDiameter / 2 + (srj.minViaEdgeToPadEdgeClearance ?? traceClearance)
   const reach = Math.max(copperReach, padReach)
   const copper = createPreloadedCopperIndex({ srj, connMap, viaDiameter })
-  const obstacles = createObstacleIndex(srj.obstacles)
+  // Pours acquire clearance openings around vias; their layers remain closed
+  // to signal wires in the topology, but do not exclude through-via sites.
+  const obstacles = createObstacleIndex(
+    srj.obstacles.filter((obstacle) => !obstacle.isCopperPour),
+  )
   const activeNetIds = new Set(
     srj.connections.map(
       (connection) =>

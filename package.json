@@ -34,7 +34,7 @@
     "@biomejs/biome": "^1.9.4",
     "@flatten-js/core": "^1.6.15",
     "@radix-ui/react-icons": "^1.3.2",
-    "@radix-ui/react-menubar": "^1.1.14",
+    "@radix-ui/react-menubar": "1.3.0",
     "@react-hook/resize-observer": "^2.0.2",
     "@resvg/resvg-js": "^2.6.2",
     "@tsci/seveibar.dataset-srj13": "git+https://github.com/tscircuit/dataset-srj13.git#56db70039aeb28a76540fe951b5a96be60f9e949",
@@ -116,7 +116,7 @@
     "high-density-repair01": "git+https://github.com/tscircuit/high-density-repair01.git#bf60f51a6afb008485136749f8365d56d2f99475",
     "high-density-repair02": "https://codeload.github.com/tscircuit/high-density-repair02/tar.gz/cac656f51535aca0d9c7f09e5860b4e82a78f3cf",
     "high-density-repair03": "https://codeload.github.com/tscircuit/high-density-repair03/tar.gz/166b6153464b24735db47a35979d93dccb7ec888",
-    "@tscircuit/bga-escape-routing-solver": "github:tscircuit/bga-escape-routing-solver#b1523e3923a2e7f1f02e2091034844cb2d40cede",
+    "@tscircuit/bga-escape-routing-solver": "github:tscircuit/bga-escape-routing-solver#508c01b9865d0f32d27356a14c6310c5e290cc4b",
     "@tscircuit/high-density-a01": "git+https://github.com/tscircuit/high-density-a01.git#e9a3642aae9d45aadb197cd1386dec2142529217",
     "@tscircuit/high-density-a13": "git+https://github.com/tscircuit/high-density-a01.git#4ae21d7a15c9fbfb30378c10f948aa168d7c9cb7",
     "@tscircuit/high-density-b01": "git+https://github.com/tscircuit/high-density-b01.git#4db89e45384cbf9090d1ab9193cec3c42d1d1e51"

@@ -42,6 +42,9 @@ export function canPadHoldVia({
   return !obstacles.some((obstacle) => {
     if (
       obstacle === pad ||
+      // A crossed reference pour has an antipad around the drilled barrel.
+      (obstacle.isCopperPour &&
+        !obstacle.layers.some((layer) => pad.layers.includes(layer))) ||
       (padNetId !== undefined &&
         getObstacleNetId(obstacle, connMap) === padNetId)
     )

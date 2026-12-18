@@ -102,10 +102,14 @@ function getPipeline9ExactRerouteParams(
     viaToPadClearance:
       getViaToPadClearance(pipeline.originalSrj) ?? traceClearance,
     sameNetViaSpacing: pipeline.viaHoleDiameter + viaHoleClearance,
-    getDrcErrorCenters: (routes) =>
-      evaluateDrc(getCleanupTraces(routes, pipeline)).errorsWithCenters.map(
-        (error) => getRepairCenter(error, pipeline.srj),
-      ),
+    getDrcErrorCenters: (routes) => {
+      const traces = getCleanupTraces(routes, pipeline)
+      return evaluateDrc(traces, {
+        endpointCheckTraceIds: new Set(
+          traces.map((trace) => trace.pcb_trace_id),
+        ),
+      }).errorsWithCenters.map((error) => getRepairCenter(error, pipeline.srj))
+    },
   }
 }
 
@@ -258,9 +262,18 @@ export const pipeline9PostProcessingSteps = [
               ),
             }
           },
-          isValid: (routes: HighDensityRoute[]): boolean =>
-            evaluateCleanupDrc(getCleanupTraces(routes, pipeline)).errors
-              .length === 0,
+          isValid: (routes: HighDensityRoute[]): boolean => {
+            const traces = getCleanupTraces(routes, pipeline)
+            // Supplied plane prefixes are not new endpoint requests. The
+            // evaluator still checks all physical copper and every via splice.
+            return (
+              evaluateCleanupDrc(traces, {
+                endpointCheckTraceIds: new Set(
+                  traces.map((trace) => trace.pcb_trace_id),
+                ),
+              }).errors.length === 0
+            )
+          },
           refineTraceWidths: (routes: HighDensityRoute[]): HighDensityRoute[] =>
             pipeline.traceWidthSolver!.refineWidths({
               hdRoutes: routes,

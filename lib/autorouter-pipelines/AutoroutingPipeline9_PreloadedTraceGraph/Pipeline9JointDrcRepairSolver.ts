@@ -61,13 +61,18 @@ import {
 import { preparePipeline9DrcRoutedTracesWithMetadata } from "./preparePipeline9DrcRoutedTraces"
 import { rejoinPipeline9SharedVias } from "./rejoinPipeline9SharedVias"
 
-// Finish Circuit JSON repairs before targeting projected earlier copper.
-// The reference score can be zero only when both groups are clear.
+// Repair routed copper before targeting projected obstacles. Continuation
+// also considers connected earlier copper; netless keepouts remain deferred.
+// A zero score still requires every obstacle group to be clear.
 const prioritizeCircuitJsonDrcErrors = <T extends Record<string, unknown>>(
   errors: T[],
+  deferredObstacleIds?: ReadonlySet<string>,
 ): T[] => {
   const circuitJsonErrors = errors.filter(
-    (error) => error.drc_source !== "fixed_copper",
+    (error) =>
+      error.drc_source !== "fixed_copper" ||
+      (deferredObstacleIds !== undefined &&
+        !deferredObstacleIds.has(String(error.pcb_obstacle_id))),
   )
   return circuitJsonErrors.length > 0 ? circuitJsonErrors : errors
 }
@@ -1503,6 +1508,13 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       srjWithPointPairs: params.srjWithPointPairs,
       drcOptions: { traceClearance, viaClearance: viaHoleClearance },
     })
+    const unconnectedObstacleIds = new Set(
+      params.originalSrj.obstacles.flatMap((obstacle, index) =>
+        obstacle.connectedTo.length === 0
+          ? [obstacle.obstacleId ?? `fixed_copper_obstacle_${index}`]
+          : [],
+      ),
+    )
     const referenceDrcEvaluator = (
       { routes, hdRoutes }: Parameters<DrcEvaluator>[0],
       includeTraceContinuity = true,
@@ -1546,16 +1558,20 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
           originalTraceIdByPreparedTraceId:
             candidateDrcInput.originalTraceIdByEvaluationTraceId,
         })
-      const prioritizeCircuitJsonErrors =
+      const deferredObstacleIds =
         hasNativePreloadedTraces ||
         !this.initialBoundedRegionalRepairSolver?.solved
+          ? undefined
+          : unconnectedObstacleIds
       return normalizeCandidateDrcResult({
-        errors: prioritizeCircuitJsonErrors
-          ? prioritizeCircuitJsonDrcErrors(evaluatedNewErrors)
-          : evaluatedNewErrors,
-        errorsWithCenters: prioritizeCircuitJsonErrors
-          ? prioritizeCircuitJsonDrcErrors(evaluatedNewErrorsWithCenters)
-          : evaluatedNewErrorsWithCenters,
+        errors: prioritizeCircuitJsonDrcErrors(
+          evaluatedNewErrors,
+          deferredObstacleIds,
+        ),
+        errorsWithCenters: prioritizeCircuitJsonDrcErrors(
+          evaluatedNewErrorsWithCenters,
+          deferredObstacleIds,
+        ),
         circuitJson: evaluatedDrc.circuitJson,
         movableTraceIds: candidateDrcInput.movableTraceIds,
         solverTraceIdByEvaluationTraceId:
@@ -1727,8 +1743,15 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
           originalTraceIdByPreparedTraceId:
             candidateDrcInput.originalTraceIdByEvaluationTraceId,
         })
-        evaluatedNewErrors.push(...fixedCopperErrors)
-        evaluatedNewErrorsWithCenters.push(...fixedCopperErrors)
+        const relevantFixedCopperErrors =
+          evaluatedNewErrors.length === 0
+            ? fixedCopperErrors
+            : fixedCopperErrors.filter(
+                (error) =>
+                  !unconnectedObstacleIds.has(String(error.pcb_obstacle_id)),
+              )
+        evaluatedNewErrors.push(...relevantFixedCopperErrors)
+        evaluatedNewErrorsWithCenters.push(...relevantFixedCopperErrors)
       }
       if (evaluatedNewErrors.length === 0) {
         const validationCountBefore = this.referenceDrcValidationCount
