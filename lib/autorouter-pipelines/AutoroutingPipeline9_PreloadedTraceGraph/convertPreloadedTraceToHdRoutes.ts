@@ -53,17 +53,23 @@ export const convertPreloadedTraceToHdRoutes = (
   for (let pointIndex = 0; pointIndex < trace.route.length; pointIndex++) {
     const point = trace.route[pointIndex]!
     if (point.route_type === "via") {
+      const before = trace.route[pointIndex - 1]
+      const after = trace.route[pointIndex + 1]
       addRoute(
         [
           {
             x: point.x,
             y: point.y,
             z: mapLayerNameToZ(point.from_layer, layerCount),
+            traceThickness:
+              before?.route_type === "wire" ? before.width : undefined,
           },
           {
             x: point.x,
             y: point.y,
             z: mapLayerNameToZ(point.to_layer, layerCount),
+            traceThickness:
+              after?.route_type === "wire" ? after.width : undefined,
           },
         ],
         MIN_ROUTE_DIMENSION,
@@ -110,11 +116,13 @@ export const convertPreloadedTraceToHdRoutes = (
           x: point.x,
           y: point.y,
           z: mapLayerNameToZ(point.layer, layerCount),
+          traceThickness: point.width,
         },
         {
           x: nextPoint.x,
           y: nextPoint.y,
           z: mapLayerNameToZ(nextPoint.layer, layerCount),
+          traceThickness: nextPoint.width,
         },
       ],
       Math.max(point.width, nextPoint.width),

@@ -117,12 +117,12 @@ test("Pipeline9 splices a routed hypergraph section into its original trace ID",
 
   expect(fixedRoutes.map((route) => route.route)).toEqual([
     [
-      { x: 0, y: 0, z: 0 },
-      { x: 2.5, y: 0, z: 0 },
+      { x: 0, y: 0, z: 0, traceThickness: 0.1 },
+      { x: 2.5, y: 0, z: 0, traceThickness: 0.1 },
     ],
     [
-      { x: 7.5, y: 0, z: 0 },
-      { x: 10, y: 0, z: 0 },
+      { x: 7.5, y: 0, z: 0, traceThickness: 0.1 },
+      { x: 10, y: 0, z: 0, traceThickness: 0.1 },
     ],
   ])
 
