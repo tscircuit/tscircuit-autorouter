@@ -25,7 +25,9 @@ test("reference DRC reuses a rejected proposal's original without confusing muta
       }
     },
   )
-  const solver = new Pipeline9JointDrcRepairSolver({
+  const params: ConstructorParameters<
+    typeof Pipeline9JointDrcRepairSolver
+  >[0] = {
     srj,
     originalSrj: srj,
     srjWithPointPairs: srj,
@@ -40,15 +42,17 @@ test("reference DRC reuses a rejected proposal's original without confusing muta
     defaultViaHoleDiameter: 0.3,
     effort: 1,
     colorMap: {},
-  })
+  }
+  const solver = new Pipeline9JointDrcRepairSolver(params)
   const reference = solver as unknown as {
     cachedReferenceDrcEvaluator: DrcEvaluator
     referenceDrcValidationCount: number
   }
   const evaluate = (
     candidate: HighDensityRoute[],
+    evaluator: DrcEvaluator = reference.cachedReferenceDrcEvaluator,
   ): Array<Record<string, unknown>> => {
-    const result = reference.cachedReferenceDrcEvaluator({
+    const result = evaluator({
       traces: [],
       routes: candidate,
       hdRoutes: candidate,
@@ -96,18 +100,51 @@ test("reference DRC reuses a rejected proposal's original without confusing muta
     validationsBeforeReturn + 2,
   )
 
-  // Clean results stay valid when fixed copper joins the score. Nonzero
-  // results must be rechecked without evicting the other cached geometry.
+  const guardedSrj = structuredClone(srj)
+  guardedSrj.obstacles.push({
+    type: "rect",
+    obstacleId: "connector_mechanism",
+    center: { x: 1.55, y: 0.5 },
+    width: 0.1,
+    height: 0.1,
+    layers: ["bottom"],
+    connectedTo: [],
+  })
+  const guardedSolver = new Pipeline9JointDrcRepairSolver({
+    ...params,
+    srj: guardedSrj,
+    originalSrj: guardedSrj,
+    srjWithPointPairs: guardedSrj,
+    obstacles: guardedSrj.obstacles,
+    connMap: getConnectivityMapFromSimpleRouteJson(guardedSrj),
+  })
+  const guardedReference = guardedSolver as unknown as typeof reference
+  const guarded = guardedReference.cachedReferenceDrcEvaluator
+  const beforeContinuation = evaluate(routes, guarded)
+  expect(beforeContinuation).toHaveLength(2)
+  guardedSolver.initialBoundedRegionalRepairSolver!.solved = true
+  expect(evaluate(routes, guarded)).toEqual(beforeContinuation)
+  const fixedOnly = evaluate(cleanProposal, guarded)
+  expect(fixedOnly.length).toBeGreaterThan(0)
+  expect(
+    fixedOnly.every((error): boolean => error.drc_source === "fixed_copper"),
+  ).toBe(true)
+  const fullyClear = structuredClone(cleanProposal)
+  fullyClear[0]!.route.splice(3, 0, { x: 2, y: 0, z: 1 })
+  expect(evaluate(fullyClear, guarded)).toEqual([])
+
+  // Repair continuation keeps the same priority and cached geometry.
+
   expect(evaluate(cleanProposal)).toHaveLength(0)
   expect(evaluate(proposal)).toEqual(changed)
   const validationsBeforeContinuation = reference.referenceDrcValidationCount
   solver.initialBoundedRegionalRepairSolver!.solved = true
   expect(evaluate(proposal)).toEqual(changed)
   expect(reference.referenceDrcValidationCount).toBe(
-    validationsBeforeContinuation + 1,
+    validationsBeforeContinuation,
   )
   expect(evaluate(cleanProposal)).toHaveLength(0)
   expect(reference.referenceDrcValidationCount).toBe(
-    validationsBeforeContinuation + 1,
+    validationsBeforeContinuation,
   )
 })

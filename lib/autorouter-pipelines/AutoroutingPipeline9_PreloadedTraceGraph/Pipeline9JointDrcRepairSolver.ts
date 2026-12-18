@@ -1312,10 +1312,7 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
     // without keeping a portfolio's worth of full-board keys and errors.
     const referenceDrcCache = new Map<
       DrcCandidateKey,
-      {
-        result: NormalizedCandidateDrcResult
-        prioritizeCircuitJsonErrors: boolean
-      }
+      NormalizedCandidateDrcResult
     >()
     const multilayerObstacles = params.obstacles.filter((obstacle) =>
       isExistingMultilayerObstacle(obstacle),
@@ -1546,16 +1543,11 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
           originalTraceIdByPreparedTraceId:
             candidateDrcInput.originalTraceIdByEvaluationTraceId,
         })
-      const prioritizeCircuitJsonErrors =
-        hasNativePreloadedTraces ||
-        !this.initialBoundedRegionalRepairSolver?.solved
       return normalizeCandidateDrcResult({
-        errors: prioritizeCircuitJsonErrors
-          ? prioritizeCircuitJsonDrcErrors(evaluatedNewErrors)
-          : evaluatedNewErrors,
-        errorsWithCenters: prioritizeCircuitJsonErrors
-          ? prioritizeCircuitJsonDrcErrors(evaluatedNewErrorsWithCenters)
-          : evaluatedNewErrorsWithCenters,
+        errors: prioritizeCircuitJsonDrcErrors(evaluatedNewErrors),
+        errorsWithCenters: prioritizeCircuitJsonDrcErrors(
+          evaluatedNewErrorsWithCenters,
+        ),
         circuitJson: evaluatedDrc.circuitJson,
         movableTraceIds: candidateDrcInput.movableTraceIds,
         solverTraceIdByEvaluationTraceId:
@@ -1571,20 +1563,8 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
         throw new Error("Pipeline9 cached reference DRC requires HD routes")
       }
       const candidateKey = JSON.stringify(evaluatedRoutes) as DrcCandidateKey
-      const prioritizeCircuitJsonErrors =
-        hasNativePreloadedTraces ||
-        !this.initialBoundedRegionalRepairSolver?.solved
       const cachedResult = referenceDrcCache.get(candidateKey)
-      if (
-        cachedResult !== undefined &&
-        (cachedResult.prioritizeCircuitJsonErrors ===
-          prioritizeCircuitJsonErrors ||
-          cachedResult.result.errors.length === 0)
-      ) {
-        // Zero means both Circuit JSON and fixed copper are clear, so it
-        // remains valid when continuation starts considering both together.
-        return cachedResult.result
-      }
+      if (cachedResult !== undefined) return cachedResult
       this.referenceDrcValidationCount += 1
       const result = referenceDrcEvaluator({
         traces: [],
@@ -1595,10 +1575,7 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
         const oldestKey = referenceDrcCache.keys().next().value
         if (oldestKey !== undefined) referenceDrcCache.delete(oldestKey)
       }
-      referenceDrcCache.set(candidateKey, {
-        result,
-        prioritizeCircuitJsonErrors,
-      })
+      referenceDrcCache.set(candidateKey, result)
       return result
     }
     cachedReferenceDrcEvaluator.inputMode = "routes-only"
@@ -1716,6 +1693,7 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
             candidateDrcInput.originalTraceIdByEvaluationTraceId,
         })
       if (
+        evaluatedNewErrors.length === 0 &&
         !hasNativePreloadedTraces &&
         this.initialBoundedRegionalRepairSolver?.solved
       ) {
