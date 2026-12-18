@@ -8,22 +8,26 @@ test("final validation retains keepouts without net ownership and respects their
     minTraceWidth: 0.1,
     minTraceToPadEdgeClearance: 0.1,
     bounds: { minX: -3, maxX: 3, minY: -2, maxY: 2 },
-    obstacles: [{
-      type: "rect",
-      obstacleId: "connector_mechanism",
-      center: { x: 0, y: 0 },
-      width: 1,
-      height: 2,
-      layers: ["top"],
-      connectedTo: [],
-    }],
-    connections: [{
-      name: "command",
-      pointsToConnect: [
-        { x: -2, y: 0, layer: "top" },
-        { x: 2, y: 0, layer: "top" },
-      ],
-    }],
+    obstacles: [
+      {
+        type: "rect",
+        obstacleId: "connector_mechanism",
+        center: { x: 0, y: 0 },
+        width: 1,
+        height: 2,
+        layers: ["top"],
+        connectedTo: [],
+      },
+    ],
+    connections: [
+      {
+        name: "command",
+        pointsToConnect: [
+          { x: -2, y: 0, layer: "top" },
+          { x: 2, y: 0, layer: "top" },
+        ],
+      },
+    ],
   }
   const crossing: SimplifiedPcbTrace = {
     type: "pcb_trace",
@@ -39,11 +43,13 @@ test("final validation retains keepouts without net ownership and respects their
     srjWithPointPairs: input,
     representedPadObstacleIndexes: new Set(),
   })
-  expect(evaluate([crossing])).toMatchObject([{
-    type: "pcb_trace_error",
-    pcb_trace_id: "command",
-    pcb_obstacle_id: "connector_mechanism",
-  }])
+  expect(evaluate([crossing])).toMatchObject([
+    {
+      type: "pcb_trace_error",
+      pcb_trace_id: "command",
+      pcb_obstacle_id: "connector_mechanism",
+    },
+  ])
   const underneath: SimplifiedPcbTrace = {
     ...crossing,
     route: [
