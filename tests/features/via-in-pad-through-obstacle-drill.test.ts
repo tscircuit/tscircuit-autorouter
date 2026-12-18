@@ -74,5 +74,23 @@ test("offered terminal lands emit physical drills for through-obstacle crossings
     ],
   }
   expect(addViaInPadVias([planar], terminals)).toEqual([planar])
+  const planeDrop: SimplifiedPcbTrace = {
+    ...traces[0]!,
+    isFixed: true,
+    route: [
+      { route_type: "wire", x: 0, y: 0, layer: "top", width: 0.1 },
+      {
+        route_type: "via",
+        x: 0,
+        y: 0,
+        from_layer: "top",
+        to_layer: "inner1",
+        via_diameter: 0.3,
+        via_hole_diameter: 0.15,
+      },
+      { route_type: "wire", x: 0, y: 0, layer: "inner1", width: 0.1 },
+    ],
+  }
+  expect(addViaInPadVias([planeDrop], terminals)).toEqual([planeDrop])
   expect(traces).toEqual(original)
 })

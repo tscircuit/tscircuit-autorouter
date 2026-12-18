@@ -21,6 +21,10 @@ export const convertPreloadedTraceToHdRoutes = (
   defaultViaDiameter: number,
   connMap: ConnectivityMap,
 ): PreloadedHighDensityRoute[] => {
+  const wirePoints = trace.route.filter((point) => point.route_type === "wire")
+  const hasVariableWireWidths = wirePoints.some(
+    (point) => point.width !== wirePoints[0]!.width,
+  )
   const rootConnectionName =
     connMap.getNetConnectedToId(trace.connection_name) ?? trace.connection_name
   const routes: PreloadedHighDensityRoute[] = []
@@ -61,15 +65,17 @@ export const convertPreloadedTraceToHdRoutes = (
             x: point.x,
             y: point.y,
             z: mapLayerNameToZ(point.from_layer, layerCount),
-            traceThickness:
-              before?.route_type === "wire" ? before.width : undefined,
+            ...(hasVariableWireWidths && before?.route_type === "wire"
+              ? { traceThickness: before.width }
+              : {}),
           },
           {
             x: point.x,
             y: point.y,
             z: mapLayerNameToZ(point.to_layer, layerCount),
-            traceThickness:
-              after?.route_type === "wire" ? after.width : undefined,
+            ...(hasVariableWireWidths && after?.route_type === "wire"
+              ? { traceThickness: after.width }
+              : {}),
           },
         ],
         MIN_ROUTE_DIMENSION,
@@ -116,13 +122,15 @@ export const convertPreloadedTraceToHdRoutes = (
           x: point.x,
           y: point.y,
           z: mapLayerNameToZ(point.layer, layerCount),
-          traceThickness: point.width,
+          ...(hasVariableWireWidths ? { traceThickness: point.width } : {}),
         },
         {
           x: nextPoint.x,
           y: nextPoint.y,
           z: mapLayerNameToZ(nextPoint.layer, layerCount),
-          traceThickness: nextPoint.width,
+          ...(hasVariableWireWidths
+            ? { traceThickness: nextPoint.width }
+            : {}),
         },
       ],
       Math.max(point.width, nextPoint.width),

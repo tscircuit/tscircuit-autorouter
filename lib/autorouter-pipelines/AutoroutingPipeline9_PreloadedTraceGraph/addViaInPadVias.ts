@@ -14,10 +14,14 @@ const VIA_IN_PAD_EPSILON = 1e-6
  * first. Null when the route end needs no via.
  */
 function getViaInPadJoin(
-  routeEnd: { routePoint: RoutePoint | undefined; end: "start" | "end" },
+  routeEnd: {
+    routePoint: RoutePoint | undefined
+    adjacentPoint: RoutePoint | undefined
+    end: "start" | "end"
+  },
   viaInPadTerminals: readonly ViaInPadTerminal[],
 ): RoutePoint[] | null {
-  const { routePoint, end } = routeEnd
+  const { routePoint, adjacentPoint, end } = routeEnd
   if (routePoint?.route_type !== "wire") return null
   const terminal = viaInPadTerminals.find(
     (candidate) =>
@@ -25,6 +29,17 @@ function getViaInPadJoin(
       VIA_IN_PAD_EPSILON,
   )
   if (!terminal || terminal.padLayer === routePoint.layer) return null
+  if (
+    adjacentPoint?.route_type === "via" &&
+    Math.hypot(adjacentPoint.x - terminal.x, adjacentPoint.y - terminal.y) <
+      VIA_IN_PAD_EPSILON &&
+    [
+      adjacentPoint.from_layer,
+      adjacentPoint.to_layer,
+      ...(adjacentPoint.layers ?? []),
+    ].includes(terminal.padLayer)
+  )
+    return null
   const padPoint: WireRoutePoint = {
     route_type: "wire",
     x: terminal.x,
@@ -118,11 +133,11 @@ export function addViaInPadVias(
       ]
     })
     const startJoin = getViaInPadJoin(
-      { routePoint: route[0], end: "start" },
+      { routePoint: route[0], adjacentPoint: route[1], end: "start" },
       viaInPadTerminals,
     )
     const endJoin = getViaInPadJoin(
-      { routePoint: route.at(-1), end: "end" },
+      { routePoint: route.at(-1), adjacentPoint: route.at(-2), end: "end" },
       viaInPadTerminals,
     )
     if (!drilledTransition && !startJoin && !endJoin) return trace
