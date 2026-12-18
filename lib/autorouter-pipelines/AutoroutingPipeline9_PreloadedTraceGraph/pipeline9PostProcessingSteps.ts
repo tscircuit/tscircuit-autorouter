@@ -4,6 +4,7 @@ import {
   Pipeline9ExactRerouteSolver,
   type Pipeline9ExactRerouteSolverParams,
 } from "./Pipeline9ExactRerouteSolver"
+import { getCleanupTraces } from "./getCleanupTraces"
 import { getRepairCenter } from "./applyPipeline9RegionalB01Repairs"
 import { getViaToPadClearance } from "lib/utils/getViaToPadClearance"
 import { RELAXED_DRC_OPTIONS } from "lib/utils/drcPresets"
@@ -12,17 +13,14 @@ import {
   GlobalDrcForceImproveSolver,
   type GlobalDrcForceImproveSolverParams,
 } from "high-density-repair03/lib"
-import type { SimplifiedPcbTraces } from "lib/types"
 import type { HighDensityRoute } from "lib/types/high-density-types"
 import { NetToPointPairsSolver } from "../../solvers/NetToPointPairsSolver/NetToPointPairsSolver"
 import { LengthMatchingPostProcessingSolver } from "../../solvers/length-matching-post-processing-solver"
-import { assignUniquePcbTraceIdsToNewTraces } from "./assignUniquePcbTraceIdsToNewTraces"
 import { getTerminalLayerIndicesByPcbPortId } from "./getTerminalLayerIndicesByPcbPortId"
 import { canonicalizePipeline9HdRoutes } from "./canonicalizePipeline9HdRoutes"
 import { convertPreloadedTraceToHdRoutes } from "./convertPreloadedTraceToHdRoutes"
 import { Pipeline9JointDrcRepairSolver } from "./Pipeline9JointDrcRepairSolver"
 import { PowerTraceExpansionSolver } from "../AutoroutingPipeline7_MultiGraph/PowerTraceExpansionSolver"
-import { convertHdRoutesToSimplifiedPcbTraces } from "lib/utils/convertHdRoutesToSimplifiedPcbTraces"
 import { getPowerTraceExpansionConnectionNames } from "../AutoroutingPipeline7_MultiGraph/getPowerTraceExpansionConnectionNames"
 import { lockHdRouteTerminals } from "../AutoroutingPipeline7_MultiGraph/lock-hd-route-terminals"
 import { preparePipeline7PowerTraceExpansionInput } from "../AutoroutingPipeline7_MultiGraph/prepare-pipeline7-power-trace-expansion-input"
@@ -32,24 +30,6 @@ import {
   getPreloadedTraceUpdatesAfterHighDensity,
   getSrjWithMaterializedPreloadedTraces,
 } from "./pipeline9PreloadedTraceUpdates"
-
-function getCleanupTraces(
-  routes: HighDensityRoute[],
-  pipeline: AutoroutingPipelineSolver9_PreloadedTraceGraph,
-): SimplifiedPcbTraces {
-  return assignUniquePcbTraceIdsToNewTraces(
-    convertHdRoutesToSimplifiedPcbTraces({
-      connections: pipeline.netToPointPairsSolver!.newConnections,
-      originalConnections: pipeline.originalSrj.connections,
-      hdRoutes: canonicalizePipeline9HdRoutes(routes),
-      layerCount: pipeline.srj.layerCount,
-      obstacles: pipeline.srj.obstacles,
-      defaultViaHoleDiameter: pipeline.viaHoleDiameter,
-      connMap: pipeline.connMap,
-    }),
-    pipeline.originalSrj.traces ?? [],
-  )
-}
 
 /**
  * Input of the exact reroute stage for the routes of the stage before it.
@@ -302,7 +282,23 @@ export const pipeline9PostProcessingSteps = [
           hdRoutes,
           differentialPairs,
           differentialPairLanes,
-          buses: pipeline.srj.buses ?? [],
+          buses:
+            pipeline.srj.buses?.map((bus) => ({
+              ...bus,
+              connectionNames: bus.connectionNames.map((name) => {
+                const hops =
+                  netToPointPairsSolver.pathHopsByConnectionName.get(name)
+                if (!hops || bus.maxLengthSkew === undefined) return name
+                // A local join can own the root of an explicitly routed bus member.
+                return hops.map(({ emittedConnectionName }) => {
+                  if (!emittedConnectionName)
+                    throw new Error(
+                      `Pipeline9: bus "${bus.busId}" connection "${name}" has a missing path hop`,
+                    )
+                  return emittedConnectionName
+                }) as [string, ...string[]]
+              }),
+            })) ?? [],
           connections: [
             ...pipeline.srj.connections,
             ...netToPointPairsSolver.newConnections,
