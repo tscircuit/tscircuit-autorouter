@@ -1,5 +1,5 @@
 import { Pipeline9HighDensityForceImproveSolver } from "./Pipeline9HighDensityForceImproveSolver"
-import { createPreloadedPortValidator } from "./createPreloadedPortValidator"
+import { createPipeline9UniformPortValidator } from "./createPipeline9UniformPortValidator"
 import { UniformPortDistributionSolver } from "lib/solvers/UniformPortDistributionSolver/UniformPortDistributionSolver"
 import type { SimpleRouteConnection } from "lib/types"
 import type { HighDensityRoute } from "lib/types/high-density-types"
@@ -19,27 +19,33 @@ export const pipeline9HighDensitySteps = [
   definePipeline9Step({
     solverName: "uniformPortDistributionSolver",
     solverClass: UniformPortDistributionSolver,
-    getConstructorParams: (pipeline) => [
-      {
-        nodeWithPortPoints:
-          pipeline.portPointPathingSolver?.getOutput().nodesWithPortPoints ??
-          [],
-        inputNodesWithPortPoints:
-          pipeline.portPointPathingSolver?.getOutput()
-            .inputNodeWithPortPoints ?? [],
-        minTraceWidth: pipeline.minTraceWidth,
-        obstacles: pipeline.srj.obstacles,
-        layerCount: pipeline.srj.layerCount,
-        useLayerAwareGeometry: pipeline.srj.layerCount > 2,
-        preserveSolitaryPorts: Boolean(pipeline.srj.traces?.length),
-        isPortPointClear: createPreloadedPortValidator({
-          srj: pipeline.srj,
-          connMap: pipeline.connMap,
-          traceWidth: pipeline.minTraceWidth,
-          viaDiameter: pipeline.viaDiameter,
-        }),
-      },
-    ],
+    getConstructorParams: (pipeline) => {
+      const nodeWithPortPoints =
+        pipeline.portPointPathingSolver?.getOutput().nodesWithPortPoints ?? []
+      return [
+        {
+          nodeWithPortPoints,
+          inputNodesWithPortPoints:
+            pipeline.portPointPathingSolver?.getOutput()
+              .inputNodeWithPortPoints ?? [],
+          minTraceWidth: pipeline.minTraceWidth,
+          obstacles: pipeline.srj.obstacles,
+          layerCount: pipeline.srj.layerCount,
+          useLayerAwareGeometry: pipeline.srj.layerCount > 2,
+          preserveSolitaryPorts: Boolean(pipeline.srj.traces?.length),
+          isPortPointClear: createPipeline9UniformPortValidator({
+            srj: pipeline.srj,
+            connMap: pipeline.connMap,
+            traceWidth: pipeline.minTraceWidth,
+            viaDiameter: pipeline.viaDiameter,
+            nodesWithPortPoints: nodeWithPortPoints,
+            obstacleMargin:
+              pipeline.srj.minTraceToPadEdgeClearance ??
+              pipeline.srj.defaultObstacleMargin,
+          }),
+        },
+      ]
+    },
   }),
   definePipeline9Step({
     solverName: "highDensityRouteSolver",
