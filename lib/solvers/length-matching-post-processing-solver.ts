@@ -1,6 +1,8 @@
 import {
   LengthMatchingSolver,
+  type LengthMatchingLane,
   type LengthMatchingPair,
+  type PostProcessingError,
   PostProcessingSolver,
 } from "@tscircuit/length-matching-solver"
 import type { GraphicsObject } from "graphics-debug"
@@ -13,12 +15,20 @@ import type {
   SimpleRouteConnection,
 } from "lib/types/srj-types"
 import { BaseSolver } from "./BaseSolver"
+import { assertBusLengthSkew } from "./length-matching/assertBusLengthSkew"
+import { getBusLengthMatchingPairs } from "./length-matching/getBusLengthMatchingPairs"
+import { getLogicalLengthMatchingConnections } from "./length-matching/getLogicalLengthMatchingConnections"
+import { includesRoute } from "./length-matching/includesRoute"
+
+export type MatchingBus = Pick<SimpleRouteBus, "busId" | "maxLengthSkew"> & {
+  connectionNames: LengthMatchingLane[]
+}
 
 type LengthMatchingPostProcessingSolverParams = {
   hdRoutes: HighDensityRoute[]
   differentialPairs: DifferentialPair[]
   differentialPairLanes?: LengthMatchingPair[]
-  buses?: SimpleRouteBus[]
+  buses?: MatchingBus[]
   connections?: SimpleRouteConnection[]
   traces?: SimplifiedPcbTraces
   obstacles: Obstacle[]
@@ -27,117 +37,12 @@ type LengthMatchingPostProcessingSolverParams = {
   obstacleMargin?: number
 }
 
-const getLogicalConnectionLength = (
-  routes: HighDensityRoute[],
-  connectionName: string,
-): number | undefined => {
-  const matchingRoutes = routes.filter(
-    (route) =>
-      (route.rootConnectionName ?? route.connectionName) === connectionName,
-  )
-  if (matchingRoutes.length === 0) return undefined
-  return matchingRoutes.reduce(
-    (connectionLength, route) =>
-      connectionLength +
-      route.route.slice(1).reduce((routeLength, point, pointIndex) => {
-        const previousPoint = route.route[pointIndex]!
-        return (
-          routeLength +
-          Math.hypot(point.x - previousPoint.x, point.y - previousPoint.y)
-        )
-      }, 0),
-    0,
-  )
-}
-
-const getBusLengthMatchingPairs = (
-  buses: SimpleRouteBus[],
-  routes: HighDensityRoute[],
-): DifferentialPair[] =>
-  buses.flatMap((bus) => {
-    const maxLengthSkew = bus.maxLengthSkew
-    if (maxLengthSkew === undefined || bus.connectionNames.length < 2) return []
-    const memberLengths = bus.connectionNames.map((connectionName) => {
-      const length = getLogicalConnectionLength(routes, connectionName)
-      if (length === undefined)
-        throw new Error(
-          `Length matching: bus "${bus.busId}" has no routed geometry for connection "${connectionName}"`,
-        )
-      return { connectionName, length }
-    })
-    const longestMember = memberLengths.reduce((longest, member) =>
-      member.length > longest.length ? member : longest,
-    )
-    return memberLengths.flatMap((member): DifferentialPair[] =>
-      member.connectionName === longestMember.connectionName
-        ? []
-        : [
-            {
-              connectionNames: [
-                member.connectionName,
-                longestMember.connectionName,
-              ],
-              lengthTolerance: maxLengthSkew,
-            },
-          ],
-    )
-  })
-
-const getLogicalLengthMatchingConnections = (
-  buses: SimpleRouteBus[],
-  connections: SimpleRouteConnection[],
-): SimpleRouteConnection[] => {
-  const constrainedConnectionNames = new Set(
-    buses.flatMap((bus) =>
-      bus.maxLengthSkew === undefined ? [] : bus.connectionNames,
-    ),
-  )
-  return connections.flatMap((connection) => {
-    if (!constrainedConnectionNames.has(connection.name)) return []
-    const firstPoint = connection.pointsToConnect[0]
-    const lastPoint = connection.pointsToConnect.at(-1)
-    if (!firstPoint || !lastPoint || firstPoint === lastPoint)
-      throw new Error(
-        `Length matching: bus connection "${connection.name}" needs at least two points`,
-      )
-    return [
-      {
-        ...connection,
-        // The matcher tunes the sum of HD routes sharing this logical root.
-        // Its connection declarations only identify the root and its terminals.
-        pointsToConnect: [firstPoint, lastPoint],
-      },
-    ]
-  })
-}
-
-const assertBusLengthSkew = (
-  buses: SimpleRouteBus[],
-  routes: HighDensityRoute[],
-): void => {
-  for (const bus of buses) {
-    if (bus.maxLengthSkew === undefined || bus.connectionNames.length < 2)
-      continue
-    const lengths = bus.connectionNames.map((connectionName) => {
-      const length = getLogicalConnectionLength(routes, connectionName)
-      if (length === undefined)
-        throw new Error(
-          `Length matching: bus "${bus.busId}" lost routed geometry for connection "${connectionName}"`,
-        )
-      return length
-    })
-    const routedSkew = Math.max(...lengths) - Math.min(...lengths)
-    if (routedSkew > bus.maxLengthSkew + 1e-6)
-      throw new Error(
-        `Length matching: bus "${bus.busId}" routed length skew ${routedSkew.toFixed(4)}mm exceeds ${bus.maxLengthSkew.toFixed(4)}mm`,
-      )
-  }
-}
-
 /** Keeps single-hop coupled routing, then matches exact lanes and bus roots. */
 export class LengthMatchingPostProcessingSolver extends BaseSolver {
+  postProcessingErrors: PostProcessingError[] = []
   private readonly differentialPairSolver: PostProcessingSolver
   private lengthMatchingSolver?: LengthMatchingSolver
+  private readonly fallbackPairs: DifferentialPair[] = []
   private outputHdRoutes?: HighDensityRoute[]
 
   constructor(
@@ -177,10 +82,41 @@ export class LengthMatchingPostProcessingSolver extends BaseSolver {
     }
 
     if (!this.lengthMatchingSolver) {
-      const hdRoutes = this.differentialPairSolver.getOutput().hdRoutes
+      const { hdRoutes, postProcessingErrors } =
+        this.differentialPairSolver.getOutput()
+      this.postProcessingErrors = postProcessingErrors
+      // If coupling failed, bus tuning can still match the two exact routes.
+      // Run their own tighter length constraint last and keep the failure visible.
+      const tunedLanes = buses.flatMap((bus) =>
+        bus.maxLengthSkew === undefined ? [] : bus.connectionNames,
+      )
+      for (const error of postProcessingErrors) {
+        if (error.stage !== "differentialPairReroutingSolver") continue
+        const pair = this.params.differentialPairs.find(({ connectionNames }) =>
+          connectionNames.every((name) =>
+            error.connectionNames?.includes(name),
+          ),
+        )
+        if (!pair) continue
+        const touchesBus = hdRoutes.some(
+          (route) =>
+            pair.connectionNames.includes(route.connectionName) &&
+            tunedLanes.some((lane) => includesRoute(lane, route)),
+        )
+        if (touchesBus) this.fallbackPairs.push(pair)
+      }
       const differentialPairs = [
         ...(this.params.differentialPairLanes ?? []),
         ...getBusLengthMatchingPairs(buses, hdRoutes),
+        ...this.fallbackPairs.map(
+          ({
+            connectionNames: [a, b],
+            lengthTolerance,
+          }): LengthMatchingPair => ({
+            connectionNames: [[a], [b]],
+            lengthTolerance,
+          }),
+        ),
       ]
       if (differentialPairs.length === 0) {
         this.outputHdRoutes = hdRoutes
@@ -211,6 +147,51 @@ export class LengthMatchingPostProcessingSolver extends BaseSolver {
     }
     if (!this.lengthMatchingSolver.solved) return
     this.outputHdRoutes = this.lengthMatchingSolver.getOutput().matchedHdRoutes
+    if (buses.length && this.params.differentialPairs.length) {
+      // The second pass may use coupled copper as a reference, but cannot
+      // preserve its coupling constraints if it adds a meander to either leg.
+      const coupled = new Set(
+        this.params.differentialPairs.flatMap((pair) => pair.connectionNames),
+      )
+      for (const {
+        connectionNames: [a, b],
+        lengthTolerance,
+      } of this.fallbackPairs) {
+        assertBusLengthSkew(
+          [
+            {
+              busId: [a, b].join("/"),
+              connectionNames: [[a], [b]],
+              maxLengthSkew: lengthTolerance,
+            },
+          ],
+          this.outputHdRoutes,
+        )
+        coupled.delete(a)
+        coupled.delete(b)
+      }
+      const [input] = this.lengthMatchingSolver.getConstructorParams()
+      for (const [index, route] of input.hdRoutes.entries()) {
+        if (!coupled.has(route.connectionName)) continue
+        const bus = buses.find(
+          (bus) =>
+            bus.maxLengthSkew !== undefined &&
+            bus.connectionNames.some((lane) => includesRoute(lane, route)),
+        )
+        if (!bus) continue
+        const matched = this.outputHdRoutes[index]!.route
+        if (
+          matched.length !== route.route.length ||
+          matched.some(({ x, y, z }, i) => {
+            const point = route.route[i]!
+            return x !== point.x || y !== point.y || z !== point.z
+          })
+        )
+          throw new Error(
+            `Length matching: bus "${bus.busId}" cannot retune coupled differential pair route "${route.connectionName}"`,
+          )
+      }
+    }
     assertBusLengthSkew(buses, this.outputHdRoutes)
     this.solved = true
   }

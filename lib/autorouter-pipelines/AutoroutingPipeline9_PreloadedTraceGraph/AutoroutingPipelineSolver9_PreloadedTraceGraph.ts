@@ -698,6 +698,10 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     )
   }
 
+  getPostProcessingErrors() {
+    return this.lengthMatchingPostProcessingSolver?.postProcessingErrors ?? []
+  }
+
   getOutputSimpleRouteJson(): SimpleRouteJson {
     if (!this.solved) {
       throw new Error("Cannot get output before solving is complete")
@@ -714,9 +718,12 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
       ],
       this.viaInPadTerminalSolver!.viaInPadTerminals,
     )
+    const { postProcessingErrors: _, ...input } = this.originalSrj
+    const errors = this.getPostProcessingErrors()
     return {
-      ...this.originalSrj,
+      ...input,
       traces,
+      ...(errors.length && { postProcessingErrors: errors }),
     }
   }
 }

@@ -15,11 +15,21 @@ test("completes Artix-7 DDR bus tuning", async () => {
   solver.solve()
 
   expect(solver.solved).toBe(true)
+  expect(solver.getOutputSimpleRouteJson().postProcessingErrors).toContainEqual(
+    expect.objectContaining({
+      reason: "terminal-layer-mismatch",
+      returnedRouteSource: "input-hd-routes",
+      connectionNames: ["DDR3_k7_ddr3_ck_n", "DDR3_j7_ddr3_ck_p"],
+    }),
+  )
   await expect(
     getBugReportSnapshotSvg({
       inputSrj: input,
       srjWithPointPairs: solver.srjWithPointPairs!,
       routedTraces: solver.getOutputSimplifiedPcbTraces(),
     }),
-  ).toMatchSvgSnapshot(import.meta.path)
+  ).toMatchSvgSnapshot(import.meta.path, {
+    // Linux takes a different equal-length bend on the DDR bus.
+    svgName: process.platform === "linux" ? "linux" : undefined,
+  })
 })

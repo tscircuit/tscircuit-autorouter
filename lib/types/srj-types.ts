@@ -1,3 +1,5 @@
+import type { PostProcessingError } from "@tscircuit/length-matching-solver"
+
 export type TraceId = string
 export type NetId = string
 export type BusId = string
@@ -62,6 +64,8 @@ export type Jumper = {
 export type JumperType = "1206x4" | "0603"
 
 export interface SimpleRouteJson {
+  /** Constraints the solver could not satisfy on the returned copper. */
+  postProcessingErrors?: PostProcessingError[]
   layerCount: number
   /** Whether autorouters may use vias that do not span the full board stack. */
   allowBlindAndBuriedVias?: boolean
