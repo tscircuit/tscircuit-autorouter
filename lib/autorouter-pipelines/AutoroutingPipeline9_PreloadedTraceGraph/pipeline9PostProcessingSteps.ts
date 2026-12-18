@@ -105,7 +105,9 @@ function getPipeline9ExactRerouteParams(
     getDrcErrorCenters: (routes) => {
       const traces = getCleanupTraces(routes, pipeline)
       return evaluateDrc(traces, {
-        endpointCheckTraceIds: new Set(traces.map((trace) => trace.pcb_trace_id)),
+        endpointCheckTraceIds: new Set(
+          traces.map((trace) => trace.pcb_trace_id),
+        ),
       }).errorsWithCenters.map((error) => getRepairCenter(error, pipeline.srj))
     },
   }
@@ -264,11 +266,13 @@ export const pipeline9PostProcessingSteps = [
             const traces = getCleanupTraces(routes, pipeline)
             // Supplied plane prefixes are not new endpoint requests. The
             // evaluator still checks all physical copper and every via splice.
-            return evaluateCleanupDrc(traces, {
-              endpointCheckTraceIds: new Set(
-                traces.map((trace) => trace.pcb_trace_id),
-              ),
-            }).errors.length === 0
+            return (
+              evaluateCleanupDrc(traces, {
+                endpointCheckTraceIds: new Set(
+                  traces.map((trace) => trace.pcb_trace_id),
+                ),
+              }).errors.length === 0
+            )
           },
           refineTraceWidths: (routes: HighDensityRoute[]): HighDensityRoute[] =>
             pipeline.traceWidthSolver!.refineWidths({
