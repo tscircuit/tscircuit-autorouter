@@ -7,7 +7,6 @@ import { BaseSolver } from "lib/solvers/BaseSolver"
 import type {
   ConnectionPoint,
   SimpleRouteJson,
-  SimplifiedPcbTrace,
   SimplifiedPcbTraces,
 } from "lib/types"
 import { addApproximatingRectsToSrj } from "lib/utils/addApproximatingRectsToSrj"
@@ -15,15 +14,15 @@ import { combineVisualizations } from "lib/utils/combineVisualizations"
 import { convertSrjToGraphicsObject } from "lib/utils/convertSrjToGraphicsObject"
 import { filterObstaclesOutsideBoard } from "lib/utils/filterObstaclesOutsideBoard"
 
+import {
+  addKrtStitchesToTraces,
+  type KrtConnectionStitch,
+} from "./addKrtStitchesToTraces"
+import { assertKrtStitchesClear } from "./assertKrtStitchesClear"
+
 export interface KrtAutoroutingPipelineSolverOptions {
   effort?: number
   krtOptions?: KiCadRoutingToolsAutorouterOptions
-}
-
-type KrtConnectionStitch = {
-  connectionName: string
-  from: Extract<ConnectionPoint, { layer: string }>
-  to: Extract<ConnectionPoint, { layer: string }>
 }
 
 const getKrtClearance = (
@@ -97,59 +96,6 @@ const normalizeSrjForKrt = (
   }
 }
 
-const toWirePoint = (
-  point: Extract<ConnectionPoint, { layer: string }>,
-  width: number,
-): SimplifiedPcbTrace["route"][number] => ({
-  route_type: "wire",
-  x: point.x,
-  y: point.y,
-  layer: point.layer,
-  width,
-})
-
-const addStitchesToTraces = (
-  traces: SimplifiedPcbTraces,
-  stitches: KrtConnectionStitch[],
-  width: number,
-): SimplifiedPcbTraces => {
-  if (stitches.length === 0) return traces
-
-  const tracesWithStitches = structuredClone(traces)
-
-  for (const stitch of stitches) {
-    const trace = tracesWithStitches.find(
-      (candidate) => candidate.connection_name === stitch.connectionName,
-    )
-    if (!trace) continue
-
-    const firstRoutePoint = trace.route.find(
-      (point) => "x" in point && "y" in point,
-    )
-    const lastRoutePoint = [...trace.route]
-      .reverse()
-      .find((point) => "x" in point && "y" in point)
-
-    const stitchRoute = [
-      toWirePoint(stitch.from, width),
-      toWirePoint(stitch.to, width),
-    ]
-
-    if (
-      firstRoutePoint &&
-      (!lastRoutePoint ||
-        distanceBetweenPoints(stitch.to, firstRoutePoint) <=
-          distanceBetweenPoints(stitch.to, lastRoutePoint))
-    ) {
-      trace.route.unshift(...stitchRoute)
-    } else {
-      trace.route.push(...stitchRoute.reverse())
-    }
-  }
-
-  return tracesWithStitches
-}
-
 class KrtAutorouterSolver extends BaseSolver {
   MAX_ITERATIONS = 1
   traces: SimplifiedPcbTraces = []
@@ -175,11 +121,19 @@ class KrtAutorouterSolver extends BaseSolver {
       maxIterations: Math.max(300_000, Math.round(300_000 * effort)),
       ...this.opts.krtOptions,
     })
-    this.traces = addStitchesToTraces(
-      this.router.solveSync() as SimplifiedPcbTraces,
-      normalized.stitches,
-      this.srj.minTraceWidth,
-    )
+    const routedTraces = this.router.solveSync() as SimplifiedPcbTraces
+    const traces = addKrtStitchesToTraces({
+      traces: routedTraces,
+      stitches: normalized.stitches,
+      width: this.srj.minTraceWidth,
+    })
+    assertKrtStitchesClear({
+      inputSrj: this.srj,
+      traces,
+      firstStitchIndex: routedTraces.length,
+      clearance,
+    })
+    this.traces = traces
     this.stats.traceCount = this.traces.length
     this.stats.stitchCount = normalized.stitches.length
     this.solved = true
