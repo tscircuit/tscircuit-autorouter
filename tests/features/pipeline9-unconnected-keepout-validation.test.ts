@@ -6,6 +6,9 @@ test("final validation retains keepouts without net ownership and respects their
   const input: SimpleRouteJson = {
     layerCount: 2,
     minTraceWidth: 0.1,
+    defaultObstacleMargin: 0.4,
+    minViaEdgeToPadEdgeClearance: 0.1,
+    minPadEdgeToPadEdgeClearance: 0.1,
     minTraceToPadEdgeClearance: 0.1,
     bounds: { minX: -3, maxX: 3, minY: -2, maxY: 2 },
     obstacles: [
@@ -70,4 +73,36 @@ test("final validation retains keepouts without net ownership and respects their
   }
   expect(evaluate([underneath])).toEqual([])
   expect(evaluate([crossing])).toHaveLength(1)
+  const above = {
+    ...crossing,
+    route: crossing.route.map((point) => ({ ...point, y: 1.2 })),
+  }
+  expect(evaluate([above])).toEqual([])
+  const tooClose = {
+    ...crossing,
+    route: crossing.route.map((point) => ({ ...point, y: 1.14 })),
+  }
+  expect(evaluate([tooClose])).toHaveLength(1)
+  const beside: SimplifiedPcbTrace = {
+    ...crossing,
+    route: [
+      { route_type: "wire", x: 0.8, y: 0, layer: "top", width: 0.1 },
+      {
+        route_type: "via",
+        x: 0.8,
+        y: 0,
+        from_layer: "top",
+        to_layer: "bottom",
+        via_diameter: 0.3,
+        via_hole_diameter: 0.15,
+      },
+      { route_type: "wire", x: 0.8, y: 1.6, layer: "bottom", width: 0.1 },
+    ],
+  }
+  expect(evaluate([beside])).toEqual([])
+  const crowdedVia = {
+    ...beside,
+    route: beside.route.map((point) => ({ ...point, x: 0.74 })),
+  }
+  expect(evaluate([crowdedVia])).toHaveLength(1)
 })

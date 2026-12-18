@@ -132,7 +132,7 @@ test("reference DRC reuses a rejected proposal's original without confusing muta
   fullyClear[0]!.route.splice(3, 0, { x: 2, y: 0, z: 1 })
   expect(evaluate(fullyClear, guarded)).toEqual([])
 
-  // Repair continuation keeps the same priority and cached geometry.
+  // Continuation rechecks nonzero scores; validated zero remains reusable.
 
   expect(evaluate(cleanProposal)).toHaveLength(0)
   expect(evaluate(proposal)).toEqual(changed)
@@ -140,10 +140,10 @@ test("reference DRC reuses a rejected proposal's original without confusing muta
   solver.initialBoundedRegionalRepairSolver!.solved = true
   expect(evaluate(proposal)).toEqual(changed)
   expect(reference.referenceDrcValidationCount).toBe(
-    validationsBeforeContinuation,
+    validationsBeforeContinuation + 1,
   )
   expect(evaluate(cleanProposal)).toHaveLength(0)
   expect(reference.referenceDrcValidationCount).toBe(
-    validationsBeforeContinuation,
+    validationsBeforeContinuation + 1,
   )
 })

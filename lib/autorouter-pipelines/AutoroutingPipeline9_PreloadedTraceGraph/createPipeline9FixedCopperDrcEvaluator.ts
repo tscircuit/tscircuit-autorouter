@@ -50,21 +50,25 @@ export const createPipeline9FixedCopperDrcEvaluator = ({
   }
   const fixedCopperSrj = {
     ...inputSrj,
+    // The evaluator below supplies physical rules separately from planning margin.
+    defaultObstacleMargin: undefined,
     traces: undefined,
     connections: [...srjWithPointPairs.connections, ...inputSrj.connections],
   }
   const connMap = getConnectivityMapFromSimpleRouteJson(inputSrj)
   const wireClearance = Math.max(
-    traceClearance ?? RELAXED_DRC_OPTIONS.traceClearance,
-    inputSrj.defaultObstacleMargin ?? 0,
+    traceClearance ??
+      inputSrj.minTraceToPadEdgeClearance ??
+      inputSrj.defaultObstacleMargin ??
+      RELAXED_DRC_OPTIONS.traceClearance,
     inputSrj.minTraceToPadEdgeClearance ?? 0,
   )
   const clearance = Math.max(
     viaClearance ??
       getViaToPadClearance(inputSrj) ??
+      inputSrj.defaultObstacleMargin ??
       RELAXED_DRC_OPTIONS.traceClearance,
-    inputSrj.defaultObstacleMargin ?? 0,
-    inputSrj.minViaEdgeToPadEdgeClearance ?? 0,
+    getViaToPadClearance(inputSrj) ?? 0,
   )
   let checksByTraceId = new Map<PcbTraceId, CachedTraceCheck>()
   const errorsByViaGeometry = new Map<ViaGeometryKey, DrcError[]>()
