@@ -28,5 +28,8 @@ test("completes Artix-7 DDR bus tuning", async () => {
       srjWithPointPairs: solver.srjWithPointPairs!,
       routedTraces: solver.getOutputSimplifiedPcbTraces(),
     }),
-  ).toMatchSvgSnapshot(import.meta.path)
+  ).toMatchSvgSnapshot(import.meta.path, {
+    // Linux takes a different equal-length bend on the DDR bus.
+    svgName: process.platform === "linux" ? "linux" : undefined,
+  })
 })
