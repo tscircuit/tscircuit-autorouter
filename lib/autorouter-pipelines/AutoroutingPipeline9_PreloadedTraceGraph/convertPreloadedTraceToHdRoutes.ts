@@ -128,9 +128,7 @@ export const convertPreloadedTraceToHdRoutes = (
           x: nextPoint.x,
           y: nextPoint.y,
           z: mapLayerNameToZ(nextPoint.layer, layerCount),
-          ...(hasVariableWireWidths
-            ? { traceThickness: nextPoint.width }
-            : {}),
+          ...(hasVariableWireWidths ? { traceThickness: nextPoint.width } : {}),
         },
       ],
       Math.max(point.width, nextPoint.width),
