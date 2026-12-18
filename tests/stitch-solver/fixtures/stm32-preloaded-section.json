@@ -1,0 +1,942 @@
+{
+  "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+  "hdRoutes": [
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_165__piece_4",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.88,
+          "y": -14.164,
+          "z": 2
+        },
+        {
+          "x": -26.904,
+          "y": -14.164,
+          "z": 2
+        },
+        {
+          "x": -26.904,
+          "y": -14.164,
+          "z": 3
+        },
+        {
+          "x": -26.88,
+          "y": -14.164,
+          "z": 3
+        }
+      ],
+      "vias": [
+        {
+          "x": -26.904,
+          "y": -14.164
+        }
+      ]
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_165__piece_4",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.998,
+          "y": -14.07,
+          "z": 2
+        },
+        {
+          "x": -26.88,
+          "y": -14.164,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_216_no_via_z2__piece_0",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.88,
+          "y": -2.105,
+          "z": 2
+        },
+        {
+          "x": -26.955,
+          "y": -3.105,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_423",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.955,
+          "y": -3.105,
+          "z": 2
+        },
+        {
+          "x": -26.955,
+          "y": -3.355,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_207__site_2_no_via_z2",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.955,
+          "y": -3.355,
+          "z": 2
+        },
+        {
+          "x": -26.955,
+          "y": -3.755,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_415",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.955,
+          "y": -3.755,
+          "z": 2
+        },
+        {
+          "x": -26.955,
+          "y": -4.005,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_407",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.955,
+          "y": -4.005,
+          "z": 2
+        },
+        {
+          "x": -26.955,
+          "y": -4.405,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_404__site_1_no_via_z2",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.955,
+          "y": -4.405,
+          "z": 2
+        },
+        {
+          "x": -26.955,
+          "y": -4.705,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_404__site_0_no_via_z2",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.955,
+          "y": -4.705,
+          "z": 2
+        },
+        {
+          "x": -26.955,
+          "y": -5.005,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_403_no_via_z2",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.955,
+          "y": -5.005,
+          "z": 2
+        },
+        {
+          "x": -26.955,
+          "y": -5.405,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "cmn_23__sub_0_0_no_via_z2__piece_0__piece_0",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.955,
+          "y": -5.405,
+          "z": 2
+        },
+        {
+          "x": -27.155,
+          "y": -6.005,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_397",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.955,
+          "y": -7.405,
+          "z": 2
+        },
+        {
+          "x": -26.955,
+          "y": -7.655,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_187_no_via_z2",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -27.155,
+          "y": -6.005,
+          "z": 2
+        },
+        {
+          "x": -26.955,
+          "y": -7.405,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_178__site_2_no_via_z2",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.955,
+          "y": -7.655,
+          "z": 2
+        },
+        {
+          "x": -26.955,
+          "y": -8.055,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_389",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.955,
+          "y": -8.055,
+          "z": 2
+        },
+        {
+          "x": -26.955,
+          "y": -8.305,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_169__site_2_no_via_z2",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.955,
+          "y": -8.305,
+          "z": 2
+        },
+        {
+          "x": -26.972,
+          "y": -8.705,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_168__site_2_no_via_z2",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.972,
+          "y": -8.705,
+          "z": 2
+        },
+        {
+          "x": -26.972,
+          "y": -9.105,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_167_no_via_z2__piece_2",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.972,
+          "y": -9.105,
+          "z": 2
+        },
+        {
+          "x": -26.998,
+          "y": -9.581,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_165__piece_5_no_via_z2",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -27.155,
+          "y": -13.505,
+          "z": 2
+        },
+        {
+          "x": -26.998,
+          "y": -14.07,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_167_no_via_z2__piece_0",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.998,
+          "y": -9.581,
+          "z": 2
+        },
+        {
+          "x": -27.155,
+          "y": -11.105,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_166",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -27.155,
+          "y": -11.105,
+          "z": 2
+        },
+        {
+          "x": -27.198,
+          "y": -11.156,
+          "z": 2
+        },
+        {
+          "x": -27.178,
+          "y": -11.247,
+          "z": 2
+        },
+        {
+          "x": -27.151,
+          "y": -11.325,
+          "z": 2
+        },
+        {
+          "x": -27.102,
+          "y": -11.376,
+          "z": 2
+        },
+        {
+          "x": -27.064,
+          "y": -11.442,
+          "z": 2
+        },
+        {
+          "x": -27.017,
+          "y": -11.495,
+          "z": 2
+        },
+        {
+          "x": -26.993,
+          "y": -11.574,
+          "z": 2
+        },
+        {
+          "x": -26.98,
+          "y": -11.669,
+          "z": 2
+        },
+        {
+          "x": -26.98,
+          "y": -11.771,
+          "z": 2
+        },
+        {
+          "x": -26.987,
+          "y": -11.872,
+          "z": 2
+        },
+        {
+          "x": -26.989,
+          "y": -11.974,
+          "z": 2
+        },
+        {
+          "x": -26.99,
+          "y": -12.075,
+          "z": 2
+        },
+        {
+          "x": -26.991,
+          "y": -12.177,
+          "z": 2
+        },
+        {
+          "x": -26.991,
+          "y": -12.28,
+          "z": 2
+        },
+        {
+          "x": -26.991,
+          "y": -12.382,
+          "z": 2
+        },
+        {
+          "x": -26.991,
+          "y": -12.484,
+          "z": 2
+        },
+        {
+          "x": -26.991,
+          "y": -12.586,
+          "z": 2
+        },
+        {
+          "x": -26.991,
+          "y": -12.688,
+          "z": 2
+        },
+        {
+          "x": -26.992,
+          "y": -12.79,
+          "z": 2
+        },
+        {
+          "x": -26.992,
+          "y": -12.892,
+          "z": 2
+        },
+        {
+          "x": -26.993,
+          "y": -12.994,
+          "z": 2
+        },
+        {
+          "x": -26.994,
+          "y": -13.095,
+          "z": 2
+        },
+        {
+          "x": -26.997,
+          "y": -13.194,
+          "z": 2
+        },
+        {
+          "x": -27.003,
+          "y": -13.286,
+          "z": 2
+        },
+        {
+          "x": -27.018,
+          "y": -13.363,
+          "z": 2
+        },
+        {
+          "x": -27.055,
+          "y": -13.41,
+          "z": 2
+        },
+        {
+          "x": -27.083,
+          "y": -13.505,
+          "z": 2
+        },
+        {
+          "x": -27.155,
+          "y": -13.505,
+          "z": 2
+        }
+      ],
+      "vias": []
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_165__piece_4",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.88,
+          "y": -14.164,
+          "z": 3
+        },
+        {
+          "x": -26.904,
+          "y": -14.164,
+          "z": 3
+        },
+        {
+          "x": -26.904,
+          "y": -14.164,
+          "z": 4
+        },
+        {
+          "x": -26.88,
+          "y": -14.164,
+          "z": 4
+        }
+      ],
+      "vias": [
+        {
+          "x": -26.904,
+          "y": -14.164
+        }
+      ]
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_165__piece_4",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.88,
+          "y": -14.164,
+          "z": 4
+        },
+        {
+          "x": -26.904,
+          "y": -14.164,
+          "z": 4
+        },
+        {
+          "x": -26.904,
+          "y": -14.164,
+          "z": 5
+        },
+        {
+          "x": -26.88,
+          "y": -14.164,
+          "z": 5
+        }
+      ],
+      "vias": [
+        {
+          "x": -26.904,
+          "y": -14.164
+        }
+      ]
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_165__piece_4",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.88,
+          "y": -14.164,
+          "z": 5
+        },
+        {
+          "x": -26.904,
+          "y": -14.164,
+          "z": 5
+        },
+        {
+          "x": -26.904,
+          "y": -14.164,
+          "z": 6
+        },
+        {
+          "x": -26.88,
+          "y": -14.164,
+          "z": 6
+        }
+      ],
+      "vias": [
+        {
+          "x": -26.904,
+          "y": -14.164
+        }
+      ]
+    },
+    {
+      "connectionName": "__tscircuit_preloaded_trace__:[\"bga_source_net_26_1\",0]",
+      "rootConnectionName": "connectivity_net6",
+      "regionId": "topology_merge_165__piece_4",
+      "traceThickness": 0.127,
+      "viaDiameter": 0.327,
+      "route": [
+        {
+          "x": -26.88,
+          "y": -14.164,
+          "z": 6
+        },
+        {
+          "x": -26.904,
+          "y": -14.164,
+          "z": 6
+        },
+        {
+          "x": -26.904,
+          "y": -14.164,
+          "z": 7
+        },
+        {
+          "x": -26.88,
+          "y": -14.164,
+          "z": 7
+        }
+      ],
+      "vias": [
+        {
+          "x": -26.904,
+          "y": -14.164
+        }
+      ]
+    }
+  ],
+  "start": {
+    "x": -26.879999999999995,
+    "y": -2.1550000000000153,
+    "layer": "inner2",
+    "z": 2
+  },
+  "end": {
+    "x": -26.879999999999995,
+    "y": -14.155000000000017,
+    "layer": "bottom",
+    "z": 7
+  },
+  "defaultViaDiameter": 0.327,
+  "defaultTraceThickness": 0.127,
+  "preserveTerminalPcbPortIds": true,
+  "pads": [
+    {
+      "center": {
+        "x": -26.579999999999984,
+        "y": -1.305000000000012
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -26.579999999999984,
+        "y": -2.1050000000000115
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -26.579999999999984,
+        "y": -2.905000000000012
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -25.779999999999983,
+        "y": -1.305000000000012
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -25.779999999999983,
+        "y": -2.105000000000012
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -25.779999999999983,
+        "y": -2.9050000000000122
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -27.229999999999986,
+        "y": -5.205000000000012
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -27.079999999999984,
+        "y": -4.205000000000012
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -26.579999999999984,
+        "y": -8.505000000000011
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -26.579999999999984,
+        "y": -9.305000000000012
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -26.579999999999984,
+        "y": -10.105000000000011
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -26.579999999999984,
+        "y": -13.305000000000012
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -26.579999999999984,
+        "y": -14.105000000000011
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -26.579999999999984,
+        "y": -14.905000000000012
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -25.779999999999983,
+        "y": -8.505000000000011
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -25.779999999999983,
+        "y": -9.305000000000012
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -25.779999999999983,
+        "y": -10.105000000000011
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -25.779999999999983,
+        "y": -13.305000000000012
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -25.779999999999983,
+        "y": -14.105000000000011
+      },
+      "width": 0.4,
+      "height": 0.4
+    },
+    {
+      "center": {
+        "x": -25.779999999999983,
+        "y": -14.905000000000012
+      },
+      "width": 0.4,
+      "height": 0.4
+    }
+  ],
+  "fanouts": [
+    [
+      {
+        "route_type": "wire",
+        "x": -26.579999999999984,
+        "y": -2.1050000000000115,
+        "layer": "bottom",
+        "width": 0.127,
+        "start_pcb_port_id": "pcb_port_6"
+      },
+      {
+        "route_type": "wire",
+        "x": -26.829999999999995,
+        "y": -2.1050000000000164,
+        "layer": "bottom",
+        "width": 0.127
+      },
+      {
+        "route_type": "wire",
+        "x": -26.879999999999995,
+        "y": -2.1550000000000153,
+        "layer": "bottom",
+        "width": 0.127
+      }
+    ],
+    [
+      {
+        "route_type": "wire",
+        "x": -26.879999999999995,
+        "y": -14.155000000000017,
+        "layer": "bottom",
+        "width": 0.127
+      },
+      {
+        "route_type": "wire",
+        "x": -26.829999999999995,
+        "y": -14.105000000000016,
+        "layer": "bottom",
+        "width": 0.127
+      },
+      {
+        "route_type": "wire",
+        "x": -26.579999999999984,
+        "y": -14.105000000000011,
+        "layer": "bottom",
+        "width": 0.127,
+        "end_pcb_port_id": "pcb_port_608"
+      }
+    ]
+  ]
+}
