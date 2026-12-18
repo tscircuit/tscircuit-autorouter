@@ -129,7 +129,8 @@ test("rebuilding a supplied tapered trace retains taper widths through via movem
     jointWires.find((point) => point.x === 0 && point.layer === "top")!.width,
   ).toBe(0.8)
   expect(
-    jointWires.find((point) => point.x === 0 && point.layer === "bottom")!.width,
+    jointWires.find((point) => point.x === 0 && point.layer === "bottom")!
+      .width,
   ).toBe(0.2)
   expect(trace).toEqual(original)
 })
