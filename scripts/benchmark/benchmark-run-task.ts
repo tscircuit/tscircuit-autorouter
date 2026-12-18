@@ -23,6 +23,7 @@ import {
   type PipelineStageTimingSource,
 } from "./benchmark-stage-timing"
 import { countDeterministicNetworkedValidationRejections } from "./countDeterministicNetworkedValidationRejections"
+import { runBenchmarkSolverWithProgress } from "./run-benchmark-solver-with-progress"
 
 type SubSolverInstance = {
   progress?: number
@@ -53,6 +54,7 @@ type SolverInstance = Omit<PipelineStageTimingSource, "pipelineDef"> & {
   pipelineDef: ReadonlyArray<BenchmarkPipelineStep>
   srjWithPointPairs?: SimpleRouteJson
   step?: () => void
+  stepAsync?: () => Promise<void>
   solve?: () => void | Promise<void>
   solveAsync?: (runtime?: SolverRuntimeExecutor) => Promise<void>
   getOutputSimplifiedPcbTraces?: () => SimplifiedPcbTrace[]
@@ -65,6 +67,7 @@ type SolverInstance = Omit<PipelineStageTimingSource, "pipelineDef"> & {
   }
   highDensityRouteSolver?: HighDensityBenchmarkSource
   highDensityRepairSolver?: HighDensityBenchmarkSource
+  timeToSolve?: number
   timeSpentOnPhase: Record<string, number>
 }
 
@@ -536,60 +539,13 @@ export const solveWithProgress = async (
 
   emitProgress(true)
 
-  if (
-    (task.threads ?? 1) > 1 &&
-    ((task.solverConstructorName ?? task.solverName) !==
-      "AutoroutingPipelineSolver9_PreloadedTraceGraph" ||
-      typeof solver.solveAsync !== "function")
-  ) {
-    throw new Error("--threads > 1 requires Pipeline9_PreloadedTraceGraph")
-  }
-
-  if (typeof solver.solveAsync === "function") {
-    const interval =
-      options.onProgress && progressIntervalMs > 0
-        ? setInterval(() => emitProgress(true), progressIntervalMs)
-        : null
-    let runtime:
-      | (SolverRuntimeExecutor & { dispose(): Promise<void> })
-      | undefined
-    try {
-      if ((task.threads ?? 1) > 1) {
-        const { createAutorouterSolverRuntime } = await import(
-          "../../lib/runtime/bun"
-        )
-        runtime = createAutorouterSolverRuntime({
-          workerCount: task.threads!,
-          requireWorker: true,
-        })
-      }
-      await solver.solveAsync(runtime)
-    } finally {
-      if (interval) {
-        clearInterval(interval)
-      }
-      await runtime?.dispose()
-    }
-    emitProgress(true)
-    return
-  }
-
-  if (typeof solver.step === "function") {
-    while (!solver.solved && !solver.failed) {
-      solver.step()
-      emitProgress()
-    }
-    emitProgress(true)
-    return
-  }
-
-  if (typeof solver.solve === "function") {
-    await solver.solve()
-    emitProgress(true)
-    return
-  }
-
-  throw new Error("Solver does not implement step(), solve(), or solveAsync()")
+  await runBenchmarkSolverWithProgress({
+    task,
+    solver,
+    progressIntervalMs,
+    hasProgressListener: Boolean(options.onProgress),
+    emitProgress,
+  })
 }
 
 const createBenchmarkSnapshot = async ({
