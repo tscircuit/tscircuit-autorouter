@@ -42,6 +42,7 @@ export class LengthMatchingPostProcessingSolver extends BaseSolver {
   postProcessingErrors: PostProcessingError[] = []
   private readonly differentialPairSolver: PostProcessingSolver
   private lengthMatchingSolver?: LengthMatchingSolver
+  private readonly fallbackPairs: DifferentialPair[] = []
   private outputHdRoutes?: HighDensityRoute[]
 
   constructor(
@@ -84,9 +85,38 @@ export class LengthMatchingPostProcessingSolver extends BaseSolver {
       const { hdRoutes, postProcessingErrors } =
         this.differentialPairSolver.getOutput()
       this.postProcessingErrors = postProcessingErrors
+      // If coupling failed, bus tuning can still match the two exact routes.
+      // Run their own tighter length constraint last and keep the failure visible.
+      const tunedLanes = buses.flatMap((bus) =>
+        bus.maxLengthSkew === undefined ? [] : bus.connectionNames,
+      )
+      for (const error of postProcessingErrors) {
+        if (error.stage !== "differentialPairReroutingSolver") continue
+        const pair = this.params.differentialPairs.find(({ connectionNames }) =>
+          connectionNames.every((name) =>
+            error.connectionNames?.includes(name),
+          ),
+        )
+        if (!pair) continue
+        const touchesBus = hdRoutes.some(
+          (route) =>
+            pair.connectionNames.includes(route.connectionName) &&
+            tunedLanes.some((lane) => includesRoute(lane, route)),
+        )
+        if (touchesBus) this.fallbackPairs.push(pair)
+      }
       const differentialPairs = [
         ...(this.params.differentialPairLanes ?? []),
         ...getBusLengthMatchingPairs(buses, hdRoutes),
+        ...this.fallbackPairs.map(
+          ({
+            connectionNames: [a, b],
+            lengthTolerance,
+          }): LengthMatchingPair => ({
+            connectionNames: [[a], [b]],
+            lengthTolerance,
+          }),
+        ),
       ]
       if (differentialPairs.length === 0) {
         this.outputHdRoutes = hdRoutes
@@ -123,6 +153,23 @@ export class LengthMatchingPostProcessingSolver extends BaseSolver {
       const coupled = new Set(
         this.params.differentialPairs.flatMap((pair) => pair.connectionNames),
       )
+      for (const {
+        connectionNames: [a, b],
+        lengthTolerance,
+      } of this.fallbackPairs) {
+        assertBusLengthSkew(
+          [
+            {
+              busId: [a, b].join("/"),
+              connectionNames: [[a], [b]],
+              maxLengthSkew: lengthTolerance,
+            },
+          ],
+          this.outputHdRoutes,
+        )
+        coupled.delete(a)
+        coupled.delete(b)
+      }
       const [input] = this.lengthMatchingSolver.getConstructorParams()
       for (const [index, route] of input.hdRoutes.entries()) {
         if (!coupled.has(route.connectionName)) continue
