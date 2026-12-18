@@ -25,24 +25,23 @@ test("reference DRC reuses a rejected proposal's original without confusing muta
       }
     },
   )
-  const params: ConstructorParameters<
-    typeof Pipeline9JointDrcRepairSolver
-  >[0] = {
-    srj,
-    originalSrj: srj,
-    srjWithPointPairs: srj,
-    newConnections: srj.connections,
-    newHdRoutes: routes,
-    updatedPreloadedTraces: [],
-    mutatedPreloadedTraceIds: new Set(),
-    connMap: getConnectivityMapFromSimpleRouteJson(srj),
-    obstacles: srj.obstacles,
-    layerCount: srj.layerCount,
-    defaultViaDiameter: 0.6,
-    defaultViaHoleDiameter: 0.3,
-    effort: 1,
-    colorMap: {},
-  }
+  const params: ConstructorParameters<typeof Pipeline9JointDrcRepairSolver>[0] =
+    {
+      srj,
+      originalSrj: srj,
+      srjWithPointPairs: srj,
+      newConnections: srj.connections,
+      newHdRoutes: routes,
+      updatedPreloadedTraces: [],
+      mutatedPreloadedTraceIds: new Set(),
+      connMap: getConnectivityMapFromSimpleRouteJson(srj),
+      obstacles: srj.obstacles,
+      layerCount: srj.layerCount,
+      defaultViaDiameter: 0.6,
+      defaultViaHoleDiameter: 0.3,
+      effort: 1,
+      colorMap: {},
+    }
   const solver = new Pipeline9JointDrcRepairSolver(params)
   const reference = solver as unknown as {
     cachedReferenceDrcEvaluator: DrcEvaluator
