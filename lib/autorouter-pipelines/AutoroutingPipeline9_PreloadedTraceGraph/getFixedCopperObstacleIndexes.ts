@@ -11,6 +11,7 @@ export function getFixedCopperObstacleIndexes({
   for (const [obstacleIndex, obstacle] of inputSrj.obstacles.entries()) {
     if (
       !representedPadObstacleIndexes.has(obstacleIndex) &&
+      !obstacle.isFanoutSourceKeepout &&
       !obstacle.isNonPlatedHole
     ) {
       fixedCopperObstacleIndexes.add(obstacleIndex)

@@ -18,6 +18,17 @@ test("final validation retains keepouts without net ownership and respects their
         layers: ["top"],
         connectedTo: [],
       },
+      {
+        type: "rect",
+        obstacleId: "package_fanout_reservation",
+        componentId: "package",
+        isFanoutSourceKeepout: true,
+        center: { x: 0, y: 0 },
+        width: 5,
+        height: 3,
+        layers: ["top", "bottom"],
+        connectedTo: [],
+      },
     ],
     connections: [
       {
