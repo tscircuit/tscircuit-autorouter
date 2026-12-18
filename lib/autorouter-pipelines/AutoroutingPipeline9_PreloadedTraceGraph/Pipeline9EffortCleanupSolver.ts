@@ -1,4 +1,5 @@
 import {
+  MultiSimplifiedPathSolver,
   TraceSimplificationSolver,
   UselessViaRemovalSolver,
 } from "@tscircuit/trace-simplification-solver"
@@ -15,6 +16,21 @@ type CleanupParams = {
   refineTraceWidths?: (routes: HighDensityRoute[]) => HighDensityRoute[]
 }
 
+/** Board-world XY in mm, +X right and +Y up. Match the default PCB style
+ * check: only wires longer than 5 mm and over 4 degrees from 45-degree headings. */
+function hasLongOddAngle(route: HighDensityRoute): boolean {
+  for (let index = 1; index < route.route.length; index++) {
+    const start = route.route[index - 1]!
+    const end = route.route[index]!
+    if (start.z !== end.z || Math.hypot(end.x - start.x, end.y - start.y) <= 5)
+      continue
+    const heading =
+      (Math.atan2(end.y - start.y, end.x - start.x) * 180) / Math.PI
+    if (Math.abs(heading - Math.round(heading / 45) * 45) > 4) return true
+  }
+  return false
+}
+
 /** Post-repair cleanup commits only valid improvements, including at default effort. */
 export class Pipeline9EffortCleanupSolver extends BaseSolver {
   bestRoutes: HighDensityRoute[]
@@ -23,6 +39,7 @@ export class Pipeline9EffortCleanupSolver extends BaseSolver {
   readonly cleanupPasses: number
   simplifier?: TraceSimplificationSolver
   viaRemovalSolver?: UselessViaRemovalSolver
+  pathSimplifier?: MultiSimplifiedPathSolver
   readonly params: CleanupParams
 
   constructor(params: CleanupParams) {
@@ -36,8 +53,8 @@ export class Pipeline9EffortCleanupSolver extends BaseSolver {
         : Math.ceil(2 * params.effort)
     this.MAX_ITERATIONS = 100e6 * Math.max(1, this.cleanupPasses)
     if (params.effort <= 1) {
-      // Path sampling already ran before repair. Only revisit removable vias
-      // at default effort; repeated path and crossing searches are expensive.
+      // Path sampling already ran before repair. Revisit removable vias here;
+      // finish() only resamples paths whose repair left a long odd-angle wire.
       this.viaRemovalSolver = this.createViaRemovalSolver()
       return
     }
@@ -76,6 +93,46 @@ export class Pipeline9EffortCleanupSolver extends BaseSolver {
   }
 
   override _step(): void {
+    if (this.pathSimplifier) {
+      const simplifier = this.pathSimplifier
+      simplifier.step()
+      if (simplifier.failed) {
+        this.failed = true
+        this.error = simplifier.error
+        return
+      }
+      if (!simplifier.solved) return
+      let refinedIndex = 0
+      const candidate = this.bestRoutes.map((route) => {
+        if (!hasLongOddAngle(route)) return route
+        const simplified = simplifier.simplifiedHdRoutes[refinedIndex++]!
+        const points = [...simplified.route]
+        for (const index of [0, points.length - 1]) {
+          const expected = index === 0 ? route.route[0]! : route.route.at(-1)!
+          const actual = points[index]!
+          if (
+            actual.z !== expected.z ||
+            Math.hypot(actual.x - expected.x, actual.y - expected.y) > 1e-6
+          ) {
+            throw new Error("Path cleanup changed a fixed route endpoint")
+          }
+          // The path sampler preserves geometry; keep authoritative port and
+          // endpoint-width metadata when its final sample is newly allocated.
+          points[index] = { ...actual, ...expected }
+        }
+        return { ...simplified, route: points }
+      })
+      if (
+        candidate.filter(hasLongOddAngle).length <
+          this.bestRoutes.filter(hasLongOddAngle).length &&
+        this.params.isValid(candidate)
+      ) {
+        this.bestRoutes = candidate
+        this.bestCost = this.params.getCost(candidate)
+      }
+      this.finish()
+      return
+    }
     if (this.viaRemovalSolver) {
       const remover = this.viaRemovalSolver
       remover.step()
@@ -138,6 +195,27 @@ export class Pipeline9EffortCleanupSolver extends BaseSolver {
   }
 
   private finish(): void {
+    if (!this.pathSimplifier) {
+      const routesToRefine = this.bestRoutes.filter(hasLongOddAngle)
+      if (routesToRefine.length > 0) {
+        const config = this.params.config
+        this.pathSimplifier = new MultiSimplifiedPathSolver({
+          unsimplifiedHdRoutes: structuredClone(routesToRefine),
+          otherHdRoutes: [
+            ...(config.otherHdRoutes ?? []),
+            ...this.bestRoutes.filter((route) => !hasLongOddAngle(route)),
+          ],
+          obstacles: [...config.obstacles],
+          connMap: config.connMap,
+          colorMap: { ...config.colorMap },
+          outline: config.outline ? [...config.outline] : undefined,
+          minTraceToHoleEdgeClearance: config.minTraceToHoleEdgeClearance,
+          minBoardEdgeClearance: config.minBoardEdgeClearance,
+          useTraceWidthAwareClearance: true,
+        })
+        return
+      }
+    }
     if (this.params.refineTraceWidths) {
       const refined = this.params.refineTraceWidths(this.bestRoutes)
       if (refined !== this.bestRoutes) {
