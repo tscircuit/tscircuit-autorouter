@@ -49,6 +49,20 @@ only its owner disposes it. Threaded Bun execution requires Bun 1.4.2+.
   steps. Its runtime integration currently parallelizes only high density.
   Do not mutate/step the same solver concurrently with an active async solve.
 
+## Checking final clearance
+
+Pass `{ failOnClearanceViolation: true }` to the Pipeline9 constructor to check
+the finished copper after power trace expansion and via placement. The check
+uses the board's clearance rules and excludes violations already present on
+the supplied traces. It adds no design-rule pass by default.
+
+If a new violation remains, the solver sets `failed` to true and leaves
+`solved` false. Check `solver.failed` before reading either output. Both
+output methods reject an incomplete result. `solver.error` describes the
+first failure. Each entry in `solver.clearanceViolations` lists the affected
+routed connection names, the checker's message and the center in millimeters
+when available. The check applies to both `solve()` and `solveAsync()`.
+
 ## Packaging and scope
 
 The package build bundles and embeds separate Bun ESM and Node CommonJS worker
