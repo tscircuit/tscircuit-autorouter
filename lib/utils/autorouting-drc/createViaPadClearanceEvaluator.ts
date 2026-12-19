@@ -12,7 +12,10 @@ import {
   compileTraceClearanceObstacle,
   getTraceObstacleClearance,
 } from "./createTraceObstacleClearanceEvaluator"
-import { getDrcReadableElementName } from "./drcReadableNames"
+import {
+  type DrcNameSource,
+  getDrcReadableElementName,
+} from "./drcReadableNames"
 
 type Pad = Extract<
   AnyCircuitElement,
@@ -22,6 +25,7 @@ type IndexedPad = ReturnType<typeof compileTraceClearanceObstacle>
 type ViaPadClearanceEvaluator = (
   circuitJson: AnyCircuitElement[],
   connMap: ConnectivityMap,
+  names?: DrcNameSource,
 ) => Record<string, unknown>[]
 
 /** Reuses original pad geometry while checking candidate via copper clearance. */
@@ -56,7 +60,11 @@ export const createViaPadClearanceEvaluator = (
       return { ...compiled, ...compiled.clearanceBounds }
     }),
   )
-  return (circuitJson, connMap): Record<string, unknown>[] => {
+  return (
+    circuitJson,
+    connMap,
+    names = circuitJson,
+  ): Record<string, unknown>[] => {
     const errors: Record<string, unknown>[] = []
     for (const via of circuitJson) {
       if (via.type !== "pcb_via") continue
@@ -153,7 +161,7 @@ export const createViaPadClearanceEvaluator = (
           type: errorType,
           error_type: errorType,
           [`${errorType}_id`]: `via_pad_clearance_${via.pcb_via_id}_${pad.id}`,
-          message: `Via ${getDrcReadableElementName(circuitJson, via.pcb_via_id)} and pad ${getDrcReadableElementName(circuitJson, pad.id)} are too close (clearance: ${formatMm(gap)}, minimum: ${formatMm(requiredClearance)})`,
+          message: `Via ${getDrcReadableElementName(names, via.pcb_via_id)} and pad ${getDrcReadableElementName(names, pad.id)} are too close (clearance: ${formatMm(gap)}, minimum: ${formatMm(requiredClearance)})`,
           pcb_pad_ids: [via.pcb_via_id, pad.id],
           minimum_clearance: requiredClearance,
           actual_clearance: gap,

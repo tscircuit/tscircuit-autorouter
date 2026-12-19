@@ -93,6 +93,7 @@ export const pipeline9TopologySteps = [
         inputSrj,
         pipeline.colorMap,
         getInitiallyConnectedMapFromSimpleRouteJson(inputSrj),
+        { distinguishLayers: true },
       ]
     },
     onSolved: (pipeline) => {

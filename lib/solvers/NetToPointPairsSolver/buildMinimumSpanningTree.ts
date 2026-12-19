@@ -1,6 +1,6 @@
 import type { PointKey } from "lib/types"
 
-type Point = { x: number; y: number }
+type Point = { x: number; y: number; layer?: string; layers?: string[] }
 
 export class KDNode<T extends Point = Point> {
   point: T
@@ -189,7 +189,10 @@ export class DisjointSet {
   private rank: Map<PointKey, number> = new Map()
   componentCount: number
 
-  constructor(points: Point[]) {
+  constructor(
+    points: Point[],
+    private readonly distinguishLayers = false,
+  ) {
     // Initialize each point as a separate set
     for (const point of points) {
       const key = this.pointToKey(point)
@@ -200,7 +203,13 @@ export class DisjointSet {
   }
 
   private pointToKey(point: Point): PointKey {
-    return `${point.x},${point.y}`
+    if (!this.distinguishLayers) return `${point.x},${point.y}`
+    // Opposite-side pads at the same XY still need a routed connection.
+    // Plated terminals can expose the same layers in different orders.
+    const layers = point.layers
+      ? [...point.layers].sort().join(",")
+      : point.layer
+    return `${point.x},${point.y},${layers ?? ""}`
   }
 
   find(point: Point): PointKey {
@@ -260,6 +269,7 @@ export interface Edge<T extends Point> {
 
 interface BuildMinimumSpanningTreeOptions<T extends Point> {
   extraEdges?: Edge<T>[]
+  distinguishLayers?: boolean
   /** Nonnegative additional edge cost, in the same mm-equivalent units as XY distance. */
   getAdditionalEdgeCost?: (from: T, to: T) => number
 }
@@ -290,10 +300,13 @@ export function buildMinimumSpanningTree<T extends Point>(
       const neighbors = kdTree.findKNearestNeighbors(point, k + 1) // +1 because it includes the point itself
 
       for (const neighbor of neighbors) {
-        // Skip self
-        if (point.x === neighbor.x && point.y === neighbor.y) {
+        if (point === neighbor) continue
+        if (
+          !opts.distinguishLayers &&
+          point.x === neighbor.x &&
+          point.y === neighbor.y
+        )
           continue
-        }
 
         const distance =
           Math.sqrt((point.x - neighbor.x) ** 2 + (point.y - neighbor.y) ** 2) +
@@ -315,7 +328,7 @@ export function buildMinimumSpanningTree<T extends Point>(
     edges.sort((a, b) => a.weight - b.weight)
 
     // Apply Kruskal's algorithm
-    const disjointSet = new DisjointSet(pointsCopy)
+    const disjointSet = new DisjointSet(pointsCopy, opts.distinguishLayers)
     const mstEdges: Edge<T>[] = []
 
     for (const edge of edges) {

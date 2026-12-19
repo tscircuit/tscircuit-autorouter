@@ -3,7 +3,10 @@ import { MIN_VIA_TO_VIA_CLEARANCE } from "lib/utils/drcPresets"
 import type { AnyCircuitElement, PcbVia } from "circuit-json"
 import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
 import RBush from "rbush"
-import { getDrcReadableElementName } from "./drcReadableNames"
+import {
+  type DrcNameSource,
+  getDrcReadableElementName,
+} from "./drcReadableNames"
 
 type IndexedVia = Bounds & {
   order: number
@@ -15,6 +18,7 @@ export const checkViaPairClearance = (
   circuitJson: AnyCircuitElement[],
   connMap: ConnectivityMap,
   options: { viaClearance?: number; clearanceTolerance?: number } = {},
+  names: DrcNameSource = circuitJson,
 ): Record<string, unknown>[] => {
   const board = circuitJson.find((element) => element.type === "pcb_board")
   const viaClearance = Math.max(
@@ -80,7 +84,7 @@ export const checkViaPairClearance = (
         type: "pcb_via_clearance_error",
         error_type: "pcb_via_clearance_error",
         pcb_error_id: `${sameNet ? "same_net" : "different_net"}_vias_close_${pairId}`,
-        message: `Vias ${getDrcReadableElementName(circuitJson, viaA.pcb_via_id)} and ${getDrcReadableElementName(circuitJson, viaB.pcb_via_id)}${sameNet ? "" : " from different nets"} are too close together (gap: ${gap.toFixed(3)}mm)`,
+        message: `Vias ${getDrcReadableElementName(names, viaA.pcb_via_id)} and ${getDrcReadableElementName(names, viaB.pcb_via_id)}${sameNet ? "" : " from different nets"} are too close together (gap: ${gap.toFixed(3)}mm)`,
         pcb_via_ids: [viaA.pcb_via_id, viaB.pcb_via_id],
         minimum_clearance: minimumClearance,
         actual_clearance: gap,

@@ -669,7 +669,12 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       traceWidth: this.traceWidth,
       obstacleMargin: this.obstacleMargin,
       effort: this.effort,
-      nodePfById: this.nodePfById,
+      // Each regular solver copies its input map and only routes one node.
+      // Copying the whole mesh here makes detailed routing quadratic.
+      nodePfById: {
+        [node.capacityMeshNodeId]:
+          this.nodePfById.get(node.capacityMeshNodeId) ?? null,
+      },
       obstacles: this.obstacles,
       boardGeometry: this.boardGeometry,
       layerCount: this.layerCount,
