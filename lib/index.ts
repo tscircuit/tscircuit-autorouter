@@ -23,7 +23,9 @@ export { AutoroutingPipelineSolver8 } from "./autorouter-pipelines/AutoroutingPi
 export {
   AutoroutingPipelineSolver9_PreloadedTraceGraph,
   AutoroutingPipelineSolver9_PreloadedTraceGraph as AutoroutingPipelineSolver,
+  type AutoroutingPipelineSolverOptions,
 } from "./autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/AutoroutingPipelineSolver9_PreloadedTraceGraph"
+export type { Pipeline9ClearanceViolation } from "./autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/getPipeline9ClearanceViolations"
 export {
   AutoroutingPipelineSolver9_Networked,
   type AutoroutingPipelineSolver9NetworkedOptions,

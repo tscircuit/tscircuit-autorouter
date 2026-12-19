@@ -81,6 +81,10 @@ import type { PowerTraceExpansionSolver } from "../AutoroutingPipeline7_MultiGra
 import { convertHdRoutesToSimplifiedPcbTraces } from "lib/utils/convertHdRoutesToSimplifiedPcbTraces"
 import type { Pipeline7PowerTraceExpansionInput } from "../AutoroutingPipeline7_MultiGraph/prepare-pipeline7-power-trace-expansion-input"
 import { definePipeline9Step } from "./definePipeline9Step"
+import {
+  getPipeline9ClearanceViolations,
+  type Pipeline9ClearanceViolation,
+} from "./getPipeline9ClearanceViolations"
 import { getPipeline9PortPointPathingInput } from "./getPipeline9PortPointPathingInput"
 import { visualizePipeline9 } from "./visualizePipeline9"
 import { pipeline9TopologySteps } from "./pipeline9TopologySteps"
@@ -101,6 +105,8 @@ interface CapacityMeshSolverOptions {
   /** Retain low-level high-density search history for visualization. */
   captureSearchDebug?: boolean
   powerTraceExpansion?: PowerTraceExpanderOptions
+  /** Reject the complete result if the final route introduces clearance violations. */
+  failOnClearanceViolation?: boolean
 }
 export type AutoroutingPipelineSolverOptions = CapacityMeshSolverOptions
 
@@ -179,6 +185,8 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   portPointPlanSeed?: PortPointPlanSeed
   /** Re-plans around nodes that detailed routing proved impassable. */
   readonly failedNodeReplans: FailedNodeReplan[] = []
+  /** New clearance failures on the final board when failOnClearanceViolation is set. */
+  clearanceViolations: readonly Pipeline9ClearanceViolation[] = []
   private hasRefinedFixedWireViaSites = false
   capacityNodes: CapacityMeshNode[] | null = null
   capacityEdges: CapacityMeshEdge[] | null = null
@@ -448,10 +456,39 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     return true
   }
 
+  private checkFinalClearance(): void {
+    if (!this.srjWithPointPairs) {
+      throw new Error("Missing point pairs for final clearance check")
+    }
+
+    this.clearanceViolations = getPipeline9ClearanceViolations(
+      this.originalSrj,
+      this.srjWithPointPairs,
+      this.getFinalRoutedTraces(),
+    )
+
+    const first = this.clearanceViolations[0]
+
+    if (!first) return
+
+    const names = first.connectionNames.join(", ")
+    const owner = names ? ` for ${names}` : ""
+    const at = first.center
+      ? ` at (${first.center.x.toFixed(4)}, ${first.center.y.toFixed(4)})`
+      : ""
+
+    this.error = `Pipeline9 clearance failure${owner}${at}: ${first.message}`
+    this.failed = true
+  }
+
   _step() {
     const pipelineStepDef = this.pipelineDef[this.currentPipelineStepIndex]
+
     if (!pipelineStepDef) {
-      this.solved = true
+      if (this.opts.failOnClearanceViolation) this.checkFinalClearance()
+
+      this.solved = !this.failed
+
       return
     }
 
@@ -682,6 +719,11 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     if (!this.solved) {
       throw new Error("Cannot get output before solving is complete")
     }
+
+    return this.getFinalRoutedTraces()
+  }
+
+  private getFinalRoutedTraces(): SimplifiedPcbTraces {
     if (!this.powerTraceExpansionSolver) {
       throw new Error(
         "Pipeline9 invariant violated: solved pipeline is missing the unconditional power-trace expansion solver",
