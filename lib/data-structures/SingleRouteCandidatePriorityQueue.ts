@@ -99,6 +99,7 @@ export class SingleRouteCandidatePriorityQueue<T extends Node = Node> {
    * Returns the top N candidates sorted by f value (lowest first)
    */
   getTopN(n: number): T[] {
-    return [...this.heap].sort((a, b) => a.f - b.f).slice(0, n)
+    if (!Number.isFinite(n) || n <= 0) return []
+    return [...this.heap].sort((a, b) => a.f - b.f).slice(0, Math.floor(n))
   }
 }

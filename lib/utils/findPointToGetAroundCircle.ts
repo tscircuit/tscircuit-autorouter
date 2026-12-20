@@ -42,6 +42,16 @@ export function findPointToGetAroundCircle(
   // Compute point E using a robust approach
   let E: Point
 
+  const getFallbackOutwardDirection = (): Point => {
+    const dx = C.x - A.x
+    const dy = C.y - A.y
+    const len = Math.hypot(dx, dy)
+    if (len > 1e-8) {
+      return { x: -dy / len, y: dx / len }
+    }
+    return { x: 0, y: 1 }
+  }
+
   if (!BIsValid || !DIsValid) {
     // Fallback: Use the midpoint between A and C but ensure it's outside the circle
     const midAC = {
@@ -51,11 +61,14 @@ export function findPointToGetAroundCircle(
 
     const distFromCenter = distance(midAC, Q.center)
     if (distFromCenter < Q.radius * 1.1) {
-      // Too close to circle, move away from center
-      const dirFromCenter = {
-        x: (midAC.x - Q.center.x) / distFromCenter,
-        y: (midAC.y - Q.center.y) / distFromCenter,
-      }
+      // Too close to circle (or right on center), move away from center
+      const dirFromCenter =
+        distFromCenter > 1e-8
+          ? {
+              x: (midAC.x - Q.center.x) / distFromCenter,
+              y: (midAC.y - Q.center.y) / distFromCenter,
+            }
+          : getFallbackOutwardDirection()
 
       E = {
         x: Q.center.x + dirFromCenter.x * Q.radius * 1.2,
@@ -98,11 +111,14 @@ export function findPointToGetAroundCircle(
     // Final safety check: make sure E is outside the circle
     const distEToCenter = distance(E, Q.center)
     if (distEToCenter < Q.radius * 1.05) {
-      // E is too close to the circle, adjust it
-      const dirFromCenter = {
-        x: (E.x - Q.center.x) / distEToCenter,
-        y: (E.y - Q.center.y) / distEToCenter,
-      }
+      // E is too close to the circle (or right on center when A and C are opposite)
+      const dirFromCenter =
+        distEToCenter > 1e-8
+          ? {
+              x: (E.x - Q.center.x) / distEToCenter,
+              y: (E.y - Q.center.y) / distEToCenter,
+            }
+          : getFallbackOutwardDirection()
 
       E = {
         x: Q.center.x + dirFromCenter.x * Q.radius * 1.2,

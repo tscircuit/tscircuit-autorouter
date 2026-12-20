@@ -3,7 +3,7 @@
  * It tracks a collection of disjoint sets and can efficiently merge them.
  */
 export class DSU {
-  private parent: Record<string, string> = {}
+  private parent: Record<string, string> = Object.create(null)
 
   /**
    * Creates a new DSU instance.
@@ -17,13 +17,27 @@ export class DSU {
 
   /**
    * Finds the representative of the set containing the given ID.
-   * Uses path compression.
+   * Uses iterative path compression and auto-registers unknown IDs.
    */
   find(id: string): string {
-    if (this.parent[id] === id) {
+    if (!(id in this.parent)) {
+      this.parent[id] = id
       return id
     }
-    return (this.parent[id] = this.find(this.parent[id]))
+
+    let root = id
+    while (this.parent[root] !== root) {
+      root = this.parent[root]
+    }
+
+    let current = id
+    while (this.parent[current] !== root) {
+      const next = this.parent[current]
+      this.parent[current] = root
+      current = next
+    }
+
+    return root
   }
 
   /**

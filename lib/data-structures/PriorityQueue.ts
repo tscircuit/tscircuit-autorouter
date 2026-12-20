@@ -15,9 +15,14 @@ export class PriorityQueue<T extends Node = Node> {
    * @param maxSize The maximum number of elements the queue can hold. Defaults to 10,000.
    */
   constructor(nodes: T[] = [], maxSize = 10_000) {
-    this.maxSize = maxSize
+    this.maxSize =
+      maxSize === Number.POSITIVE_INFINITY
+        ? Number.POSITIVE_INFINITY
+        : Number.isFinite(maxSize)
+          ? Math.max(0, Math.floor(maxSize))
+          : 10_000
     // More efficient heap construction (Heapify) - O(n)
-    if (nodes.length > 0) {
+    if (nodes.length > 0 && this.maxSize > 0) {
       // Ensure initial nodes don't exceed maxSize immediately
       this.heap = [...nodes].sort((a, b) => a.f - b.f).slice(0, this.maxSize)
       // Build the heap property starting from the last non-leaf node

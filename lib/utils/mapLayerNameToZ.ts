@@ -1,7 +1,9 @@
 export const mapLayerNameToZ = (layerName: string, layerCount: number) => {
   if (layerName === "top") return 0
   if (layerName === "bottom") return layerCount - 1
-  return parseInt(layerName.slice(5))
+  const match = /^inner(\d+)$/.exec(layerName)
+  if (!match) return Number.NaN
+  return Number.parseInt(match[1], 10)
 }
 
 export function getUniqueValidZLayers(
