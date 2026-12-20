@@ -78,18 +78,23 @@ const PRESHUFFLED_CASES = {
 }
 
 export function cloneAndShuffleArray<T>(arr: T[], seed: number): T[] {
-  if (seed === 0) return arr
-  if (arr.length === 0) return arr
+  if (seed === 0 || arr.length === 0) return arr.slice()
+
+  const normalizedSeed = Number.isFinite(seed) ? Math.trunc(seed) : 0
 
   if (arr.length <= 4) {
     const preshuffledOptions =
       PRESHUFFLED_CASES[arr.length as keyof typeof PRESHUFFLED_CASES]
-    const preshuffledCase = preshuffledOptions[seed % preshuffledOptions.length]
+    const index =
+      ((normalizedSeed % preshuffledOptions.length) +
+        preshuffledOptions.length) %
+      preshuffledOptions.length
+    const preshuffledCase = preshuffledOptions[index]!
 
     return preshuffledCase.map((orderIndex) => arr[orderIndex])
   }
 
-  const random = seededRandom(seed)
+  const random = seededRandom(normalizedSeed)
   // if (arr.length === 2) {
   //   console.log(random(), seed)
   //   if (random() > 0.5) return arr.slice()

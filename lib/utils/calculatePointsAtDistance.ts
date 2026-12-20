@@ -23,8 +23,10 @@ export function calculatePerpendicularPointsAtDistance(
   )
 
   // Calculate the unit vector components in the perpendicular direction
-  const perpUnitX = -(centerPoint.y - externalPoint.y) / abMagnitude
-  const perpUnitY = (centerPoint.x - externalPoint.x) / abMagnitude
+  const perpUnitX =
+    abMagnitude > 0 ? -(centerPoint.y - externalPoint.y) / abMagnitude : 0
+  const perpUnitY =
+    abMagnitude > 0 ? (centerPoint.x - externalPoint.x) / abMagnitude : 1
 
   // Calculate the half-distance to use for point calculations
   const halfK = k / 2

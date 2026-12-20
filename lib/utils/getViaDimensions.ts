@@ -27,7 +27,7 @@ export const getViaDimensions = (srj: ViaDimensionInput) => {
     srj.minViaDiameter,
   )
   const padDiameter = Math.max(
-    requestedPadDiameter ?? srj.minViaDiameter ?? 0.3,
+    requestedPadDiameter ?? 0.3,
     requestedHoleDiameter ?? 0,
   )
 

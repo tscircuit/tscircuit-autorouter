@@ -41,9 +41,15 @@ export const classifyPointInBounds = ({
     bounds.maxX,
     bounds.minY,
     bounds.maxY,
+    epsilon,
   ]
 
-  if (!finiteValues.every((value) => isFiniteNumber({ value }))) {
+  if (
+    !finiteValues.every((value) => isFiniteNumber({ value })) ||
+    epsilon < 0 ||
+    bounds.minX > bounds.maxX ||
+    bounds.minY > bounds.maxY
+  ) {
     return "outside"
   }
 

@@ -18,6 +18,20 @@ export function getSegmentCapsuleInterval({
   capsuleEnd: Point
   radius: number
 }): [number, number] | undefined {
+  if (
+    !Number.isFinite(radius) ||
+    radius <= 0 ||
+    !Number.isFinite(start.x) ||
+    !Number.isFinite(start.y) ||
+    !Number.isFinite(end.x) ||
+    !Number.isFinite(end.y) ||
+    !Number.isFinite(capsuleStart.x) ||
+    !Number.isFinite(capsuleStart.y) ||
+    !Number.isFinite(capsuleEnd.x) ||
+    !Number.isFinite(capsuleEnd.y)
+  ) {
+    return undefined
+  }
   const dx = end.x - start.x
   const dy = end.y - start.y
   const ux = capsuleEnd.x - capsuleStart.x
