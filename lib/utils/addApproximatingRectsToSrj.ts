@@ -453,6 +453,7 @@ export const addApproximatingRectsToSrj = (
         converted.height.toFixed(6),
         converted.layers.join(","),
         converted.isNonPlatedHole ? "hole" : "",
+        converted.isViaKeepout ? "via_keepout" : "",
       ].join(":")
       const existingObstacle = obstaclesByRect.get(key)
 

@@ -35,6 +35,7 @@ import type {
   CapacityMeshEdge,
   CapacityMeshNode,
   CapacityMeshNodeId,
+  Obstacle,
   SimpleRouteJson,
   SimplifiedPcbTraces,
 } from "lib/types"
@@ -174,6 +175,8 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   private readonly excludedGaps = new ClearanceGapIndex()
   /** Single-layer nodes that immutable copper closes to every other net. */
   nodeIdsBlockedByFixedCopper: ReadonlySet<CapacityMeshNodeId> = new Set()
+  /** Preprocessed via-only keepout obstacles (allow traces, block vias). */
+  viaKeepoutObstacles: Obstacle[] = []
   private singleViaNodePassCount = 0
   /** The last plan, which seeds the next one. */
   portPointPlanSeed?: PortPointPlanSeed
@@ -219,8 +222,20 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
         { traceColorMode: pipeline.visualizationTraceColorMode },
       ],
       onSolved: (pipeline) => {
+        const preprocessedSrj =
+          pipeline.preprocessSimpleRouteJsonSolver!.getOutputSimpleRouteJson()
+        pipeline.viaKeepoutObstacles = preprocessedSrj.obstacles.filter(
+          (obstacle) => obstacle.isViaKeepout,
+        )
         pipeline.setSimpleRouteJson(
-          pipeline.preprocessSimpleRouteJsonSolver!.getOutputSimpleRouteJson(),
+          pipeline.viaKeepoutObstacles.length > 0
+            ? {
+                ...preprocessedSrj,
+                obstacles: preprocessedSrj.obstacles.filter(
+                  (obstacle) => !obstacle.isViaKeepout,
+                ),
+              }
+            : preprocessedSrj,
         )
       },
     }),

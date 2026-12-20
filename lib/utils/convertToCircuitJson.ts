@@ -798,6 +798,38 @@ export function createPcbPadElements(
     const connectedTo = obstacle.connectedTo
     const circuitJsonMetadata = getCircuitJsonMetadata(obstacle)
     if (obstacle.isCopperPour) continue
+    if (obstacle.isViaKeepout) {
+      const keepoutLayers = obstacle.layers.filter(isLayerName)
+      if (keepoutLayers.length > 0) {
+        if (obstacle.shape === "circle") {
+          pads.push({
+            type: "pcb_keepout",
+            pcb_keepout_id:
+              obstacle.obstacleId ?? `pcb_keepout_${obstacleIndex}`,
+            shape: "circle",
+            center: obstacle.center,
+            radius: obstacle.width / 2,
+            layers: keepoutLayers,
+            allow_traces: true,
+            allow_placements: true,
+          })
+        } else {
+          pads.push({
+            type: "pcb_keepout",
+            pcb_keepout_id:
+              obstacle.obstacleId ?? `pcb_keepout_${obstacleIndex}`,
+            shape: "rect",
+            center: obstacle.center,
+            width: obstacle.width,
+            height: obstacle.height,
+            layers: keepoutLayers,
+            allow_traces: true,
+            allow_placements: true,
+          })
+        }
+      }
+      continue
+    }
     // A fixed via centered on a terminal is its existing plated connection,
     // including when its surface layer was absorbed into the SMT-pad obstacle.
     // Keep that bridge in continuity checks instead of requiring a new via.
