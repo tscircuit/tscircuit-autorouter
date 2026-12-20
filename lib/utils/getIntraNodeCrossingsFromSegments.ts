@@ -27,7 +27,7 @@ export const getIntraNodeCrossingsFromSegments = (
 
   let numEntryExitLayerChanges = 0
 
-  const portPoints = segments.flatMap((seg) => seg.assignedPoints!)
+  const portPoints = segments.flatMap((seg) => seg.assignedPoints ?? [])
 
   for (const { connectionName: aConnName, point: A } of portPoints) {
     if (pointPairs.some((p) => p.connectionName === aConnName)) {

@@ -21,19 +21,19 @@ function perimeterT(
 
   // Top edge
   if (Math.abs(p.y - ymax) < eps) {
-    return p.x - xmin
+    return Math.max(0, Math.min(W, p.x - xmin))
   }
   // Right edge
   if (Math.abs(p.x - xmax) < eps) {
-    return W + (ymax - p.y)
+    return W + Math.max(0, Math.min(H, ymax - p.y))
   }
   // Bottom edge
   if (Math.abs(p.y - ymin) < eps) {
-    return W + H + (xmax - p.x)
+    return W + H + Math.max(0, Math.min(W, xmax - p.x))
   }
   // Left edge
   if (Math.abs(p.x - xmin) < eps) {
-    return 2 * W + H + (p.y - ymin)
+    return 2 * W + H + Math.max(0, Math.min(H, p.y - ymin))
   }
 
   // Point is not exactly on boundary - find closest edge
@@ -58,10 +58,18 @@ function perimeterT(
 }
 
 /**
- * Check if two perimeter coordinates are coincident (within epsilon)
+ * Check if two perimeter coordinates are coincident (within epsilon) on a loop
+ * of length `perimeter`.
  */
-function areCoincident(t1: number, t2: number, eps: number = 1e-6): boolean {
-  return Math.abs(t1 - t2) < eps
+function areCoincident(
+  t1: number,
+  t2: number,
+  perimeter: number,
+  eps: number = 1e-6,
+): boolean {
+  const diff = Math.abs(t1 - t2)
+  if (diff < eps) return true
+  return perimeter > 0 && Math.abs(perimeter - diff) < eps
 }
 
 /**
@@ -72,7 +80,10 @@ function areCoincident(t1: number, t2: number, eps: number = 1e-6): boolean {
  *
  * Uses O(n^2) algorithm to correctly handle coincident endpoints.
  */
-function countChordCrossings(chords: Array<[number, number]>): number {
+function countChordCrossings(
+  chords: Array<[number, number]>,
+  perimeter: number,
+): number {
   if (chords.length < 2) return 0
 
   // Normalize each chord so first endpoint is smaller
@@ -90,10 +101,10 @@ function countChordCrossings(chords: Array<[number, number]>): number {
 
       // Skip if chords share a coincident endpoint
       if (
-        areCoincident(a, c) ||
-        areCoincident(a, d) ||
-        areCoincident(b, c) ||
-        areCoincident(b, d)
+        areCoincident(a, c, perimeter) ||
+        areCoincident(a, d, perimeter) ||
+        areCoincident(b, c, perimeter) ||
+        areCoincident(b, d, perimeter)
       ) {
         continue
       }
@@ -167,15 +178,20 @@ export const getIntraNodeCrossingsUsingCircle = (node: NodeWithPortPoints) => {
     }
   }
 
+  const perimeter = 2 * (node.width + node.height)
+
   // Count same-layer crossings (per layer, then sum)
   let numSameLayerCrossings = 0
   for (const [z, chords] of sameLayerPairsByZ) {
-    numSameLayerCrossings += countChordCrossings(chords)
+    numSameLayerCrossings += countChordCrossings(chords, perimeter)
   }
 
   // Count transition pair crossings
   // Transition pairs can cross each other regardless of layer
-  const numTransitionPairCrossings = countChordCrossings(transitionPairs)
+  const numTransitionPairCrossings = countChordCrossings(
+    transitionPairs,
+    perimeter,
+  )
 
   return {
     numSameLayerCrossings,
