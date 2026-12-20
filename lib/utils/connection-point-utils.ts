@@ -8,13 +8,19 @@ import type {
 export function isMultiLayerConnectionPoint(
   point: ConnectionPoint,
 ): point is MultiLayerConnectionPoint {
-  return !("layer" in point) && Array.isArray(point.layers)
+  return (
+    (point as { layer?: unknown }).layer === undefined &&
+    Array.isArray(point.layers)
+  )
 }
 
 export function isSingleLayerConnectionPoint(
   point: ConnectionPoint,
 ): point is SingleLayerConnectionPoint {
-  return !("layers" in point) && typeof point.layer === "string"
+  return (
+    (point as { layers?: unknown }).layers === undefined &&
+    typeof point.layer === "string"
+  )
 }
 
 /**

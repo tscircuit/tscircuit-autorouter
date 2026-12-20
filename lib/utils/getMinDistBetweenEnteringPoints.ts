@@ -24,7 +24,8 @@ export const getMinDistBetweenEnteringPoints = (node: NodeWithPortPoints) => {
       }
 
       // Calculate Euclidean distance between points
-      const dist = Math.sqrt((p1.x - p2.x) ** 2 + (p1.y - p2.y) ** 2)
+      const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y)
+      if (!Number.isFinite(dist)) continue
 
       minDist = Math.min(minDist, dist)
     }

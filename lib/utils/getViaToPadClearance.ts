@@ -6,10 +6,18 @@ export const getViaToPadClearance = (
     SimpleRouteJson,
     "minViaEdgeToPadEdgeClearance" | "minPadEdgeToPadEdgeClearance"
   >,
-): number | undefined =>
-  srj.minViaEdgeToPadEdgeClearance === undefined
-    ? srj.minPadEdgeToPadEdgeClearance
-    : Math.max(
-        srj.minViaEdgeToPadEdgeClearance,
-        srj.minPadEdgeToPadEdgeClearance ?? 0,
-      )
+): number | undefined => {
+  const viaClearance =
+    typeof srj.minViaEdgeToPadEdgeClearance === "number" &&
+    Number.isFinite(srj.minViaEdgeToPadEdgeClearance)
+      ? srj.minViaEdgeToPadEdgeClearance
+      : undefined
+  const padClearance =
+    typeof srj.minPadEdgeToPadEdgeClearance === "number" &&
+    Number.isFinite(srj.minPadEdgeToPadEdgeClearance)
+      ? srj.minPadEdgeToPadEdgeClearance
+      : undefined
+
+  if (viaClearance === undefined) return padClearance
+  return Math.max(viaClearance, padClearance ?? 0)
+}
