@@ -27,8 +27,9 @@ export const limitVisualizations = (
     return (index * 37717) % 1000 > skipFactor * 1000
   }
 
-  // Create new graphics object with reduced items
+  // Create new graphics object with reduced items while preserving metadata
   const reduced: GraphicsObject = {
+    ...graphicsObject,
     points: graphicsObject.points
       ? graphicsObject.points.filter(filterBySkipFactor)
       : [],

@@ -14,6 +14,11 @@ export function getPointKey(connectionPoint: ConnectionPoint): PointKey {
     .sort()
     .join("-")
 
+  const formatCoord = (value: number) => {
+    const formatted = value.toFixed(4)
+    return formatted === "-0.0000" ? "0.0000" : formatted
+  }
+
   // Using toFixed(4) for precision in coordinate-based keys
-  return `${connectionPoint.x.toFixed(4)},${connectionPoint.y.toFixed(4)},${layerKey}`
+  return `${formatCoord(connectionPoint.x)},${formatCoord(connectionPoint.y)},${layerKey}`
 }
