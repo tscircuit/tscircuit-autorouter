@@ -34,6 +34,7 @@ export class TraceSimplificationStageSolver extends BaseSolver {
       enableCrossingViaReduction:
         preparedInput.options.enableCrossingViaReduction ?? true,
       preserveRouteEndpoints: true,
+      enablePathJoinChamfering: true,
       useTraceWidthAwareClearance: true,
       enableVertexShortcuts:
         preparedInput.options.enableVertexShortcuts ?? true,

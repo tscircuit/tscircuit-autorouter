@@ -91,7 +91,11 @@ test("simplifies traces from the RP2040 motor controller board", async () => {
     .filter((point) => point.route_type === "via").length
   expect(outputPointCount).toBeLessThan(baselinePointCount - 150)
   expect(outputViaCount).toBeLessThanOrEqual(baselineViaCount)
-  expect(getTraceLength(output)).toBeLessThan(getTraceLength(baseline) - 4)
+  const outputLength = getTraceLength(output)
+  expect(outputLength).toBeLessThan(getTraceLength(baseline))
+  // The optimized feeba774 pin routed this fixture in 1494.884 mm.
+  // Chamfering shortens the no-vertex baseline too, so guard the shipped length.
+  expect(outputLength).toBeLessThan(1494.89)
   expect(output.traces!.map((trace) => trace.pcb_trace_id)).toEqual(
     input.traces!.map((trace) => trace.pcb_trace_id),
   )
