@@ -8,6 +8,8 @@ import {
   getBgaEscapeHdRoutes,
   type CompletedBoardPlan,
 } from "./getBgaEscapeHdRoutes"
+import { PIPELINE9_MAX_ITERATIONS_PER_EFFORT } from "./pipeline9IterationBudget"
+import { planPreloadedBranches } from "./planPreloadedBranches"
 import Flatbush from "flatbush"
 import { BaseSolver } from "lib/solvers/BaseSolver"
 import type {
@@ -43,6 +45,7 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
   private readonly srj: SimpleRouteJson
   override activeSubSolver: BgaEscapeRoutingSolver | null = null
   private readonly bgaEscapeBoard?: BgaEscapeBoard
+  private branches?: ReturnType<typeof planPreloadedBranches>
   completedBoardPlan?: CompletedBoardPlan
 
   constructor({
@@ -65,6 +68,9 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
       this.activeSubSolver = new BgaEscapeRoutingSolver(routingInput)
       // Keep the board router's existing budget, then load the fixed graph.
       this.MAX_ITERATIONS = this.activeSubSolver.MAX_ITERATIONS + 1
+    } else if (bgaEscapeBoard) {
+      this.branches = planPreloadedBranches(bgaEscapeBoard.inputSrj)
+      if (this.branches) this.MAX_ITERATIONS = PIPELINE9_MAX_ITERATIONS_PER_EFFORT
     }
     this.primitives = getPreloadedTracePrimitives(srj)
     this.boundaryIndex =
@@ -92,6 +98,17 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
     if (this.activeSubSolver) {
       this.stepBoardRouting()
       if (this.activeSubSolver || this.failed) return
+    }
+    if (this.branches) {
+      const step = this.branches.next()
+      if (!step.done) return
+      this.branches = undefined
+      if (!step.value) {
+        this.failed = true
+        this.error = "Could not complete all branches around fixed copper with board clearance"
+        return
+      }
+      this.completedBoardPlan = step.value
     }
     const inputPortCount = this.sharedEdgeSegments.reduce(
       (count, segment) => count + segment.portPoints.length,

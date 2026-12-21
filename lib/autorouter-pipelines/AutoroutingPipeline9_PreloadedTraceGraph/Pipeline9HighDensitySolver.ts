@@ -1218,7 +1218,8 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     if (plan) {
       this.routes.splice(0, this.routes.length, ...plan.routes)
       this.unsolvedNodePortPoints.length = 0
-      this.stats.bgaEscapeRoutedPointPairs = plan.routes.length
+      if (plan.branchPairs) this.stats.routedBranches = plan.routes.length
+      else this.stats.bgaEscapeRoutedPointPairs = plan.routes.length
       this.solved = true
       return
     }
