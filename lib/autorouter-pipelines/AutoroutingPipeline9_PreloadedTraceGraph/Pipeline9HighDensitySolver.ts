@@ -1,17 +1,12 @@
-import type { CompletedBoardPlan } from "./getBgaEscapeHdRoutes"
-import { getPipeline9DirectNodeRoutes } from "./getPipeline9DirectNodeRoutes"
-import { doesObstacleOverlapPipeline9Bounds } from "./doesObstacleOverlapPipeline9Bounds"
-import { doesPipeline9RouteJoinItsPorts } from "./doesPipeline9RouteJoinItsPorts"
-import type { SolverRuntimeExecutor } from "@tscircuit/solver-utils"
-import { Pipeline9HighDensityBatchSolver } from "./Pipeline9HighDensityBatchSolver"
 import {
-  defaultB01Params,
-  HighDensitySolverB01,
+  type NodeWithPortPoints as B01NodeWithPortPoints,
   type HighDensityObstacle,
   type HighDensityRectObstacle,
   type HighDensityRouteObstacle,
-  type NodeWithPortPoints as B01NodeWithPortPoints,
+  HighDensitySolverB01,
+  defaultB01Params,
 } from "@tscircuit/high-density-b01"
+import type { SolverRuntimeExecutor } from "@tscircuit/solver-utils"
 import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
 import type { GraphicsObject } from "graphics-debug"
 import type { CapacityMeshNodeId } from "lib/types/capacity-mesh-types"
@@ -26,19 +21,24 @@ import type { Obstacle, SimpleRouteJson } from "lib/types/srj-types"
 import { mapLayerNameToZ } from "lib/utils/mapLayerNameToZ"
 import { BaseSolver } from "../../solvers/BaseSolver"
 import { HighDensitySolver } from "../../solvers/HighDensitySolver/HighDensitySolver"
+import { Pipeline9HighDensityBatchSolver } from "./Pipeline9HighDensityBatchSolver"
+import { Pipeline9RegionalFallbackSolver } from "./Pipeline9RegionalFallbackSolver"
+import { Pipeline9RegularNodeSolver } from "./Pipeline9RegularNodeSolver"
 import type { PreloadedHighDensityRoute } from "./convertPreloadedTraceToHdRoutes"
+import { doesObstacleOverlapPipeline9Bounds } from "./doesObstacleOverlapPipeline9Bounds"
+import { doesPipeline9RouteJoinItsPorts } from "./doesPipeline9RouteJoinItsPorts"
+import type { CompletedBoardPlan } from "./getBgaEscapeHdRoutes"
+import { getPipeline9DirectNodeRoutes } from "./getPipeline9DirectNodeRoutes"
 import {
   arePipeline9RoutesOnSameNet,
   doPipeline9RoutesHaveCopperConflict,
   getPipeline9RouteCopperGeometry,
 } from "./pipeline9FixedRouteCopper"
 import {
-  createRegionalFallbackProblem,
   type FixedRouteSection,
+  createRegionalFallbackProblem,
   spliceFixedRouteSectionWithMutationMask,
 } from "./pipeline9RegionalFallback"
-import { Pipeline9RegionalFallbackSolver } from "./Pipeline9RegionalFallbackSolver"
-import { Pipeline9RegularNodeSolver } from "./Pipeline9RegularNodeSolver"
 import {
   addTerminalPcbPortIds,
   preparePreloadedTerminalRoutes,
@@ -82,6 +82,73 @@ type NodeBounds = {
   maxX: number
   minY: number
   maxY: number
+}
+
+const SPATIAL_INDEX_CELL_SIZE_MM = 4
+
+const getCellCoordinate = (value: number): number =>
+  Math.floor(value / SPATIAL_INDEX_CELL_SIZE_MM)
+
+const getCellKey = (cellX: number, cellY: number): string => `${cellX},${cellY}`
+
+const getBoundsCellKeys = (bounds: NodeBounds): string[] => {
+  const minCellX = getCellCoordinate(bounds.minX)
+  const maxCellX = getCellCoordinate(bounds.maxX)
+  const minCellY = getCellCoordinate(bounds.minY)
+  const maxCellY = getCellCoordinate(bounds.maxY)
+  const keys: string[] = []
+  for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
+    for (let cellY = minCellY; cellY <= maxCellY; cellY++) {
+      keys.push(getCellKey(cellX, cellY))
+    }
+  }
+  return keys
+}
+
+const getFixedRouteCopperBounds = (
+  route: PreloadedHighDensityRoute,
+): NodeBounds | null => {
+  if (route.route.length === 0) return null
+  const radius = Math.max(route.traceThickness, route.viaDiameter) / 2
+  let minX = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let minY = Number.POSITIVE_INFINITY
+  let maxY = Number.NEGATIVE_INFINITY
+  for (const point of route.route) {
+    minX = Math.min(minX, point.x - radius)
+    maxX = Math.max(maxX, point.x + radius)
+    minY = Math.min(minY, point.y - radius)
+    maxY = Math.max(maxY, point.y + radius)
+  }
+  for (const via of route.vias) {
+    minX = Math.min(minX, via.x - radius)
+    maxX = Math.max(maxX, via.x + radius)
+    minY = Math.min(minY, via.y - radius)
+    maxY = Math.max(maxY, via.y + radius)
+  }
+  return { minX, maxX, minY, maxY }
+}
+
+const getObstacleEnvelopeBounds = (obstacle: Obstacle): NodeBounds => {
+  const rotationRadians = ((obstacle.ccwRotationDegrees ?? 0) * Math.PI) / 180
+  const cos = Math.abs(Math.cos(rotationRadians))
+  const sin = Math.abs(Math.sin(rotationRadians))
+  const rawHalfWidth = obstacle.width / 2
+  const rawHalfHeight = obstacle.height / 2
+  const halfWidth = Math.max(
+    rawHalfWidth,
+    rawHalfWidth * cos + rawHalfHeight * sin,
+  )
+  const halfHeight = Math.max(
+    rawHalfHeight,
+    rawHalfWidth * sin + rawHalfHeight * cos,
+  )
+  return {
+    minX: obstacle.center.x - halfWidth,
+    maxX: obstacle.center.x + halfWidth,
+    minY: obstacle.center.y - halfHeight,
+    maxY: obstacle.center.y + halfHeight,
+  }
 }
 
 const getNodeBounds = (
@@ -405,6 +472,11 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
   failedNode?: NodeWithPortPoints
 
   private asyncRunning = false
+  private readonly hasFixedFlaggedRoute: boolean
+  private readonly fixedRouteIndexByConnectionName = new Map<string, number>()
+  private readonly fixedRouteCellIndexes = new Map<string, Set<number>>()
+  private readonly fixedRouteCellKeysByIndex = new Map<number, string[]>()
+  private readonly obstacleCellIndexes = new Map<string, number[]>()
 
   constructor(private readonly params: Pipeline9HighDensitySolverParams) {
     super()
@@ -413,6 +485,7 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     this.hasImmutableCopper = this.fixedHdRoutes.some(
       (route) => route.isFixed === true,
     )
+    this.hasFixedFlaggedRoute = this.hasImmutableCopper
     this.colorMap = params.colorMap ?? {}
     this.obstacles = params.obstacles
     this.boardGeometry = params.boardGeometry
@@ -432,6 +505,22 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     this.enableRegionalFallback = params.enableRegionalFallback ?? true
     this.maxB01Rips = params.maxB01Rips
     this.unsolvedNodePortPoints = [...params.nodePortPoints]
+    for (const [routeIndex, route] of this.fixedHdRoutes.entries()) {
+      this.fixedRouteIndexByConnectionName.set(route.connectionName, routeIndex)
+      this.indexFixedRouteAt(routeIndex, route)
+    }
+    for (const [obstacleIndex, obstacle] of this.obstacles.entries()) {
+      for (const cellKey of getBoundsCellKeys(
+        getObstacleEnvelopeBounds(obstacle),
+      )) {
+        const bucket = this.obstacleCellIndexes.get(cellKey)
+        if (bucket) {
+          bucket.push(obstacleIndex)
+        } else {
+          this.obstacleCellIndexes.set(cellKey, [obstacleIndex])
+        }
+      }
+    }
     this.MAX_ITERATIONS = 100e6 * this.effort
     this.stats = {
       nodeCount: params.nodePortPoints.length,
@@ -475,7 +564,19 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
         return
       }
       if (this.fixedHdRoutes.length > 0) {
-        this.solveUntilIteration(stopAtIteration)
+        this.asyncRunning = true
+        let lastYield = performance.now()
+        while (
+          !this.solved &&
+          !this.failed &&
+          this.iterations < stopAtIteration
+        ) {
+          this.step()
+          if (performance.now() - lastYield >= 16) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 0))
+            lastYield = performance.now()
+          }
+        }
         return
       }
       while (
@@ -624,6 +725,99 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
 
   get completedBoardRoutes(): HighDensityIntraNodeRoute[] | undefined {
     if (this.solved && this.params.completedBoardPlan) return this.routes
+    return undefined
+  }
+
+  private indexFixedRouteAt(
+    routeIndex: number,
+    route: PreloadedHighDensityRoute | null,
+  ): void {
+    const previousKeys = this.fixedRouteCellKeysByIndex.get(routeIndex)
+    if (previousKeys) {
+      for (const cellKey of previousKeys) {
+        const bucket = this.fixedRouteCellIndexes.get(cellKey)
+        if (!bucket) continue
+        bucket.delete(routeIndex)
+        if (bucket.size === 0) this.fixedRouteCellIndexes.delete(cellKey)
+      }
+      this.fixedRouteCellKeysByIndex.delete(routeIndex)
+    }
+    if (!route) return
+    const bounds = getFixedRouteCopperBounds(route)
+    if (!bounds) return
+    const keys = getBoundsCellKeys(bounds)
+    this.fixedRouteCellKeysByIndex.set(routeIndex, keys)
+    for (const cellKey of keys) {
+      let bucket = this.fixedRouteCellIndexes.get(cellKey)
+      if (!bucket) {
+        bucket = new Set<number>()
+        this.fixedRouteCellIndexes.set(cellKey, bucket)
+      }
+      bucket.add(routeIndex)
+    }
+  }
+
+  private reindexFixedRouteByConnectionName(connectionName: string): void {
+    const routeIndex = this.fixedRouteIndexByConnectionName.get(connectionName)
+    if (routeIndex === undefined) return
+    if (this.removedFixedRouteConnectionNames.has(connectionName)) {
+      this.indexFixedRouteAt(routeIndex, null)
+      return
+    }
+    const currentRoute =
+      this.fixedRouteReplacements.get(connectionName) ??
+      this.fixedHdRoutes[routeIndex]!
+    this.indexFixedRouteAt(routeIndex, currentRoute)
+  }
+
+  private getCandidateFixedHdRoutes(
+    bounds: NodeBounds,
+    extraConnectionNames?: ReadonlySet<string>,
+  ): PreloadedHighDensityRoute[] {
+    if (this.fixedHdRoutes.length === 0) return []
+    const candidateIndexes = new Set<number>()
+    for (const cellKey of getBoundsCellKeys(bounds)) {
+      const bucket = this.fixedRouteCellIndexes.get(cellKey)
+      if (!bucket) continue
+      for (const routeIndex of bucket) {
+        candidateIndexes.add(routeIndex)
+      }
+    }
+    if (extraConnectionNames) {
+      for (const connectionName of extraConnectionNames) {
+        const routeIndex =
+          this.fixedRouteIndexByConnectionName.get(connectionName)
+        if (routeIndex !== undefined) candidateIndexes.add(routeIndex)
+      }
+    }
+    if (candidateIndexes.size === 0) return []
+    return [...candidateIndexes]
+      .sort((left, right) => left - right)
+      .flatMap((routeIndex) => {
+        const baseRoute = this.fixedHdRoutes[routeIndex]!
+        if (this.removedFixedRouteConnectionNames.has(baseRoute.connectionName))
+          return []
+        return [
+          this.fixedRouteReplacements.get(baseRoute.connectionName) ??
+            baseRoute,
+        ]
+      })
+  }
+
+  private getCandidateBoardObstacles(bounds: NodeBounds): Obstacle[] {
+    if (this.obstacles.length === 0) return []
+    const candidateIndexes = new Set<number>()
+    for (const cellKey of getBoundsCellKeys(bounds)) {
+      const bucket = this.obstacleCellIndexes.get(cellKey)
+      if (!bucket) continue
+      for (const obstacleIndex of bucket) {
+        candidateIndexes.add(obstacleIndex)
+      }
+    }
+    if (candidateIndexes.size === 0) return []
+    return [...candidateIndexes]
+      .sort((left, right) => left - right)
+      .map((obstacleIndex) => this.obstacles[obstacleIndex]!)
   }
 
   getUpdatedFixedHdRoutes(): PreloadedHighDensityRoute[] {
@@ -709,8 +903,9 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     const directRoutes = getPipeline9DirectNodeRoutes({
       node: normalizePipeline9NodeRootConnectionNames(node, this.connMap),
       nearbyRoutes: [...nearbyFixedRoutes, ...nearbyCompletedRoutes],
-      nearbyObstacles: this.obstacles.filter((obstacle) =>
-        doesObstacleOverlapPipeline9Bounds(obstacle, obstacleBounds),
+      nearbyObstacles: this.getCandidateBoardObstacles(obstacleBounds).filter(
+        (obstacle) =>
+          doesObstacleOverlapPipeline9Bounds(obstacle, obstacleBounds),
       ),
       connMap: this.connMap,
       traceWidth: this.traceWidth,
@@ -749,12 +944,13 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       availableZ: Array.from({ length: this.layerCount }, (_, z) => z),
     }
     const fixedHdRoutes = this.getUpdatedFixedHdRoutes()
-    const hasImmutablePreload = this.fixedHdRoutes.some(
-      (route) => route.isFixed === true,
-    )
+    const hasImmutablePreload = this.hasImmutableCopper
     let fallbackProblem = createRegionalFallbackProblem(
       regionalNode,
-      fixedHdRoutes,
+      this.getCandidateFixedHdRoutes(
+        getNodeBounds(regionalNode, 1e-6),
+        promotedFixedRouteConnectionNames,
+      ),
       promotedFixedRouteConnectionNames,
     )
     const hasOverlappingCut =
@@ -795,7 +991,10 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       regionalNode.height += regionalMargin * 2
       fallbackProblem = createRegionalFallbackProblem(
         regionalNode,
-        fixedHdRoutes,
+        this.getCandidateFixedHdRoutes(
+          getNodeBounds(regionalNode, 1e-6),
+          promotedFixedRouteConnectionNames,
+        ),
         promotedFixedRouteConnectionNames,
       )
     }
@@ -1088,9 +1287,11 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     } of pendingFixedRouteReplacements) {
       this.fixedRouteReplacements.set(connectionName, replacement)
       this.preloadedTraceMutationMasks.set(connectionName, mutatedSegments)
+      this.reindexFixedRouteByConnectionName(connectionName)
       for (const sourceRoute of section.sourceRoutes.slice(1)) {
         this.removedFixedRouteConnectionNames.add(sourceRoute.connectionName)
         this.preloadedTraceMutationMasks.delete(sourceRoute.connectionName)
+        this.reindexFixedRouteByConnectionName(sourceRoute.connectionName)
       }
     }
 
@@ -1107,7 +1308,12 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
         portPointsInPairs: [],
         availableZ: Array.from({ length: this.layerCount }, (_, z) => z),
       },
-      this.getUpdatedFixedHdRoutes(),
+      this.getCandidateFixedHdRoutes(
+        getNodeBounds(
+          this.activeFallbackSolver.params.nodeWithPortPoints,
+          1e-6,
+        ),
+      ),
     )
     const markedTraceIndexes = new Set<number>()
     for (const section of postSpliceProblem.fixedRouteSectionsByConnectionName.values()) {
@@ -1325,7 +1531,9 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
 
     const nodeBounds = getNodeBounds(node, this.obstacleMargin)
     const routedCopperRadius = Math.max(this.traceWidth, this.viaDiameter) / 2
-    const nearbyFixedRoutes = this.getUpdatedFixedHdRoutes().filter((route) =>
+    const nearbyFixedRoutes = this.getCandidateFixedHdRoutes(
+      getNodeBounds(node, this.obstacleMargin + routedCopperRadius + 1e-6),
+    ).filter((route) =>
       routeOverlapsNode(route, node, nodeBounds, routedCopperRadius, this),
     )
     const fixedObstacles = nearbyFixedRoutes.flatMap((route) =>
@@ -1348,7 +1556,11 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       return
     }
 
-    const boardObstacles = (this.includeBoardObstacles ? this.obstacles : [])
+    const boardObstacles = (
+      this.includeBoardObstacles
+        ? this.getCandidateBoardObstacles(nodeBounds)
+        : []
+    )
       .filter((obstacle) =>
         doesObstacleOverlapPipeline9Bounds(obstacle, nodeBounds),
       )
@@ -1379,7 +1591,7 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       this.connMap,
     )
     let obstacleClearanceMargin = 0.15
-    if (this.fixedHdRoutes.some((route) => route.isFixed === true)) {
+    if (this.hasFixedFlaggedRoute) {
       obstacleClearanceMargin = this.obstacleMargin
     }
     this.stats.b01NodeCount = Number(this.stats.b01NodeCount ?? 0) + 1
