@@ -1,8 +1,11 @@
 import {
+  validateOriginalEndpointConnectivity,
+  validateRoutedCopperDrc,
+} from "@tscircuit/fanout-solver"
+import {
   routeConnectionTrees,
-  type Connection,
-  type Trace,
-} from "@tscircuit/bus-lanes-solver"
+  type ConnectionTreeTrace,
+} from "@tscircuit/solver-utils/connection-tree-routing"
 import type {
   SingleLayerConnectionPoint,
   SimpleRouteConnection,
@@ -16,7 +19,7 @@ import {
   isBoardPlanClear,
 } from "./getBgaEscapeHdRoutes"
 
-type Wire = Extract<Trace["route"][number], { route_type: "wire" }>
+type Wire = Extract<ConnectionTreeTrace["route"][number], { route_type: "wire" }>
 type BranchRouting = NonNullable<ReturnType<typeof routeConnectionTrees>>
 type BoardPlanning = Generator<void, CompletedBoardPlan | undefined>
 
@@ -64,8 +67,10 @@ export function planPreloadedBranches(
   )
     return
 
-  const connections: Connection[] = []
-  const fixedTraces: Trace[] = []
+  const connections: (Omit<SimpleRouteConnection, "pointsToConnect"> & {
+    pointsToConnect: SingleLayerConnectionPoint[]
+  })[] = []
+  const fixedTraces: ConnectionTreeTrace[] = []
   const names = new Set(srj.connections.map((c) => c.name))
   for (const trace of srj.traces) {
     const { connection_name: name, connectsTo, route } = trace
@@ -117,9 +122,40 @@ export function planPreloadedBranches(
     traces: [],
     buses: undefined,
     differentialPairs: undefined,
-  }
-  const routing = routeConnectionTrees({ input, fixedTraces })
+  } satisfies SimpleRouteJson
+  const routing = routeConnectionTrees({
+    input,
+    fixedTraces,
+    validateRoutes: (traces) => validateBranchCopper(input, traces),
+  })
   if (routing) return completeBranches(srj, routing)
+}
+
+function validateBranchCopper(
+  input: SimpleRouteJson,
+  traces: ConnectionTreeTrace[],
+): boolean {
+  const inputSrj = {
+    ...input,
+    obstacles: input.obstacles.map((pad) => ({ ...pad, type: "rect" as const })),
+  }
+  const routedSrj = {
+    ...inputSrj,
+    traces: traces.map((trace) => {
+      if (!trace.connection_name) throw new Error("Missing branch owner")
+      return { ...trace, connection_name: trace.connection_name }
+    }),
+  }
+  const connectivity = validateOriginalEndpointConnectivity({ inputSrj, routedSrj })
+  return (
+    connectivity.valid &&
+    connectivity.connectedConnectionCount === input.connections.length &&
+    validateRoutedCopperDrc({
+      inputSrj,
+      routedSrj,
+      clearance: input.defaultObstacleMargin!,
+    }).valid
+  )
 }
 
 // A branch ends on a pad or on an earlier branch of its own net. Its
