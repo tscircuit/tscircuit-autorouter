@@ -474,8 +474,8 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
           pipelineStepDef.solverName === "highDensityRouteSolver" &&
           this.highDensityRouteSolver?.completedBoardRoutes
         ) {
-          // The BGA solver returns complete, clearance-checked port-to-port
-          // paths. Node stitching and its geometric repairs apply to fragments.
+          // A validated board plan contains continuous paths. Only node
+          // fragments require stitching and geometric repair.
           this.currentPipelineStepIndex = this.pipelineDef.findIndex(
             (step) => step.solverName === "powerTraceExpansionSolver",
           )
@@ -652,7 +652,10 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     }
 
     const routedTraces = convertHdRoutesToSimplifiedPcbTraces({
-      connections: this.netToPointPairsSolver?.newConnections ?? [],
+      connections:
+        this.preloadedTraceGraphSolver?.completedBoardPlan?.branchPairs ??
+        this.netToPointPairsSolver?.newConnections ??
+        [],
       originalConnections: this.originalSrj.connections,
       hdRoutes: canonicalizePipeline9HdRoutes(this._getOutputHdRoutes()),
       layerCount: this.srj.layerCount,

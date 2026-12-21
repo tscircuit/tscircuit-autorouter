@@ -4,7 +4,7 @@ import { SolverRuntime } from "@tscircuit/solver-utils/runtime/node"
 export function createPipeline9TestRuntime(workerCount: number): SolverRuntime {
   return new SolverRuntime({
     workerCount,
-    workerUrl: new URL("./pipeline9SolverRuntime.worker.ts", import.meta.url),
+    workerUrl: new URL("../../lib/runtime/node.worker.ts", import.meta.url),
     requireWorker: true,
   })
 }

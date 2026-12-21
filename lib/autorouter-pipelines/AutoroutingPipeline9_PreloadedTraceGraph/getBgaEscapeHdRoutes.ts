@@ -12,6 +12,7 @@ import { createPipeline9AutoroutingDrcEvaluator } from "./createPipeline9Autorou
 export type CompletedBoardPlan = {
   routes: HighDensityIntraNodeRoute[]
   graphics: GraphicsObject
+  branchPairs?: SimpleRouteConnection[]
 }
 
 export function getBgaEscapeHdRoutes({
@@ -25,21 +26,7 @@ export function getBgaEscapeHdRoutes({
 }): HighDensityIntraNodeRoute[] | undefined {
   const { padDiameter } = getViaDimensions(inputSrj)
   const pointPairByName = new Map(pointPairs.map((pair) => [pair.name, pair]))
-  const evaluateCopper = createPipeline9AutoroutingDrcEvaluator({
-    inputSrj,
-    srjWithPointPairs: { ...inputSrj, connections: pointPairs },
-    includeBoardClearance: true,
-    // A manufacturing corridor can have less clearance to spare than the
-    // display checker's rounding tolerance. Test the physical copper edges.
-    clearanceTolerance: 1e-9,
-    drcOptions: {
-      traceClearance: inputSrj.minTraceToPadEdgeClearance,
-      viaToPadClearance: inputSrj.minViaEdgeToPadEdgeClearance,
-      viaClearance: inputSrj.minViaHoleEdgeToViaHoleEdgeClearance,
-      holeClearance: inputSrj.minTraceToHoleEdgeClearance,
-    },
-  })
-  if (evaluateCopper(traces).errors.length > 0) return
+  if (!isBoardPlanClear({ inputSrj, pointPairs, traces })) return
 
   const routes = traces.map((trace): HighDensityIntraNodeRoute => {
     const pair = pointPairByName.get(trace.connection_name)
@@ -83,4 +70,30 @@ export function getBgaEscapeHdRoutes({
   if (pointPairByName.size)
     throw new Error("BGA routing omitted a requested point pair")
   return routes
+}
+
+export function isBoardPlanClear({
+  inputSrj,
+  pointPairs,
+  traces,
+}: {
+  inputSrj: SimpleRouteJson
+  pointPairs: SimpleRouteConnection[]
+  traces: SimplifiedPcbTrace[]
+}): boolean {
+  const evaluateCopper = createPipeline9AutoroutingDrcEvaluator({
+    inputSrj,
+    srjWithPointPairs: { ...inputSrj, connections: pointPairs },
+    includeBoardClearance: true,
+    // A manufacturing corridor can have less clearance to spare than the
+    // display checker's rounding tolerance. Test the physical copper edges.
+    clearanceTolerance: 1e-9,
+    drcOptions: {
+      traceClearance: inputSrj.minTraceToPadEdgeClearance,
+      viaToPadClearance: inputSrj.minViaEdgeToPadEdgeClearance,
+      viaClearance: inputSrj.minViaHoleEdgeToViaHoleEdgeClearance,
+      holeClearance: inputSrj.minTraceToHoleEdgeClearance,
+    },
+  })
+  return evaluateCopper(traces).errors.length === 0
 }
