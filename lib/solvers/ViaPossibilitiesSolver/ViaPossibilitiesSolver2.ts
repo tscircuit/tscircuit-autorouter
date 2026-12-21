@@ -39,7 +39,36 @@ export interface Segment {
 
 export interface ViaPossibilities2HyperParameters {
   SHUFFLE_SEED?: number
-} /**
+}
+
+type CachedViaOrderingOutcome = {
+  connMap: ConnectivityMap | undefined
+  solved: boolean
+  failed: boolean
+  error: string | null
+  completedPaths: Array<[ConnectionName, Point3[]]>
+}
+
+type PrecomputedViaNodeLayout = {
+  portPointsRef: NodeWithPortPoints["portPoints"]
+  portPointsLength: number
+  width: number
+  height: number
+  centerX: number
+  centerY: number
+  bounds: Bounds
+  portPairMap: PortPairMap
+  sortedConnections: ConnectionName[]
+  placeholderEntries: Array<[ConnectionName, Point3[]]>
+  outcomesByKey: Map<string, CachedViaOrderingOutcome[]>
+}
+
+const precomputedLayoutByNode = new WeakMap<
+  NodeWithPortPoints,
+  PrecomputedViaNodeLayout
+>()
+
+/**
 This solver uses an intersection-based approach. Here's how it works:
 0. Prepare placeholderPaths
 - Placeholder paths go from (start, end) if the z is the same
@@ -84,6 +113,9 @@ export class ViaPossibilitiesSolver2 extends BaseSolver {
   currentConnectionName: ConnectionName
   currentPath: Point3[]
   currentViaCount: number
+  readonly orderingKey: string
+  private readonly cachedLayout: PrecomputedViaNodeLayout
+  private readonly orderingOutcomeCacheKey: string
 
   constructor({
     nodeWithPortPoints,
@@ -103,9 +135,6 @@ export class ViaPossibilitiesSolver2 extends BaseSolver {
     this.colorMap =
       colorMap ?? generateColorMapFromNodeWithPortPoints(nodeWithPortPoints)
     this.maxViaCount = 5
-    this.bounds = getBoundsFromNodeWithPortPoints(nodeWithPortPoints)
-    this.nodeWidth = this.bounds.maxX - this.bounds.minX
-    this.portPairMap = getPortPairMap(nodeWithPortPoints)
     this.stats.solutionsFound = 0
     this.availableZ = nodeWithPortPoints.availableZ ?? [0, 1]
     this.hyperParameters = hyperParameters ?? {
@@ -114,56 +143,94 @@ export class ViaPossibilitiesSolver2 extends BaseSolver {
     this.viaDiameter = viaDiameter ?? 0.3
     this.connMap = connMap
 
-    this.unprocessedConnections = Array.from(this.portPairMap.keys()).sort()
-    if (hyperParameters?.SHUFFLE_SEED) {
-      this.unprocessedConnections = cloneAndShuffleArray(
-        this.unprocessedConnections,
-        hyperParameters.SHUFFLE_SEED,
-      )
+    let cachedLayout = precomputedLayoutByNode.get(nodeWithPortPoints)
+    if (
+      !cachedLayout ||
+      cachedLayout.portPointsRef !== nodeWithPortPoints.portPoints ||
+      cachedLayout.portPointsLength !== nodeWithPortPoints.portPoints.length ||
+      cachedLayout.width !== nodeWithPortPoints.width ||
+      cachedLayout.height !== nodeWithPortPoints.height ||
+      cachedLayout.centerX !== nodeWithPortPoints.center.x ||
+      cachedLayout.centerY !== nodeWithPortPoints.center.y
+    ) {
+      const bounds = getBoundsFromNodeWithPortPoints(nodeWithPortPoints)
+      const portPairMap = getPortPairMap(nodeWithPortPoints)
+      const sortedConnections = Array.from(portPairMap.keys()).sort()
+      this.bounds = bounds
+      const placeholderEntries: Array<[ConnectionName, Point3[]]> = []
+      for (const [connectionName, { start, end }] of portPairMap.entries()) {
+        if (start.z === end.z) {
+          const isVertical = Math.abs(start.x - end.x) < 1e-9
+          const isHorizontal = Math.abs(start.y - end.y) < 1e-9
+          if (isVertical || isHorizontal) {
+            placeholderEntries.push([
+              connectionName,
+              [
+                start,
+                this._padByPlaceholderWallBuffer(start),
+                this._padByPlaceholderWallBuffer(end),
+                end,
+              ],
+            ])
+          } else {
+            placeholderEntries.push([connectionName, [start, end]])
+          }
+        } else {
+          const midX = (start.x + end.x) / 2
+          const midY = (start.y + end.y) / 2
+          const midStart: Point3 = this._padByPlaceholderWallBuffer({
+            x: midX,
+            y: midY,
+            z: start.z,
+          })
+          const midEnd: Point3 = this._padByPlaceholderWallBuffer({
+            x: midX,
+            y: midY,
+            z: end.z,
+          })
+          placeholderEntries.push([
+            connectionName,
+            [
+              start,
+              this._padByPlaceholderWallBuffer(start),
+              midStart,
+              midEnd,
+              this._padByPlaceholderWallBuffer(end),
+              end,
+            ],
+          ])
+        }
+      }
+      cachedLayout = {
+        portPointsRef: nodeWithPortPoints.portPoints,
+        portPointsLength: nodeWithPortPoints.portPoints.length,
+        width: nodeWithPortPoints.width,
+        height: nodeWithPortPoints.height,
+        centerX: nodeWithPortPoints.center.x,
+        centerY: nodeWithPortPoints.center.y,
+        bounds,
+        portPairMap,
+        sortedConnections,
+        placeholderEntries,
+        outcomesByKey: new Map(),
+      }
+      precomputedLayoutByNode.set(nodeWithPortPoints, cachedLayout)
     }
 
-    // Generate placeholder paths
-    for (const [connectionName, { start, end }] of this.portPairMap.entries()) {
-      if (start.z === end.z) {
-        const isVertical = Math.abs(start.x - end.x) < 1e-9 // Use tolerance for float comparison
-        const isHorizontal = Math.abs(start.y - end.y) < 1e-9
-
-        if (isVertical || isHorizontal) {
-          this.placeholderPaths.set(connectionName, [
-            start,
-            this._padByPlaceholderWallBuffer(start),
-            this._padByPlaceholderWallBuffer(end),
-            end,
-          ])
-        } else {
-          // Diagonal line on the same Z plane
-          this.placeholderPaths.set(connectionName, [start, end])
-        }
-      } else {
-        // Create a path with a Z change at the midpoint for different Z levels
-        const midX = (start.x + end.x) / 2
-        const midY = (start.y + end.y) / 2
-
-        // Use the (potentially offset) midpoint XY for the Z change points
-        const midStart: Point3 = this._padByPlaceholderWallBuffer({
-          x: midX,
-          y: midY,
-          z: start.z,
-        })
-        const midEnd: Point3 = this._padByPlaceholderWallBuffer({
-          x: midX,
-          y: midY,
-          z: end.z,
-        })
-        this.placeholderPaths.set(connectionName, [
-          start,
-          this._padByPlaceholderWallBuffer(start),
-          midStart,
-          midEnd,
-          this._padByPlaceholderWallBuffer(end),
-          end,
-        ])
-      }
+    this.cachedLayout = cachedLayout
+    this.bounds = cachedLayout.bounds
+    this.nodeWidth = this.bounds.maxX - this.bounds.minX
+    this.portPairMap = cachedLayout.portPairMap
+    this.unprocessedConnections = hyperParameters?.SHUFFLE_SEED
+      ? cloneAndShuffleArray(
+          cachedLayout.sortedConnections,
+          hyperParameters.SHUFFLE_SEED,
+        )
+      : [...cachedLayout.sortedConnections]
+    this.orderingKey = this.unprocessedConnections.join("\0")
+    this.orderingOutcomeCacheKey = `${this.viaDiameter}:${this.availableZ.join(",")}:${this.orderingKey}`
+    for (const [connectionName, path] of cachedLayout.placeholderEntries) {
+      this.placeholderPaths.set(connectionName, path)
     }
 
     this.currentConnectionName = this.unprocessedConnections.pop()!
@@ -217,28 +284,41 @@ export class ViaPossibilitiesSolver2 extends BaseSolver {
     targetEnd: ViaPathPoint
     closestIntersection: ViaPathIntersection | null
   }): ViaPathIntersection | null {
+    const propMinX = Math.min(proposedSegment[0].x, proposedSegment[1].x) - 1e-6
+    const propMaxX = Math.max(proposedSegment[0].x, proposedSegment[1].x) + 1e-6
+    const propMinY = Math.min(proposedSegment[0].y, proposedSegment[1].y) - 1e-6
+    const propMaxY = Math.max(proposedSegment[0].y, proposedSegment[1].y) + 1e-6
     for (const [connectionName, path] of pathMap) {
       const sharesTargetPcbPort =
         targetEnd.pcb_port_id !== undefined &&
         (path[0]!.pcb_port_id === targetEnd.pcb_port_id ||
           path.at(-1)!.pcb_port_id === targetEnd.pcb_port_id)
       for (let i = 0; i < path.length - 1; i++) {
-        const segment: [Point3, Point3] = [path[i], path[i + 1]]
+        const s0 = path[i]
+        const s1 = path[i + 1]
         // Skip checking intersection if segment is just a via (z change)
-        if (segment[0].x === segment[1].x && segment[0].y === segment[1].y) {
+        if (s0.x === s1.x && s0.y === s1.y) {
           continue
         }
         // Only check intersections on the same Z plane as the proposed move start
         // Or if the proposed move itself involves a Z change (handled later)
-        if (segment[0].z !== this.currentHead.z) {
+        if (s0.z !== this.currentHead.z) {
+          continue
+        }
+        if (
+          Math.max(s0.x, s1.x) < propMinX ||
+          Math.min(s0.x, s1.x) > propMaxX ||
+          Math.max(s0.y, s1.y) < propMinY ||
+          Math.min(s0.y, s1.y) > propMaxY
+        ) {
           continue
         }
 
         const intersection = getSegmentIntersection(
           proposedSegment[0],
           proposedSegment[1],
-          segment[0],
-          segment[1],
+          s0,
+          s1,
         )
         if (intersection) {
           // A branch already on the destination pad is a valid net contact.
@@ -264,13 +344,71 @@ export class ViaPossibilitiesSolver2 extends BaseSolver {
             closestIntersection = {
               point: intersection,
               dist: distToIntersection,
-              intersectedSegmentZ: segment[0].z,
+              intersectedSegmentZ: s0.z,
             }
           }
         }
       }
     }
     return closestIntersection
+  }
+
+  override solve(): void {
+    const canUseOutcomeCache =
+      this._step === ViaPossibilitiesSolver2.prototype._step &&
+      this.maxViaCount === 5 &&
+      this.VIA_INTERSECTION_BUFFER_DISTANCE === 0.05 &&
+      this.PLACEHOLDER_WALL_BUFFER_DISTANCE === 0.1 &&
+      this.NEW_HEAD_WALL_BUFFER_DISTANCE === 0.05 &&
+      this.MAX_ITERATIONS === 100e3 &&
+      this.iterations === 0
+    if (canUseOutcomeCache) {
+      const cachedBucket = this.cachedLayout.outcomesByKey.get(
+        this.orderingOutcomeCacheKey,
+      )
+      const cached = cachedBucket?.find(
+        (entry) => entry.connMap === this.connMap,
+      )
+      if (cached) {
+        this.completedPaths = new Map(
+          cached.completedPaths.map(([name, pts]) => [name, [...pts]]),
+        )
+        this.placeholderPaths.clear()
+        this.unprocessedConnections.length = 0
+        this.solved = cached.solved
+        this.failed = cached.failed
+        this.error = cached.error
+        if (cached.solved) {
+          this.stats.solutionsFound = 1
+        }
+        return
+      }
+    }
+
+    super.solve()
+
+    if (canUseOutcomeCache && (this.solved || this.failed)) {
+      const outcome: CachedViaOrderingOutcome = {
+        connMap: this.connMap,
+        solved: this.solved,
+        failed: this.failed,
+        error: this.error,
+        completedPaths: Array.from(
+          this.completedPaths.entries(),
+          ([name, pts]) => [name, [...pts]],
+        ),
+      }
+      const existing = this.cachedLayout.outcomesByKey.get(
+        this.orderingOutcomeCacheKey,
+      )
+      if (existing) {
+        existing.push(outcome)
+      } else {
+        this.cachedLayout.outcomesByKey.set(this.orderingOutcomeCacheKey, [
+          outcome,
+        ])
+      }
+    }
   }
 
   _step(): void {
