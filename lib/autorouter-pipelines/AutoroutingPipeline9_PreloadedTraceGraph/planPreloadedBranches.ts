@@ -19,7 +19,10 @@ import {
   isBoardPlanClear,
 } from "./getBgaEscapeHdRoutes"
 
-type Wire = Extract<ConnectionTreeTrace["route"][number], { route_type: "wire" }>
+type Wire = Extract<
+  ConnectionTreeTrace["route"][number],
+  { route_type: "wire" }
+>
 type BranchRouting = NonNullable<ReturnType<typeof routeConnectionTrees>>
 type BoardPlanning = Generator<void, CompletedBoardPlan | undefined>
 
@@ -137,7 +140,10 @@ function validateBranchCopper(
 ): boolean {
   const inputSrj = {
     ...input,
-    obstacles: input.obstacles.map((pad) => ({ ...pad, type: "rect" as const })),
+    obstacles: input.obstacles.map((pad) => ({
+      ...pad,
+      type: "rect" as const,
+    })),
   }
   const routedSrj = {
     ...inputSrj,
@@ -146,7 +152,10 @@ function validateBranchCopper(
       return { ...trace, connection_name: trace.connection_name }
     }),
   }
-  const connectivity = validateOriginalEndpointConnectivity({ inputSrj, routedSrj })
+  const connectivity = validateOriginalEndpointConnectivity({
+    inputSrj,
+    routedSrj,
+  })
   return (
     connectivity.valid &&
     connectivity.connectedConnectionCount === input.connections.length &&
