@@ -192,7 +192,11 @@ export const pipeline9PostProcessingSteps = [
           pipeline.srj.layerCount,
           pipeline.viaDiameter,
           pipeline.connMap,
-        ),
+        ).map((route) => ({
+          ...route,
+          // Both via cleanup and width refinement look up connection IDs.
+          rootConnectionName: trace.connection_name,
+        })),
       )
       const inputSrj = { ...pipeline.originalSrj, traces: preloadedTraces }
       const hdRoutes = canonicalizePipeline9HdRoutes(
@@ -264,13 +268,7 @@ export const pipeline9PostProcessingSteps = [
           refineTraceWidths: (routes: HighDensityRoute[]): HighDensityRoute[] =>
             pipeline.traceWidthSolver!.refineWidths({
               hdRoutes: routes,
-              otherHdRoutes: otherHdRoutes.map(
-                (route): HighDensityRoute => ({
-                  ...route,
-                  rootConnectionName:
-                    preloadedTraces[route.preloadedTraceIndex]!.connection_name,
-                }),
-              ),
+              otherHdRoutes,
             }),
         },
       ]

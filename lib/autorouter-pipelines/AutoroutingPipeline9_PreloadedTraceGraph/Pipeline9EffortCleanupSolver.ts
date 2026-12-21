@@ -4,6 +4,7 @@ import {
 } from "@tscircuit/trace-simplification-solver"
 import { BaseSolver } from "lib/solvers/BaseSolver"
 import type { HighDensityRoute } from "lib/types/high-density-types"
+import { straightenFlattenedDetours } from "./straightenFlattenedDetours"
 
 type CleanupCost = { vias: number; points: number }
 type CleanupParams = {
@@ -138,6 +139,16 @@ export class Pipeline9EffortCleanupSolver extends BaseSolver {
   }
 
   private finish(): void {
+    if (this.viaRemovalSolver) {
+      const routes = straightenFlattenedDetours({
+        routes: this.bestRoutes,
+        config: this.params.config,
+      })
+      if (routes !== this.bestRoutes && this.params.isValid(routes)) {
+        this.bestRoutes = routes
+        this.bestCost = this.params.getCost(routes)
+      }
+    }
     if (this.params.refineTraceWidths) {
       const refined = this.params.refineTraceWidths(this.bestRoutes)
       if (refined !== this.bestRoutes) {
