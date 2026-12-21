@@ -122,7 +122,7 @@
     "@tscircuit/high-density-b01": "git+https://github.com/tscircuit/high-density-b01.git#4db89e45384cbf9090d1ab9193cec3c42d1d1e51"
   },
   "dependencies": {
-    "@tscircuit/solver-utils": "https://pkg.pr.new/tscircuit/solver-utils/@tscircuit/solver-utils@28b31bc",
+    "@tscircuit/solver-utils": "0.0.26",
     "fast-json-stable-stringify": "^2.1.0",
     "object-hash": "^3.0.0",
     "stack-svgs": "^0.0.1"
