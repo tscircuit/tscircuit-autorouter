@@ -1,12 +1,17 @@
 import { expect, test } from "bun:test"
-import { PreparedPortPointRoutingSolver } from "tiny-hypergraph/lib/prepared/PreparedPortPointRoutingSolver"
+import {
+  BidirectionalPreparedPortPointRoutingSolver,
+  DEFAULT_MAX_AUTO_ACTIVATION_PORT_COUNT,
+  DEFAULT_MIN_AUTO_ACTIVATION_PORT_COUNT,
+  shouldAutoActivateBidirectionalPreparedRouting,
+} from "lib/solvers/PortPointPathingSolver/tinyhypergraph/BidirectionalPreparedPortPointRoutingSolver"
+import { TinyHypergraphPortPointPathingSolver } from "lib/solvers/PortPointPathingSolver/tinyhypergraph/TinyHypergraphPortPointPathingSolver"
 import type {
   TinyHyperGraphProblem,
   TinyHyperGraphSolverOptions,
   TinyHyperGraphTopology,
 } from "tiny-hypergraph/lib/core"
-import { BidirectionalPreparedPortPointRoutingSolver } from "lib/solvers/PortPointPathingSolver/tinyhypergraph/BidirectionalPreparedPortPointRoutingSolver"
-import { TinyHypergraphPortPointPathingSolver } from "lib/solvers/PortPointPathingSolver/tinyhypergraph/TinyHypergraphPortPointPathingSolver"
+import { PreparedPortPointRoutingSolver } from "tiny-hypergraph/lib/prepared/PreparedPortPointRoutingSolver"
 import portBridgeReproInput from "../../fixtures/features/portpointpathing/tinyhypergraph-port-bridge-repro-input.json"
 
 type MutableMesh = {
@@ -649,20 +654,62 @@ test("final-route fallback solver rips movable initial assignments cleanly when 
   expect(solver.state.unroutedRoutes).toHaveLength(0)
 })
 
-test("TinyHypergraphPortPointPathingSolver solves pipeline inputs with bidirectional prepared routing", () => {
-  const params = structuredClone(portBridgeReproInput) as ConstructorParameters<
-    typeof TinyHypergraphPortPointPathingSolver
-  >[0]
-  params.flags = {
-    ...params.flags,
+test("TinyHypergraphPortPointPathingSolver gates bidirectional routing to the 4M-budget port tier and supports explicit activation", () => {
+  expect(DEFAULT_MIN_AUTO_ACTIVATION_PORT_COUNT).toBe(250_000)
+  expect(DEFAULT_MAX_AUTO_ACTIVATION_PORT_COUNT).toBe(375_000)
+  expect(shouldAutoActivateBidirectionalPreparedRouting(249_999)).toBe(false)
+  expect(shouldAutoActivateBidirectionalPreparedRouting(250_000)).toBe(true)
+  expect(shouldAutoActivateBidirectionalPreparedRouting(330_969)).toBe(true)
+  expect(shouldAutoActivateBidirectionalPreparedRouting(375_000)).toBe(false)
+  expect(shouldAutoActivateBidirectionalPreparedRouting(566_592)).toBe(false)
+
+  const defaultParams = structuredClone(
+    portBridgeReproInput,
+  ) as ConstructorParameters<typeof TinyHypergraphPortPointPathingSolver>[0]
+  defaultParams.flags = {
+    ...defaultParams.flags,
     USE_SELECTIVE_RERIP_ROUTING: true,
     USE_PREPARED_PORT_POINT_ROUTING: true,
   }
+  const defaultSolver = new TinyHypergraphPortPointPathingSolver(defaultParams)
+  defaultSolver.solve()
+  const defaultSolveGraph = (
+    defaultSolver as unknown as {
+      tinyPipelineSolver: {
+        getSolver: (name: string) => PreparedPortPointRoutingSolver | undefined
+      }
+    }
+  ).tinyPipelineSolver.getSolver("solveGraph")
+  expect(defaultSolver.solved).toBe(true)
+  expect(defaultSolveGraph).toBeInstanceOf(PreparedPortPointRoutingSolver)
+  expect(defaultSolveGraph).not.toBeInstanceOf(
+    BidirectionalPreparedPortPointRoutingSolver,
+  )
 
-  const solver = new TinyHypergraphPortPointPathingSolver(params)
+  const forcedParams = structuredClone(
+    portBridgeReproInput,
+  ) as ConstructorParameters<typeof TinyHypergraphPortPointPathingSolver>[0]
+  forcedParams.flags = {
+    ...forcedParams.flags,
+    USE_SELECTIVE_RERIP_ROUTING: true,
+    USE_PREPARED_PORT_POINT_ROUTING: true,
+    USE_BIDIRECTIONAL_PREPARED_PORT_POINT_ROUTING: true,
+  }
+
+  const solver = new TinyHypergraphPortPointPathingSolver(forcedParams)
   solver.solve()
+  const forcedSolveGraph = (
+    solver as unknown as {
+      tinyPipelineSolver: {
+        getSolver: (name: string) => PreparedPortPointRoutingSolver | undefined
+      }
+    }
+  ).tinyPipelineSolver.getSolver("solveGraph")
 
   expect(solver.solved).toBe(true)
   expect(solver.failed).toBe(false)
+  expect(forcedSolveGraph).toBeInstanceOf(
+    BidirectionalPreparedPortPointRoutingSolver,
+  )
   expect(solver.getOutput().nodesWithPortPoints.length).toBeGreaterThan(0)
 })

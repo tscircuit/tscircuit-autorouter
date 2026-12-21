@@ -196,17 +196,27 @@ const compareReverseCandidates = (
   return left.g - right.g
 }
 
-// Matches graphScale >= 2 (4M+ iteration budget tier) in TinyHypergraphPortPointPathingSolver.
-const DEFAULT_MIN_AUTO_ACTIVATION_PORT_COUNT = 250_000
+// Matches graphScale === 2 (the 4M base iteration budget tier: 250k..375k ports)
+// in TinyHypergraphPortPointPathingSolver. Larger 8M-budget full-board graphs
+// keep native PreparedPortPointRoutingSolver behavior and error diagnostics.
+export const DEFAULT_MIN_AUTO_ACTIVATION_PORT_COUNT = 250_000
+export const DEFAULT_MAX_AUTO_ACTIVATION_PORT_COUNT = 375_000
 const DEFAULT_STALL_STEP_THRESHOLD = 2_048
 const DEFAULT_POST_MEETING_EXPANSION_BUDGET = 1_024
 const MAX_TOTAL_POST_MEETING_EXPANSIONS = 2_048
+
+export const shouldAutoActivateBidirectionalPreparedRouting = (
+  portCount: number,
+  minPortCount = DEFAULT_MIN_AUTO_ACTIVATION_PORT_COUNT,
+  maxPortCount = DEFAULT_MAX_AUTO_ACTIVATION_PORT_COUNT,
+): boolean => portCount >= minPortCount && portCount < maxPortCount
 
 class BidirectionalPreparedFinalRouteSolver extends SelectiveReripTinyHyperGraphSolver {
   private readonly workspace: DenseRoutingWorkspace
   private readonly innerHelper = new BidirectionalHelperState()
   remainingReripBudget = 0
   MIN_AUTO_ACTIVATION_PORT_COUNT = 0
+  MAX_AUTO_ACTIVATION_PORT_COUNT = Number.POSITIVE_INFINITY
   STALL_STEP_THRESHOLD = DEFAULT_STALL_STEP_THRESHOLD
   POST_MEETING_EXPANSION_BUDGET = DEFAULT_POST_MEETING_EXPANSION_BUDGET
 
@@ -233,7 +243,13 @@ class BidirectionalPreparedFinalRouteSolver extends SelectiveReripTinyHyperGraph
   }
 
   override _step(): void {
-    if (this.topology.portCount < this.MIN_AUTO_ACTIVATION_PORT_COUNT) {
+    if (
+      !shouldAutoActivateBidirectionalPreparedRouting(
+        this.topology.portCount,
+        this.MIN_AUTO_ACTIVATION_PORT_COUNT,
+        this.MAX_AUTO_ACTIVATION_PORT_COUNT,
+      )
+    ) {
       this.runNativePreparedStep()
       return
     }
@@ -353,23 +369,32 @@ function handleBidirectionalOnPathFound(
 
 /**
  * PreparedPortPointRoutingSolver with stall-triggered small-frontier-first
- * bidirectional rescue on 4M-budget graphs.
+ * bidirectional rescue on 4M-budget graphs (`250_000 <= portCount < 375_000`).
  *
- * Below `MIN_AUTO_ACTIVATION_PORT_COUNT`, `_step()`, `onPathFound()`, and
- * `createGreedyFinalRouteSolver()` delegate directly to native
- * `PreparedPortPointRoutingSolver` to preserve exact iteration and tie-break
- * parity. On `>= 250_000`-port graphs (or when configured lower in tests),
- * expanding the smaller goal-rooted reverse frontier after
- * `STALL_STEP_THRESHOLD` steps rescues boxed-in high-penalty hops and
- * sealed single-layer pockets without full-board floods.
+ * Outside `[MIN_AUTO_ACTIVATION_PORT_COUNT, MAX_AUTO_ACTIVATION_PORT_COUNT)`,
+ * `_step()`, `onPathFound()`, and `createGreedyFinalRouteSolver()` delegate
+ * directly to native `PreparedPortPointRoutingSolver` to preserve exact
+ * iteration and tie-break parity. Within the 4M-budget tier (or when
+ * configured explicitly in tests), expanding the smaller goal-rooted reverse
+ * frontier after `STALL_STEP_THRESHOLD` steps rescues boxed-in high-penalty
+ * hops and sealed single-layer pockets without full-board floods.
  */
 export class BidirectionalPreparedPortPointRoutingSolver extends PreparedPortPointRoutingSolver {
   private readonly bidirectionalState = new BidirectionalHelperState()
   private finalRouteGeometry?: PreparedRoutingGeometry
 
   MIN_AUTO_ACTIVATION_PORT_COUNT = DEFAULT_MIN_AUTO_ACTIVATION_PORT_COUNT
+  MAX_AUTO_ACTIVATION_PORT_COUNT = DEFAULT_MAX_AUTO_ACTIVATION_PORT_COUNT
   STALL_STEP_THRESHOLD = DEFAULT_STALL_STEP_THRESHOLD
   POST_MEETING_EXPANSION_BUDGET = DEFAULT_POST_MEETING_EXPANSION_BUDGET
+
+  private isBidirectionalAutoActivated(): boolean {
+    return shouldAutoActivateBidirectionalPreparedRouting(
+      this.topology.portCount,
+      this.MIN_AUTO_ACTIVATION_PORT_COUNT,
+      this.MAX_AUTO_ACTIVATION_PORT_COUNT,
+    )
+  }
 
   getBidirectionalRoutingStats(): BidirectionalPreparedRoutingStats {
     return { ...this.bidirectionalState.stats }
@@ -388,7 +413,7 @@ export class BidirectionalPreparedPortPointRoutingSolver extends PreparedPortPoi
   }
 
   override _step(): void {
-    if (this.topology.portCount < this.MIN_AUTO_ACTIVATION_PORT_COUNT) {
+    if (!this.isBidirectionalAutoActivated()) {
       super._step()
       return
     }
@@ -427,10 +452,7 @@ export class BidirectionalPreparedPortPointRoutingSolver extends PreparedPortPoi
     options: TinyHyperGraphSolverOptions,
     attempt: number,
   ): TinyHyperGraphSolver {
-    if (
-      attempt >= 0 ||
-      this.topology.portCount < this.MIN_AUTO_ACTIVATION_PORT_COUNT
-    ) {
+    if (attempt >= 0 || !this.isBidirectionalAutoActivated()) {
       return super.createGreedyFinalRouteSolver(options, attempt)
     }
     this.finalRouteGeometry ??= new PreparedRoutingGeometry(this.topology)

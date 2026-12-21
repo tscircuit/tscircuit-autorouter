@@ -3,9 +3,15 @@ import type { SerializedHyperGraph } from "@tscircuit/hypergraph"
 import type { GraphicsObject } from "graphics-debug"
 import type { SolverRuntimeExecutor } from "@tscircuit/solver-utils"
 import { PreparedPortPointRoutingSolver } from "tiny-hypergraph/lib/prepared/PreparedPortPointRoutingSolver"
-import { BidirectionalPreparedPortPointRoutingSolver } from "./BidirectionalPreparedPortPointRoutingSolver"
+import {
+  BidirectionalPreparedPortPointRoutingSolver,
+  shouldAutoActivateBidirectionalPreparedRouting,
+} from "./BidirectionalPreparedPortPointRoutingSolver"
 
-export { BidirectionalPreparedPortPointRoutingSolver }
+export {
+  BidirectionalPreparedPortPointRoutingSolver,
+  shouldAutoActivateBidirectionalPreparedRouting,
+}
 import { BaseSolver } from "lib/solvers/BaseSolver"
 import type { PreloadedTracePortAssignment } from "lib/solvers/AvailableSegmentPointSolver/AvailableSegmentPointSolver"
 import type {
@@ -1008,6 +1014,7 @@ const applyMetadataPortPenalties = (loaded: LoadedTinyGraph) => {
 type TinySectionPipelineRoutingOptions = {
   useSelectiveReripRouting: boolean
   usePreparedPortPointRouting: boolean
+  useBidirectionalPreparedPortPointRouting?: boolean
   solveGraphImprovementIterations: number
 }
 
@@ -1020,6 +1027,7 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
   preloadedFixedSegmentCount = 0
   readonly crampedPortTraversalPenalty: number
   readonly useSelectiveReripRouting: boolean
+  private readonly forceBidirectionalPreparedPortPointRouting: boolean
   /** Iterations after which solveGraph accepts its best complete state. */
   private readonly solveGraphImprovementIterations: number
 
@@ -1028,11 +1036,14 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
     {
       useSelectiveReripRouting,
       usePreparedPortPointRouting,
+      useBidirectionalPreparedPortPointRouting,
       solveGraphImprovementIterations,
     }: TinySectionPipelineRoutingOptions,
   ) {
     super(inputProblem)
     this.useSelectiveReripRouting = useSelectiveReripRouting
+    this.forceBidirectionalPreparedPortPointRouting =
+      useBidirectionalPreparedPortPointRouting === true
     this.solveGraphImprovementIterations = solveGraphImprovementIterations
     this.crampedPortTraversalPenalty = DEFAULT_CRAMPED_PORT_TRAVERSAL_PENALTY
     const preloadedStats = getSerializedPreloadedTraceStats(
@@ -1049,9 +1060,17 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
           "Tiny hypergraph pipeline is missing the solveGraph stage",
         )
       }
-      solveGraphStep.solverClass = usePreparedPortPointRouting
+      const useBidirectionalPreparedRouting =
+        usePreparedPortPointRouting &&
+        (useBidirectionalPreparedPortPointRouting ??
+          shouldAutoActivateBidirectionalPreparedRouting(
+            inputProblem.serializedHyperGraph.ports.length,
+          ))
+      solveGraphStep.solverClass = useBidirectionalPreparedRouting
         ? BidirectionalPreparedPortPointRoutingSolver
-        : SelectiveReripTinyHyperGraphSolverWithStableInitialAssignments
+        : usePreparedPortPointRouting
+          ? PreparedPortPointRoutingSolver
+          : SelectiveReripTinyHyperGraphSolverWithStableInitialAssignments
     }
     this.MAX_ITERATIONS = getTinyHyperGraphPipelineMaxIterations(inputProblem)
   }
@@ -1160,6 +1179,13 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
       applyMetadataPortPenalties(loadedSolver)
       applyGraphNetReservations(loadedSolver)
       clearPreloadedEndpointRegionNetIds(loadedSolver)
+      if (
+        this.forceBidirectionalPreparedPortPointRouting &&
+        solver instanceof BidirectionalPreparedPortPointRoutingSolver
+      ) {
+        solver.MIN_AUTO_ACTIVATION_PORT_COUNT = 0
+        solver.MAX_AUTO_ACTIVATION_PORT_COUNT = Number.POSITIVE_INFINITY
+      }
     }
 
     this.configuredSolvers.add(solver)
@@ -1353,6 +1379,8 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
           params.flags.USE_SELECTIVE_RERIP_ROUTING === true,
         usePreparedPortPointRouting:
           params.flags.USE_PREPARED_PORT_POINT_ROUTING === true,
+        useBidirectionalPreparedPortPointRouting:
+          params.flags.USE_BIDIRECTIONAL_PREPARED_PORT_POINT_ROUTING,
         solveGraphImprovementIterations: this.solveGraphImprovementIterations,
       })
     this.primaryTinyPipelineSolver = this.tinyPipelineSolver
@@ -1708,6 +1736,8 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
                 this.params.flags.USE_SELECTIVE_RERIP_ROUTING === true,
               usePreparedPortPointRouting:
                 this.params.flags.USE_PREPARED_PORT_POINT_ROUTING === true,
+              useBidirectionalPreparedPortPointRouting:
+                this.params.flags.USE_BIDIRECTIONAL_PREPARED_PORT_POINT_ROUTING,
               solveGraphImprovementIterations:
                 this.solveGraphImprovementIterations,
             },
