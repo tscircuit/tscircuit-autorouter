@@ -1,6 +1,5 @@
 import type { HighDensityRoute } from "lib/types/high-density-types"
 import { TraceSimplificationSolver } from "@tscircuit/trace-simplification-solver"
-import { lockHdRouteTerminals } from "../AutoroutingPipeline7_MultiGraph/lock-hd-route-terminals"
 import { TraceWidthSolver } from "../../solvers/TraceWidthSolver/TraceWidthSolver"
 import { getTerminalLayerIndicesByPcbPortId } from "./getTerminalLayerIndicesByPcbPortId"
 import type { AutoroutingPipelineSolver9_PreloadedTraceGraph } from "./AutoroutingPipelineSolver9_PreloadedTraceGraph"
@@ -60,11 +59,7 @@ export const pipeline9TraceRefinementSteps = [
 
       return [
         {
-          // A late terminal correction can skew short 45° approaches.
-          hdRoutes: lockHdRouteTerminals({
-            hdRoutes: newHdRoutes,
-            connections: pipeline.netToPointPairsSolver!.newConnections,
-          }),
+          hdRoutes: newHdRoutes,
           obstacles: pipeline.srj.obstacles,
           connMap: pipeline.connMap,
           colorMap: pipeline.colorMap,
