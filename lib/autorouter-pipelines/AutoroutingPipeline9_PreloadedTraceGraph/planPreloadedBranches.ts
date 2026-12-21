@@ -11,7 +11,10 @@ import type {
 } from "lib/types"
 import { convertSrjToGraphicsObject } from "lib/utils/convertSrjToGraphicsObject"
 import { getViaDimensions } from "lib/utils/getViaDimensions"
-import { type CompletedBoardPlan, isBoardPlanClear } from "./getBgaEscapeHdRoutes"
+import {
+  type CompletedBoardPlan,
+  isBoardPlanClear,
+} from "./getBgaEscapeHdRoutes"
 
 type Wire = Extract<Trace["route"][number], { route_type: "wire" }>
 type BranchRouting = NonNullable<ReturnType<typeof routeConnectionTrees>>
@@ -72,8 +75,10 @@ export function planPreloadedBranches(
     if (start?.route_type !== "wire" || end?.route_type !== "wire") return
     if (connectsTo[0] === connectsTo[1]) return
     const { obstacles } = srj
-    if (!touchesPort({ obstacles, wire: start, port: connectsTo[0], name })) return
-    if (!touchesPort({ obstacles, wire: end, port: connectsTo[1], name })) return
+    if (!touchesPort({ obstacles, wire: start, port: connectsTo[0], name }))
+      return
+    if (!touchesPort({ obstacles, wire: end, port: connectsTo[1], name }))
+      return
     const copper = route.filter(
       (p) => p.route_type === "wire" || p.route_type === "via",
     )
@@ -98,7 +103,8 @@ export function planPreloadedBranches(
     )
       return
     const pointsToConnect = c.pointsToConnect.filter(
-      (p): p is SingleLayerConnectionPoint => p.layer === "top" && !p.terminalVia,
+      (p): p is SingleLayerConnectionPoint =>
+        p.layer === "top" && !p.terminalVia,
     )
     if (pointsToConnect.length !== c.pointsToConnect.length) return
     connections.push({ ...c, pointsToConnect })
@@ -139,8 +145,7 @@ function* completeBranches(
     const vias = trace.route.filter((p) => p.route_type === "via")
     const first = wires[0]
     const last = wires.at(-1)
-    if (!first || !last)
-      throw new Error("Routed branch has no wire endpoints")
+    if (!first || !last) throw new Error("Routed branch has no wire endpoints")
     traces.push({ ...trace, connection_name: root })
     branchPairs.push({
       name,

@@ -70,7 +70,8 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
       this.MAX_ITERATIONS = this.activeSubSolver.MAX_ITERATIONS + 1
     } else if (bgaEscapeBoard) {
       this.branches = planPreloadedBranches(bgaEscapeBoard.inputSrj)
-      if (this.branches) this.MAX_ITERATIONS = PIPELINE9_MAX_ITERATIONS_PER_EFFORT
+      if (this.branches)
+        this.MAX_ITERATIONS = PIPELINE9_MAX_ITERATIONS_PER_EFFORT
     }
     this.primitives = getPreloadedTracePrimitives(srj)
     this.boundaryIndex =
@@ -105,7 +106,8 @@ export class PreloadedTraceGraphSolver extends BaseSolver {
       this.branches = undefined
       if (!step.value) {
         this.failed = true
-        this.error = "Could not complete all branches around fixed copper with board clearance"
+        this.error =
+          "Could not complete all branches around fixed copper with board clearance"
         return
       }
       this.completedBoardPlan = step.value
