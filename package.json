@@ -68,7 +68,7 @@
     "@tscircuit/power-trace-expander-baseline": "git+https://github.com/tscircuit/power-trace-expander.git#01ce27085607c0ee22573a39cce232d73580b7c0",
     "@tscircuit/rectdiff": "0.0.56",
     "@tscircuit/repair04": "https://codeload.github.com/tscircuit/repair04/tar.gz/688e468bc4a2aabac9a7c6ab7028c0f262dfae90",
-    "@tscircuit/trace-simplification-solver": "github:tscircuit/trace-simplification-solver#e49695c6a24aafa3cc0572b249d74417f082b681",
+    "@tscircuit/trace-simplification-solver": "github:tscircuit/trace-simplification-solver#0734546a469399158f9198ed458daa0eb8d6a531",
     "@types/bun": "^1.2.23",
     "@types/fast-json-stable-stringify": "^2.1.2",
     "@types/object-hash": "^3.0.6",

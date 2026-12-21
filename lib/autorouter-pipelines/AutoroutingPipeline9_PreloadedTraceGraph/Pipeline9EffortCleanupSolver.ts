@@ -1,4 +1,5 @@
 import {
+  MultiSimplifiedPathSolver,
   TraceSimplificationSolver,
   UselessViaRemovalSolver,
 } from "@tscircuit/trace-simplification-solver"
@@ -44,6 +45,7 @@ export class Pipeline9EffortCleanupSolver extends BaseSolver {
     }
     this.simplifier = new TraceSimplificationSolver({
       ...params.config,
+      enableChamfers: false,
       enableRoutedTraceDetours: true,
       hdRoutes: structuredClone(this.bestRoutes),
     })
@@ -155,6 +157,18 @@ export class Pipeline9EffortCleanupSolver extends BaseSolver {
         this.bestRoutes = refined
         this.bestCost = this.params.getCost(refined)
       }
+    }
+    const { config } = this.params
+    const paths = new MultiSimplifiedPathSolver({
+      ...config,
+      unsimplifiedHdRoutes: this.bestRoutes,
+      obstacles: [...config.obstacles],
+      outline: config.outline?.slice(),
+    })
+    const finished = paths.chamferCorners()
+    if (finished !== this.bestRoutes && this.params.isValid(finished)) {
+      this.bestRoutes = finished
+      this.bestCost = this.params.getCost(finished)
     }
     this.solved = true
   }
