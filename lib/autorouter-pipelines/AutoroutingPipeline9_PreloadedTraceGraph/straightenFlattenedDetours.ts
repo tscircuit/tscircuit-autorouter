@@ -35,7 +35,12 @@ export const straightenFlattenedDetours = ({
     if (route.jumpers?.length || !doublesBack(route.route)) continue
 
     const solver = new VertexShortcutPathSolver({
-      ...config,
+      obstacles: [...config.obstacles],
+      outline: config.outline?.slice(),
+      connMap: config.connMap,
+      colorMap: config.colorMap,
+      minTraceToHoleEdgeClearance: config.minTraceToHoleEdgeClearance,
+      minBoardEdgeClearance: config.minBoardEdgeClearance,
       inputRoute: {
         ...route,
         // A point inheriting the route width is not a width transition.
