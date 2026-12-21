@@ -1,0 +1,29 @@
+name: Inspect reading lamp on the CI runner
+on:
+  push:
+    branches:
+      - review/pipeline9-lamp-snapshots
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ca00dee83f6a457a3d39f26b0f8e11567e6436a2
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: 1.4.3
+      - run: bun install
+      - name: Render the completed route
+        run: BUN_UPDATE_SNAPSHOTS=1 timeout 300 bun test --timeout 280000 tests/bugs/bugreport109-book-reading-clip-lamp.test.ts
+      - name: Run all assertions again with the generated SVG
+        run: timeout 300 bun test --timeout 280000 tests/bugs/bugreport109-book-reading-clip-lamp.test.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lamp-routed
+          path: tests/bugs/__snapshots__/bugreport109-book-reading-clip-lamp-linux.snap.svg
+          retention-days: 1
