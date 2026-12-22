@@ -365,7 +365,10 @@ const getMissingConnectionCenter = (
 /** Validates routed endpoints and via alignment without invoking board-wide checks. */
 export const checkTraceContinuity = (
   circuitJson: AnyCircuitElement[],
-  options: { includeMissingPorts?: boolean } = {},
+  options: {
+    includeMissingPorts?: boolean
+    planeTerminations?: ReadonlyMap<PcbTrace["pcb_trace_id"], "start" | "end">
+  } = {},
 ): Record<string, unknown>[] => {
   const errors: Record<string, unknown>[] = []
   const ports = circuitJson.filter((element) => element.type === "pcb_port")
@@ -782,6 +785,11 @@ export const checkTraceContinuity = (
     endpoint: "start" | "end",
   ): boolean => {
     const point = endpoint === "start" ? trace.route[0] : trace.route.at(-1)
+    if (
+      point?.route_type === "wire" &&
+      options.planeTerminations?.get(trace.pcb_trace_id) === endpoint
+    )
+      return true
     const width = getEndpointCopperWidth(trace, endpoint)
     if (point?.route_type !== "wire" || width === undefined) return false
     const net = fullConnectivity.getNetConnectedToId(trace.pcb_trace_id)

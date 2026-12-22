@@ -1,3 +1,4 @@
+import { getPlaneTerminations } from "./getPlaneTerminations"
 import type { AnyCircuitElement } from "circuit-json"
 import {
   type CircuitJsonConnectivityMaps,
@@ -128,6 +129,7 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
         ? []
         : checkTraceContinuity(circuitJson, {
             includeMissingPorts: includeMissingConnectionPorts,
+            planeTerminations: getPlaneTerminations({ ...inputSrj, traces }),
           })),
       ...(drcOptions.includeTypedTraceClearance === false
         ? []
