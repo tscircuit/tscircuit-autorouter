@@ -97,7 +97,7 @@ function improveTree(
   const original = net.routes
   const before = measure(net, grid)
   routeTree(net, search, targetMode)
-  if (mandatory && net.misses) throw Error("No usable plane contact for " + net.key)
+  if (mandatory && net.misses) throw Error("No usable plane contact")
   if (targetMode === "copper") bevel(net, search)
   const after = measure(net, grid)
   const regression = net.misses > 0 || after.length + 1e-6 < minimum ||
@@ -134,7 +134,7 @@ export function* refine(search: GridSearch, windows: TimingWindow[]): Generator<
     yield
   }
   for (const net of grid.nets.values()) {
-    if (missesPour(net,grid)) throw Error("Drop inside pour exclusion on "+net.key)
+    if (missesPour(net,grid)) throw Error("Drop inside pour exclusion")
     grid.stamp(net,-1)
     bevel(net,search)
     grid.stamp(net,1)

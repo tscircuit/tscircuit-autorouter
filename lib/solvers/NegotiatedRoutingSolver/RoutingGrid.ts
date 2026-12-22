@@ -56,7 +56,8 @@ export class RoutingGrid {
     this.pitch = pitch
     this.ox = anchor.x - Math.floor((anchor.x - Math.min(...xs)) / pitch) * pitch
     this.oy = anchor.y - Math.floor((anchor.y - Math.min(...ys)) / pitch) * pitch
-    const w = this.columns = 1 + Math.floor((Math.max(...xs) - this.ox) / pitch)
+    const w = 1 + Math.floor((Math.max(...xs) - this.ox) / pitch)
+    this.columns = w
     this.area = w * (1 + Math.floor((Math.max(...ys) - this.oy) / pitch))
     this.cells = this.area * layers.length
     this.directions = [1, w + 1, w, w - 1, -1, -w - 1, -w, 1 - w]
@@ -78,12 +79,18 @@ export class RoutingGrid {
     this.noPlane = new Uint8Array(this.area)
     for (const [i, n] of nets.entries()) {
       if (this.nets.has(n.key) || !n.pins.length || !(n.width > 0)) {
-        throw Error("Invalid or duplicate routing request " + n.key)
+        throw Error("Invalid or duplicate routing request")
       }
       const pins = n.pins.map(pin => {
         const z = layers.indexOf(pin.layers[0])
-        const cell = this.index(pin) + z * this.area
-        if (z < 0 || cell < 0 || cell >= this.cells) throw Error("Terminal outside routing domain")
+        // Check coordinates before flattening. A pin past the right edge
+        // would otherwise wrap to the start of the next row.
+        const x = Math.round((pin.x - this.ox) / pitch)
+        const y = Math.round((pin.y - this.oy) / pitch)
+        if (!(z >= 0 && x >= 0 && x < w && y >= 0 && y * w < this.area)) {
+          throw Error("Terminal outside routing domain")
+        }
+        const cell = x + y * w + z * this.area
         return { ...pin, cell, joined: false, plated: false }
       })
       this.nets.set(n.key, {

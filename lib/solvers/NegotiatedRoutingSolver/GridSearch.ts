@@ -106,7 +106,9 @@ export class GridSearch {
     const {area, columns} = this.grid
     this.x = this.target%columns
     this.y = Math.floor(this.target%area/columns)
-    this.weight = net.plane ? 0 : f(this.strict ? 1.08 : 1.7)
+    // A plane has no single destination. Search outward by cost.
+    this.weight = f(this.strict ? 1.08 : 1.7)
+    if (net.plane) this.weight = 0
     const branch = this.search(request.pin, false)
     if (!branch) return
     let last = -1
@@ -160,7 +162,8 @@ export class GridSearch {
       const travel = this.distances[state]
       const lastDrill = this.lastVia[state]
       const previous = parent[state]
-      const heading = previous < 0 ? 0 : u - (previous >= cells ? previous-cells+landing : previous)
+      const previousCell = previous >= cells ? previous - cells + landing : previous
+      const heading = previous < 0 ? 0 : u - previousCell
       stepInfo.from = state
       stepInfo.drills = count
       stepInfo.lastDrill = lastDrill

@@ -88,13 +88,13 @@ export class NegotiatedRoutingSolver extends BaseSolver {
       for (const q of this.grid.occupied(branch)) {
         if (q >= cells) {
           if (drills[q % area] || noDrill[q % area]) {
-            throw Error("Insufficient drill clearance on " + net.key)
+            throw Error("Insufficient drill clearance")
           }
           continue
         }
         const slot = q * widths.length + net.profile
         if (tracks[slot] || (pad[slot] && pad[slot] !== net.id)) {
-          throw Error("Insufficient track clearance on " + net.key)
+          throw Error("Insufficient track clearance")
         }
       }
     }

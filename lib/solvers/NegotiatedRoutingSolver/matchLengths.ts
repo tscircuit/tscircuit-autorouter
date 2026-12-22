@@ -191,7 +191,7 @@ function range(group: TimingWindow, search: GridSearch): number[] {
   let {shortest,longest} = group
   for (const net of group.nets) {
     const {length,vias} = measure(net,search.grid)
-    if (vias!==2) throw Error("Unbalanced layer transitions on "+net.key)
+    if (vias!==2) throw Error("Unbalanced layer transitions")
     shortest = Math.min(shortest,length)
     longest = Math.max(longest,length)
   }
