@@ -1,7 +1,7 @@
 import {
+  BgaEscapeRoutingSolver,
   cellsPerBallPitch,
   type BgaEscapeRoutingSolverInput,
-  type BgaTrace,
   hasLocalThroughViaEscapes,
 } from "@tscircuit/bga-escape-routing-solver"
 import { BgaGrid } from "lib/solvers/BgaTopologyGeneratorSolver/bga-grid"
@@ -12,59 +12,12 @@ import { getViaDimensions } from "lib/utils/getViaDimensions"
 import { getInitiallyConnectedMapFromSimpleRouteJson } from "lib/utils/get-initially-connected-map-from-simple-route-json"
 import { getViaToPadClearance } from "lib/utils/getViaToPadClearance"
 import { getBgaSignalLayers } from "./getBgaSignalLayers"
+import { supportsBgaEscapeRouting } from "./supportsBgaEscapeRouting"
 
 export type BgaEscapeBoard = {
   inputSrj: SimpleRouteJson
   pointPairs?: SimpleRouteConnection[]
   components?: DetectedComponent[]
-}
-
-function hasSurfacePadConnections(srj: SimpleRouteJson): boolean {
-  return (
-    srj.connections.length > 0 &&
-    srj.connections.every(
-      (connection) =>
-        !connection.isOffBoard &&
-        !connection.externallyConnectedPointIds?.length &&
-        connection.pointsToConnect.length >= 2 &&
-        connection.pointsToConnect.every(
-          (point) =>
-            point.pcb_port_id &&
-            (point.layer === "top" || point.layer === "bottom") &&
-            !point.terminalVia,
-        ),
-    )
-  )
-}
-
-/** This strategy searches rectangular boards for uncoupled signals with fixed copper. */
-function supportsBgaEscapeRouting(
-  srj: SimpleRouteJson,
-): srj is SimpleRouteJson & { traces: BgaTrace[] } {
-  const traces = srj.traces
-  if (!traces?.length) return false
-  return (
-    srj.layerCount >= 3 &&
-    !srj.outline?.length &&
-    !srj.allowBlindAndBuriedVias &&
-    !srj.buses?.length &&
-    !srj.differentialPairs?.length &&
-    !srj.jumpers?.length &&
-    traces.every(
-      (trace) =>
-        trace.isFixed &&
-        trace.route.every(
-          (point) => point.route_type === "wire" || point.route_type === "via",
-        ),
-    ) &&
-    srj.obstacles.every(
-      (obstacle) =>
-        !obstacle.isCopperPour &&
-        !obstacle.isNonPlatedHole &&
-        !obstacle.isFanoutSourceKeepout,
-    ) &&
-    hasSurfacePadConnections(srj)
-  )
 }
 
 export function getBgaEscapeRoutingInput({
@@ -185,8 +138,15 @@ export function getBgaEscapeRoutingInput({
       if (hasLocalThroughViaEscapes(routingInput)) return routingInput
       // Pad starts need independent branch endpoints, without a shared hub escape.
       if (hasSharedTerminal) return
+      const padIds = connections.flatMap((connection) =>
+        connection.pointsToConnect.map((point) => point.pcb_port_id),
+      )
+      if (new Set(padIds).size !== padIds.length) return
       routingInput.terminalRouting = "start_on_pad"
-      if (!hasLocalThroughViaEscapes(routingInput)) return
+      // Pad starts intentionally skip via reservations on permitted signal layers.
+      // Check the remaining escapes without requiring a via for every terminal.
+      const padStartSolver = new BgaEscapeRoutingSolver(routingInput)
+      if (!padStartSolver.prepareEscapes()) return
       return routingInput
     }
   }
