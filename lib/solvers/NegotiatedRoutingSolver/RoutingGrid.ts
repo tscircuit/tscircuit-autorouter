@@ -1,0 +1,234 @@
+import type { Board, Branch, Net, NetId, Point, Shape } from "./types"
+
+type Boundary = { nx: number; ny: number; offset: number }
+
+function inwardNormals(vertices: Point[]): Boundary[] {
+  const center = {
+    x: vertices.reduce((sum, p) => sum + p.x, 0) / vertices.length,
+    y: vertices.reduce((sum, p) => sum + p.y, 0) / vertices.length,
+  }
+  const planes = []
+  for (const [i, a] of vertices.entries()) {
+    const b = vertices[(i + 1) % vertices.length]
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const length = Math.hypot(dx, dy)
+    if (length < 1e-10) continue
+    const sign = Math.sign(dx * (center.y - a.y) - dy * (center.x - a.x))
+    const nx = (-sign * dy) / length
+    const ny = (sign * dx) / length
+    const offset = nx * a.x + ny * a.y
+    if (!sign || vertices.some((p) => nx * p.x + ny * p.y < offset - 1e-7)) {
+      throw Error("Expected a convex board outline")
+    }
+    planes.push({ nx, ny, offset })
+  }
+  if (planes.length < 3) throw Error("Invalid outline")
+  return planes
+}
+
+// XY is in board millimetres. Linear indices cover each routing layer in
+// order, followed by a single shared plane for through-drill occupancy.
+export class RoutingGrid {
+  readonly ox: number
+  readonly oy: number
+  readonly pitch: number
+  readonly columns: number
+  readonly area: number
+  readonly cells: number
+  readonly directions: number[]
+  readonly widths: number[]
+  readonly nets = new Map<NetId, Net>()
+  readonly pad: Int32Array
+  readonly tracks: Int32Array
+  readonly drills: Int32Array
+  readonly noDrill: Int32Array
+  readonly noPlane: Uint8Array
+  readonly offsets: Int32Array[][]
+  constructor(readonly board: Board) {
+    const { anchor, outline, layers, pitch, nets } = board
+    const xs = outline.map(p => p.x)
+    const ys = outline.map(p => p.y)
+    if (!(pitch > 0) || !(board.viaDiameter > 0) || layers.length < 2 ||
+        new Set(layers).size !== layers.length) {
+      throw Error("Invalid routing pitch, via diameter or layer stack")
+    }
+    this.pitch = pitch
+    this.ox = anchor.x - Math.floor((anchor.x - Math.min(...xs)) / pitch) * pitch
+    this.oy = anchor.y - Math.floor((anchor.y - Math.min(...ys)) / pitch) * pitch
+    const w = this.columns = 1 + Math.floor((Math.max(...xs) - this.ox) / pitch)
+    this.area = w * (1 + Math.floor((Math.max(...ys) - this.oy) / pitch))
+    this.cells = this.area * layers.length
+    this.directions = [1, w + 1, w, w - 1, -1, -w - 1, -w, 1 - w]
+    this.widths = [...new Set(nets.map(n => n.width))].sort((a, b) => a - b)
+    const profiles = this.widths.length
+    const disk = Math.ceil((board.clearance + Math.max(board.viaDiameter, ...this.widths)) / pitch)
+    const maskBytes = 4 * (profiles + 1) ** 2 * (2 * disk + 1) ** 2
+    const bytes = this.cells * (32 + 8 * profiles) + 48 * this.area + maskBytes
+    if (!Number.isFinite(bytes) || !profiles || bytes > 2 ** 30 || this.area <= 0) {
+      throw Error("Invalid routing grid or working set exceeds 1 GiB")
+    }
+    if (board.edgeClearance < pitch || board.clearance <= 0 || this.widths[0] <= 0) {
+      throw Error("Invalid routing clearance or trace width")
+    }
+    this.pad = new Int32Array(this.cells * profiles)
+    this.tracks = new Int32Array(this.cells * profiles)
+    this.drills = new Int32Array(this.area)
+    this.noDrill = new Int32Array(this.area)
+    this.noPlane = new Uint8Array(this.area)
+    for (const [i, n] of nets.entries()) {
+      if (this.nets.has(n.key) || !n.pins.length || !(n.width > 0)) {
+        throw Error("Invalid or duplicate routing request " + n.key)
+      }
+      const pins = n.pins.map(pin => {
+        const z = layers.indexOf(pin.layers[0])
+        const cell = this.index(pin) + z * this.area
+        if (z < 0 || cell < 0 || cell >= this.cells) throw Error("Terminal outside routing domain")
+        return { ...pin, cell, joined: false, plated: false }
+      })
+      this.nets.set(n.key, {
+        ...n, pins, id: i + 1, profile: this.widths.indexOf(n.width),
+        timed: false, limit: Infinity, misses: 0, conflicts: 0, routes: [],
+      })
+    }
+    this.markEdges()
+    for (const o of board.obstacles) this.addObstacle(o)
+    const sizes = [...this.widths, board.viaDiameter]
+    this.offsets = sizes.map((a, i) => sizes.map((b, j) => this.clearanceOffsets(
+      (a + b) / 2 + board.clearance, i < profiles && j < profiles,
+    )))
+  }
+
+  index(p: Point): number {
+    return Math.round((p.x - this.ox) / this.pitch) +
+      Math.round((p.y - this.oy) / this.pitch) * this.columns
+  }
+
+  point(cell: number): Point {
+    return {
+      x: this.ox + cell % this.columns * this.pitch,
+      y: this.oy + Math.floor(cell % this.area / this.columns) * this.pitch,
+    }
+  }
+
+  private markEdges(): void {
+    const planes = inwardNormals(this.board.outline)
+    const { edgeClearance, viaDiameter } = this.board
+    const profiles = this.widths.length
+    for (let cell = 0; cell < this.area; cell++) {
+      const { x, y } = this.point(cell)
+      let space = Infinity
+      for (const {nx,ny,offset} of planes) space = Math.min(space,x*nx+y*ny-offset)
+      space -= edgeClearance
+      if (space < viaDiameter / 2 - 1e-8) this.noDrill[cell] = 1
+      if (space >= this.widths[profiles-1] / 2) continue
+      for (let v = cell; v < this.cells; v += this.area) {
+        for (let k = 0; k < profiles; k++) {
+          if (space < this.widths[k] / 2 - 1e-8) this.pad[v*profiles+k] = -1
+        }
+      }
+    }
+  }
+
+  // A rectangular pad, slot or round-ended wire has a signed distance to
+  // its inner rectangle minus its end radius. No staircase approximation.
+  addObstacle(o: Shape): void {
+    const { layers, clearance, viaDiameter, holeClearance } = this.board
+    const net = o.owner === undefined ? undefined : this.nets.get(o.owner)
+    const owner = net?.id ?? -1
+    const zs = layers.flatMap((l, i) => o.layers.includes(l) ? [i] : [])
+    if (net && zs.length === layers.length) {
+      for (const p of net.pins) {
+        if (Math.hypot(p.x - o.x,p.y - o.y) < 0.01) p.plated = true
+      }
+    }
+    const gap = o.mechanicalHole ? holeClearance : clearance
+    const radius = o.round ? Math.min(o.width, o.height) / 2 : 0
+    const angle = o.angle * Math.PI / 180
+    const cos = Math.cos(angle)
+    const sin = Math.sin(angle)
+    const profiles = this.widths.length
+    const maxWidth = this.widths[profiles - 1]
+    const extent = (Math.hypot(o.width,o.height) + Math.max(maxWidth,viaDiameter)) / 2 + gap
+    const r = Math.ceil(extent / this.pitch) + 1
+    const center = this.index(o)
+    for (let j = -r; j <= r; j++) {
+      for (let i = -r; i <= r; i++) {
+        const cell = center + j * this.columns + i
+        if (cell < 0 || cell >= this.area) continue
+        const p = this.point(cell)
+        const x = p.x - o.x
+        const y = p.y - o.y
+        const dx = Math.max(0,Math.abs(x*cos + y*sin) - o.width/2 + radius)
+        const dy = Math.max(0,Math.abs(y*cos - x*sin) - o.height/2 + radius)
+        const space = Math.sqrt(dx*dx + dy*dy) - radius - gap
+        if (o.pourExclusion) {
+          if (space < viaDiameter/2) this.noPlane[cell] = 1
+          continue
+        }
+        if (space < viaDiameter/2 - 1e-7) this.noDrill[cell] = 1
+        if (space > maxWidth/2) continue
+        for (const z of zs) {
+          const base = (cell + z * this.area) * profiles
+          for (let k = 0; k < profiles; k++) {
+            if (space >= this.widths[k]/2 - 1e-7) continue
+            const prev = this.pad[base+k]
+            this.pad[base+k] = prev && prev !== owner ? -1 : owner
+          }
+        }
+      }
+    }
+  }
+
+  private clearanceOffsets(radius: number, diagonal: boolean): Int32Array {
+    const offsets = []
+    const steps = Math.ceil(radius / this.pitch)
+    for (let j = -steps; j <= steps; j++) {
+      for (let i = -steps; i <= steps; i++) {
+        const between = diagonal && Math.abs(Math.abs(i)-Math.abs(j)) === 1 &&
+          this.pitch * (Math.abs(i)+Math.abs(j)) / Math.SQRT2 < radius - 1e-8
+        if (between || this.pitch**2 * (i*i+j*j) < radius**2 - 1e-8) {
+          offsets.push(j*this.columns+i)
+        }
+      }
+    }
+    return Int32Array.from(offsets)
+  }
+
+  occupied({ path, planeDrop }: Branch): number[] {
+    const cells = []
+    let last = path[0]
+    for (const cell of path) {
+      cells.push(cell)
+      if (Math.abs(cell - last) >= this.area) cells.push(this.cells + cell % this.area)
+      last = cell
+    }
+    if (planeDrop) cells.push(this.cells + last % this.area)
+    return cells
+  }
+
+  stamp(net: Net, delta: 1 | -1): void {
+    const { area, cells, tracks, drills, offsets } = this
+    const profiles = this.widths.length
+    for (const branch of net.routes) {
+      for (const q of this.occupied(branch)) {
+        const through = q >= cells
+        const xy = q % area
+        const mask = offsets[through ? profiles : net.profile]
+        for (let k = 0; k < profiles; k++) {
+          const stencil = mask[k]
+          for (let t = 0; t < stencil.length; t++) {
+            const shift = stencil[t]
+            if (!through) {
+              tracks[(q+shift)*profiles+k] += delta
+              continue
+            }
+            for (let v = xy + shift; v < cells; v += area) tracks[v*profiles+k] += delta
+          }
+        }
+        const drillMask = mask[profiles]
+        for (let t = 0; t < drillMask.length; t++) drills[xy+drillMask[t]] += delta
+      }
+    }
+  }
+}

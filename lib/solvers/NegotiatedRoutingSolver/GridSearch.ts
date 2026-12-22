@@ -1,0 +1,232 @@
+import { Frontier } from "./Frontier"
+import type { RoutingGrid } from "./RoutingGrid"
+import type { Branch, Net, Terminal } from "./types"
+
+const f = Math.fround
+const diagonal = f(1.414214)
+
+interface Step {
+  cell: number
+  from: number
+  cost: number
+  travel: number
+  drills: number
+  lastDrill: number
+}
+
+export class GridSearch {
+  readonly history: Float32Array
+  readonly tree: Uint32Array
+  private readonly seen: Uint32Array
+  private readonly best: Float32Array
+  private readonly parent: Int32Array
+  private readonly distances: Float32Array
+  private readonly viaCounts: Uint8Array
+  private readonly lastVia: Int32Array
+  private readonly frontier = new Frontier()
+  // This entry is copied into the heap before the next expansion.
+  private readonly entry = { cell: 0, cost: 0, score: 0 }
+  private epoch = 0
+  private target = 0
+  private x = 0
+  private y = 0
+  private net!: Net
+  private weight = 0
+  mark = 0
+  price = 0
+  expanded = 0
+  strict = false
+
+  constructor(readonly grid: RoutingGrid) {
+    // A bus can return to its launch layer only after leaving its carrier.
+    // Track the return separately so it cannot be pruned by a cheaper launch.
+    const states = grid.cells + grid.area
+    this.history = new Float32Array(states)
+    this.tree = new Uint32Array(grid.cells)
+    this.seen = new Uint32Array(states)
+    this.best = new Float32Array(states)
+    this.parent = new Int32Array(states)
+    this.distances = new Float32Array(states)
+    this.viaCounts = new Uint8Array(states)
+    this.lastVia = new Int32Array(states)
+  }
+
+  markContact(pin: Terminal): void {
+    this.tree[pin.cell] = this.mark
+    if (pin.plated) this.markBarrel(pin.cell)
+  }
+
+  markBarrel(cell: number): void {
+    const { cells, area } = this.grid
+    for (let v = cell % area; v < cells; v += area) this.tree[v] = this.mark
+  }
+
+  private push({cell, cost, from, travel, drills, lastDrill}: Step): void {
+    const {area, cells, columns, pitch} = this.grid
+    let index = cell
+    if (this.net.timed && drills === 2) index = cells + cell % area
+    if (this.seen[index] === this.epoch && this.best[index] <= cost) return
+    const dx = Math.abs(cell % columns - this.x)
+    const dy = Math.abs(((cell % area / columns) | 0) - this.y)
+    const estimate = f(Math.max(dx,dy) + f(f(0.414214)*Math.min(dx,dy)))
+    if (this.net.timed && f(travel + estimate)*pitch > this.net.limit) return
+    this.seen[index] = this.epoch
+    this.best[index] = cost
+    this.parent[index] = from
+    this.viaCounts[index] = drills
+    this.distances[index] = travel
+    this.lastVia[index] = lastDrill
+    const entry = this.entry
+    entry.cell = index
+    entry.cost = cost
+    entry.score = f(cost+f(this.weight*estimate))
+    this.frontier.push(entry)
+  }
+
+  private trace(end: number): number[] {
+    const {cells,area} = this.grid
+    const path: number[] = []
+    const offset = this.target - this.target%area
+    for (let i=end; i>=0; i=this.parent[i]) {
+      path.push(i >= cells ? i-cells+offset : i)
+    }
+    return path.reverse()
+  }
+
+  private tooClose(a: number, b: number): boolean {
+    const {columns,pitch,board} = this.grid
+    const dx = a%columns-b%columns
+    const dy = Math.floor(a/columns)-Math.floor(b/columns)
+    return Math.hypot(dx,dy)*pitch < board.viaDiameter+board.clearance-1e-8
+  }
+
+  find(net: Net, request: {pin: number; target: number}): Branch | undefined {
+    this.net = net
+    this.target = request.target
+    const {area, columns} = this.grid
+    this.x = this.target%columns
+    this.y = Math.floor(this.target%area/columns)
+    this.weight = net.plane ? 0 : f(this.strict ? 1.08 : 1.7)
+    const branch = this.search(request.pin, false)
+    if (!branch) return
+    let last = -1
+    for (let i=1; i<branch.path.length; i++) {
+      const q = branch.path[i]
+      if (Math.abs(q-branch.path[i-1]) < area) continue
+      if (last >= 0 && this.tooClose(last, q%area)) return this.search(request.pin, true)
+      last = q%area
+    }
+    return branch
+  }
+
+  private search(pin: number, checkDrills: boolean): Branch | undefined {
+    const {grid, net, frontier, history, parent, strict, price, seen, best} = this
+    const {area, cells, pad, tracks, drills, columns, directions, noDrill} = grid
+    const {id, profile, timed, plane} = net
+    const profiles = grid.widths.length
+    const contact = net.pins[pin]
+    const start = contact.cell
+    const stepInfo: Step = {cell:start, cost:0, from:-1, travel:0, drills:0, lastDrill:-1}
+    const landing = this.target - this.target%area
+    const epoch = ++this.epoch
+    frontier.size = 0
+    const first = contact.plated ? start%area : start
+    const limit = contact.plated ? cells : start+1
+    for (let v=first; v<limit; v+=area) {
+      const owner = pad[v*profiles+profile]
+      if (owner && owner !== id) continue
+      stepInfo.cell = v
+      this.push(stepInfo)
+    }
+    let bestDrop = Infinity
+    let end = -1
+    let planeDrop = false
+    let expanded = 0
+    while (frontier.size > 0) {
+      const state = frontier.cells[0]
+      const cost = frontier.costs[0]
+      if (frontier.scores[0] >= bestDrop) break
+      frontier.removeFirst()
+      if (this.best[state] !== cost) continue
+      const exited = state >= cells
+      const u = exited ? state-cells+landing : state
+      if (this.tree[u] === this.mark && (!timed || exited)) {
+        end = state
+        planeDrop = false
+        break
+      }
+      if (++expanded > 240_000) break
+      const count = this.viaCounts[state]
+      const travel = this.distances[state]
+      const lastDrill = this.lastVia[state]
+      const previous = parent[state]
+      const heading = previous < 0 ? 0 : u - (previous >= cells ? previous-cells+landing : previous)
+      stepInfo.from = state
+      stepInfo.drills = count
+      stepInfo.lastDrill = lastDrill
+      const penalty = timed && count !== 1 ? 0.25 : 0
+      // The board-edge keepout is at least one pitch, so all eight
+      // neighbours of any admitted point are on the same layer.
+      for (let i=0; i<8; i++) {
+        const d = directions[i]
+        const v = u+d
+        const slot = v*profiles+profile
+        const owner = pad[slot]
+        if (owner && owner !== id) continue
+        const busy = tracks[slot]
+        if (strict && busy) continue
+        const next = state+d
+        // Most neighbours already have a cheaper path. Skip the clearance
+        // and heuristic work for dominated steps in the same search state.
+        if (seen[next] === epoch && best[next] <= cost+1) continue
+        const corner = i & 1
+        if (corner) {
+          const side = i===1 || i===7 ? 1 : -1
+          const a = pad[(u+side)*profiles+profile]
+          const b = pad[(v-side)*profiles+profile]
+          if ((a && a!==id) || (b && b!==id)) continue
+        }
+        const step = corner ? diagonal : 1
+        const bend = heading && heading !== d ? 1.25 : 0
+        const g = f(f(f(f(cost+step)+bend)+history[v])+(busy ? price : 0))
+        if (seen[next] === epoch && best[next] <= f(g+penalty)) continue
+        stepInfo.cell = v
+        stepInfo.cost = f(g+penalty)
+        stepInfo.travel = f(travel+step)
+        this.push(stepInfo)
+      }
+      const xy = u%area
+      if (exited || noDrill[xy] || (strict && drills[xy])) continue
+      if (checkDrills && lastDrill >= 0 && this.tooClose(xy,lastDrill)) continue
+      const viaCost = f(f(cost+history[cells+xy]) + (drills[xy] ? f(price*6) : 0))
+      if (plane) {
+        if ((!strict || !grid.noPlane[xy]) && f(viaCost+5)<bestDrop) {
+          bestDrop = f(viaCost+5)
+          end = state
+          planeDrop = true
+        }
+        continue
+      }
+      if (!heading || Math.abs(heading) > columns+1) continue
+      stepInfo.drills = count+1
+      stepInfo.travel = travel
+      stepInfo.lastDrill = xy
+      const drillCost = viaCost + (strict ? 2.5/grid.pitch : 32)
+      for (let v=xy; v<cells; v+=area) {
+        if (v===u || (timed && count===1 && v!==landing+xy)) continue
+        if (!count && net.carrierLayer !== undefined && v!==net.carrierLayer*area+xy) continue
+        const destination = timed && count === 1 ? cells + xy : v
+        if (seen[destination] === epoch && best[destination] <= drillCost) continue
+        const slot = v*profiles+profile
+        const owner = pad[slot]
+        if (owner && owner!==id) continue
+        const g = drillCost+history[v]+(tracks[slot] ? price : 0)
+        stepInfo.cell = v
+        stepInfo.cost = f(g)
+        this.push(stepInfo)
+      }
+    }
+    this.expanded += expanded
+    if (end >= 0) return {pin, path:this.trace(end), planeDrop}
+  }
+}
