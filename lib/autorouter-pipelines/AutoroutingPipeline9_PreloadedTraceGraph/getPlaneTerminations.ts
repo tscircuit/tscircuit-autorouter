@@ -8,8 +8,8 @@ type End = "start" | "end"
 export function getPlaneTerminations({
   obstacles,
   traces,
-}: SimpleRouteJson): Map<TraceId, End> {
-  const result = new Map<TraceId, End>()
+}: SimpleRouteJson): Map<TraceId, Set<End>> {
+  const result = new Map<TraceId, Set<End>>()
   const pours = obstacles.filter((o) => o.isCopperPour)
   if (!pours.length) return result
   for (const trace of traces ?? []) {
@@ -30,7 +30,10 @@ export function getPlaneTerminations({
           Math.abs(wire.y - pour.center.y) <= pour.height / 2 &&
           pour.connectedTo.includes(connection_name),
       )
-      if (contact) result.set(trace.pcb_trace_id, end)
+      if (!contact) continue
+      const ends = result.get(trace.pcb_trace_id) ?? new Set<End>()
+      ends.add(end)
+      result.set(trace.pcb_trace_id, ends)
     }
   }
   return result

@@ -367,7 +367,10 @@ export const checkTraceContinuity = (
   circuitJson: AnyCircuitElement[],
   options: {
     includeMissingPorts?: boolean
-    planeTerminations?: ReadonlyMap<PcbTrace["pcb_trace_id"], "start" | "end">
+    planeTerminations?: ReadonlyMap<
+      PcbTrace["pcb_trace_id"],
+      ReadonlySet<"start" | "end">
+    >
   } = {},
 ): Record<string, unknown>[] => {
   const errors: Record<string, unknown>[] = []
@@ -787,7 +790,7 @@ export const checkTraceContinuity = (
     const point = endpoint === "start" ? trace.route[0] : trace.route.at(-1)
     if (
       point?.route_type === "wire" &&
-      options.planeTerminations?.get(trace.pcb_trace_id) === endpoint
+      options.planeTerminations?.get(trace.pcb_trace_id)?.has(endpoint)
     )
       return true
     const width = getEndpointCopperWidth(trace, endpoint)

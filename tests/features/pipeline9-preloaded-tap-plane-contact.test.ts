@@ -30,6 +30,9 @@ test("a plane drop needs copper belonging to its net under the via on the termin
   }
 
   expect(isOpen()).toBe(false)
+  drop.isFixed = false
+  expect(isOpen()).toBe(true)
+  drop.isFixed = true
   pour.layers = ["inner1"]
   expect(isOpen()).toBe(true)
   pour.layers = ["bottom"]
