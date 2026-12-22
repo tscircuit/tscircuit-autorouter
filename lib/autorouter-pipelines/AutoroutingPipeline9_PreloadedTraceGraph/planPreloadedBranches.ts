@@ -14,10 +14,12 @@ import type {
 } from "lib/types"
 import { convertSrjToGraphicsObject } from "lib/utils/convertSrjToGraphicsObject"
 import { getViaDimensions } from "lib/utils/getViaDimensions"
+import { mapLayerNameToZ } from "lib/utils/mapLayerNameToZ"
 import {
   type CompletedBoardPlan,
   isBoardPlanClear,
 } from "./getBgaEscapeHdRoutes"
+import { routePreloadedTaps } from "./routePreloadedTaps"
 
 type Wire = Extract<
   ConnectionTreeTrace["route"][number],
@@ -52,7 +54,6 @@ export function planPreloadedBranches(
   srj: SimpleRouteJson,
 ): BoardPlanning | undefined {
   if (
-    srj.layerCount !== 2 ||
     !srj.traces?.length ||
     !srj.connections.some((c) => c.pointsToConnect.length > 2) ||
     srj.buses?.length ||
@@ -60,7 +61,6 @@ export function planPreloadedBranches(
     srj.jumpers?.length ||
     srj.allowJumpers ||
     srj.allowBlindAndBuriedVias ||
-    (srj.nominalTraceWidth && srj.nominalTraceWidth !== srj.minTraceWidth) ||
     srj.obstacles.some(
       (pad) =>
         pad.isCopperPour ||
@@ -70,12 +70,42 @@ export function planPreloadedBranches(
   )
     return
 
+  // The two-layer tree planner also supports pads without a ball grid.
+  const surface = planSurfaceBranches(srj)
+  if (surface) return surface
+
+  const taps = routePreloadedTaps({ srj })
+  if (taps) return planTaps({ srj, taps })
+}
+
+function* planTaps({
+  srj,
+  taps,
+}: {
+  srj: SimpleRouteJson
+  taps: BranchRouting
+}): BoardPlanning {
+  const plan = yield* completeBranches(srj, taps)
+  if (plan) return plan
+
+  // A narrow corridor between fixed traces can disappear on the coarse
+  // grid. Refine once and validate the resulting copper at full width.
+  const fine = routePreloadedTaps({ srj, fine: true })
+  if (fine) return yield* completeBranches(srj, fine)
+}
+
+function planSurfaceBranches(srj: SimpleRouteJson): BoardPlanning | undefined {
+  if (
+    srj.layerCount !== 2 ||
+    (srj.nominalTraceWidth && srj.nominalTraceWidth !== srj.minTraceWidth)
+  )
+    return
   const connections: (Omit<SimpleRouteConnection, "pointsToConnect"> & {
     pointsToConnect: SingleLayerConnectionPoint[]
   })[] = []
   const fixedTraces: ConnectionTreeTrace[] = []
   const names = new Set(srj.connections.map((c) => c.name))
-  for (const trace of srj.traces) {
+  for (const trace of srj.traces!) {
     const { connection_name: name, connectsTo, route } = trace
     if (!trace.isFixed || connectsTo?.length !== 2 || names.has(name)) return
     const start = route[0]
@@ -205,7 +235,7 @@ function* completeBranches(
       route: wires.map(({ x, y, layer }) => ({
         x,
         y,
-        z: layer === "top" ? 0 : 1,
+        z: mapLayerNameToZ(layer, inputSrj.layerCount),
       })),
       vias: vias.map(({ x, y }) => ({ x, y })),
     })
