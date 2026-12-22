@@ -8,38 +8,44 @@ type Footprint = { cells: number[]; own: number[] }[]
 // times this net covered its own centreline on insertion. Each round can
 // then audit every net without removing and restamping unchanged copper.
 function insert(net: Net, search: GridSearch): Footprint {
-  const {grid} = search
+  const { grid } = search
   const profiles = grid.widths.length
-  const load = (q: number): number => q >= grid.cells
-    ? grid.drills[q-grid.cells]
-    : grid.tracks[q*profiles+net.profile]
-  const footprint = net.routes.map(branch => {
+  const load = (q: number): number =>
+    q >= grid.cells
+      ? grid.drills[q - grid.cells]
+      : grid.tracks[q * profiles + net.profile]
+  const footprint = net.routes.map((branch) => {
     const cells = grid.occupied(branch)
-    return {cells, own: cells.map(load)}
+    return { cells, own: cells.map(load) }
   })
-  grid.stamp(net,1)
-  for (const {cells,own} of footprint) {
-    for (let i=0;i<cells.length;i++) own[i] = load(cells[i])-own[i]
+  grid.stamp(net, 1)
+  for (const { cells, own } of footprint) {
+    for (let i = 0; i < cells.length; i++) own[i] = load(cells[i]) - own[i]
   }
   return footprint
 }
 
-function scan({net, footprint}: {net: Net; footprint: Footprint}, search: GridSearch): number {
-  const {grid,history} = search
-  const {cells,drills,tracks,directions} = grid
+function scan(
+  { net, footprint }: { net: Net; footprint: Footprint },
+  search: GridSearch,
+): number {
+  const { grid, history } = search
+  const { cells, drills, tracks, directions } = grid
   const profiles = grid.widths.length
   let collisions = 0
   net.conflicts = 0
-  for (const {cells: path, own} of footprint) {
+  for (const { cells: path, own } of footprint) {
     let blocked = false
-    for (let i=0; i<path.length; i++) {
+    for (let i = 0; i < path.length; i++) {
       const q = path[i]
       const drill = q >= cells
-      const occupied = drill ? drills[q-cells] : tracks[q*profiles+net.profile]
+      const occupied = drill
+        ? drills[q - cells]
+        : tracks[q * profiles + net.profile]
       if (occupied === own[i]) continue
       blocked = true
       history[q] += drill ? 12 : 1.9
-      for (const d of directions) history[q+d] += drill ? 2.5 : 0.48
+      for (const d of directions) history[q + d] += drill ? 2.5 : 0.48
       collisions++
     }
     if (blocked) net.conflicts++
@@ -55,50 +61,55 @@ interface RoundReport {
   expanded: number
 }
 
-export function* negotiate(search: GridSearch): Generator<RoundReport | undefined> {
-  const {grid} = search
+export function* negotiate(
+  search: GridSearch,
+): Generator<RoundReport | undefined> {
+  const { grid } = search
   const nets = Array.from(grid.nets.values())
   const order = [
-    ...nets.filter(n=>n.timed).reverse(),
-    ...nets.filter(n=>!n.timed),
+    ...nets.filter((n) => n.timed).reverse(),
+    ...nets.filter((n) => !n.timed),
   ]
   const footprints = new Map<Net, Footprint>()
   let stalls = 0
   let best = Infinity
-  for (let round=0;;round++) {
+  for (let round = 0; ; round++) {
     search.expanded = 0
-    search.price = Math.min(64,Math.fround(2.5 + Math.fround(round*Math.fround(0.85))))
+    search.price = Math.min(
+      64,
+      Math.fround(2.5 + Math.fround(round * Math.fround(0.85))),
+    )
     // Release the present congestion penalty after a plateau. History is
     // retained so displaced routes can challenge their neighbours.
-    if (stalls>=6) {
+    if (stalls >= 6) {
       search.price = 1.5
       stalls = 0
     }
     for (const net of order) {
       if (round && !net.conflicts && !net.misses) continue
-      grid.stamp(net,-1)
-      const {routes,misses} = net
+      grid.stamp(net, -1)
+      const { routes, misses } = net
       routeTree(net, search)
       if (net.misses > misses && routes.length) {
         net.routes = routes
         net.misses = misses
       }
-      footprints.set(net, insert(net,search))
+      footprints.set(net, insert(net, search))
       yield
     }
     let missing = 0
     let conflicts = 0
     let cells = 0
     for (const net of nets) {
-      cells += scan({net, footprint: footprints.get(net)!},search)
+      cells += scan({ net, footprint: footprints.get(net)! }, search)
       missing += net.misses
       conflicts += net.conflicts
     }
-    yield {round,missing,conflicts,cells,expanded:search.expanded}
+    yield { round, missing, conflicts, cells, expanded: search.expanded }
     if (!missing && !conflicts) return
-    const score = missing*1000+conflicts*10+cells
-    stalls = score < best ? 0 : stalls+1
-    best = Math.min(score,best)
+    const score = missing * 1000 + conflicts * 10 + cells
+    stalls = score < best ? 0 : stalls + 1
+    best = Math.min(score, best)
     order.reverse()
   }
 }

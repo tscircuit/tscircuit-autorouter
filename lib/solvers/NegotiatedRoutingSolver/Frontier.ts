@@ -19,12 +19,16 @@ export class Frontier {
     this.scores = scores
   }
 
-  push({ cell, cost, score }: { cell: number; cost: number; score: number }): void {
+  push({
+    cell,
+    cost,
+    score,
+  }: { cell: number; cost: number; score: number }): void {
     if (this.size === this.cells.length) this.grow()
     const { cells, costs, scores } = this
     let i = this.size++
     while (i > 0) {
-      const parent = (i-1) >>> 1
+      const parent = (i - 1) >>> 1
       if (scores[parent] <= score) break
       cells[i] = cells[parent]
       costs[i] = costs[parent]
@@ -42,16 +46,16 @@ export class Frontier {
     const { cells, costs, scores } = this
     const score = scores[size]
     let i = 0
-    while (2*i+1 < size) {
-      let child = 2*i+1
-      if (child+1 < size && scores[child+1] <= scores[child]) child++
+    while (2 * i + 1 < size) {
+      let child = 2 * i + 1
+      if (child + 1 < size && scores[child + 1] <= scores[child]) child++
       cells[i] = cells[child]
       costs[i] = costs[child]
       scores[i] = scores[child]
       i = child
     }
     while (i > 0) {
-      const parent = (i-1) >>> 1
+      const parent = (i - 1) >>> 1
       if (scores[parent] <= score) break
       cells[i] = cells[parent]
       costs[i] = costs[parent]

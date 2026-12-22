@@ -4,8 +4,10 @@ export function makeBoard(): RoutingProblem {
   return {
     board: {
       outline: [
-        { x: -5, y: -4 }, { x: 5, y: -4 },
-        { x: 5, y: 4 }, { x: -5, y: 4 },
+        { x: -5, y: -4 },
+        { x: 5, y: -4 },
+        { x: 5, y: 4 },
+        { x: -5, y: 4 },
       ],
       pitch: 0.1,
       anchor: { x: 0, y: 0 },
@@ -22,6 +24,6 @@ export function makeBoard(): RoutingProblem {
   }
 }
 
-export function contact(id: string, [x,y]: [number, number]) {
+export function contact(id: string, [x, y]: [number, number]) {
   return { id, x, y, layers: ["top"] }
 }

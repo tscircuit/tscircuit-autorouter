@@ -9,11 +9,11 @@ import type { Board, LengthGroup, Net } from "./types"
 export interface RoutingProblem {
   board: Board
   timing: LengthGroup[]
-  joined: {net: string; pin: number}[]
+  joined: { net: string; pin: number }[]
   maxRounds?: number
 }
 
-export function prepareGrid({board,joined}: RoutingProblem): RoutingGrid {
+export function prepareGrid({ board, joined }: RoutingProblem): RoutingGrid {
   const grid = new RoutingGrid(board)
   for (const contact of joined) {
     const pin = grid.nets.get(contact.net)?.pins[contact.pin]
@@ -24,21 +24,26 @@ export function prepareGrid({board,joined}: RoutingProblem): RoutingGrid {
 }
 
 function getWindows(groups: LengthGroup[], grid: RoutingGrid): TimingWindow[] {
-  return groups.map(({skew,fixedLengths,members})=>{
+  return groups.map(({ skew, fixedLengths, members }) => {
     const shortest = Math.min(...fixedLengths)
-    const longest = Math.max(0,...fixedLengths)
-    const guard = Math.min(grid.widths[0]+grid.board.clearance,skew/2)
-    const nets = members.map(key=>{
+    const longest = Math.max(0, ...fixedLengths)
+    const guard = Math.min(grid.widths[0] + grid.board.clearance, skew / 2)
+    const nets = members.map((key) => {
       const net = grid.nets.get(key)
-      if (!net || net.plane || net.pins.length!==2 || net.pins.some(p=>p.plated || p.joined) ||
-          net.pins[0].layers[0]!==net.pins[1].layers[0]) {
+      if (
+        !net ||
+        net.plane ||
+        net.pins.length !== 2 ||
+        net.pins.some((p) => p.plated || p.joined) ||
+        net.pins[0].layers[0] !== net.pins[1].layers[0]
+      ) {
         throw Error("A matched path needs two uncommitted same-layer terminals")
       }
       net.timed = true
-      net.limit = Math.min(net.limit,shortest+skew-guard)
+      net.limit = Math.min(net.limit, shortest + skew - guard)
       return net
     })
-    return {skew,nets,shortest,longest}
+    return { skew, nets, shortest, longest }
   })
 }
 
@@ -49,7 +54,8 @@ export class NegotiatedRoutingSolver extends BaseSolver {
   constructor(private readonly problem: RoutingProblem) {
     super()
     this.grid = prepareGrid(problem)
-    this.MAX_ITERATIONS = (this.grid.nets.size+1)*((problem.maxRounds ?? 200)+3)
+    this.MAX_ITERATIONS =
+      (this.grid.nets.size + 1) * ((problem.maxRounds ?? 200) + 3)
     this.steps = this.route()
   }
 
@@ -59,19 +65,21 @@ export class NegotiatedRoutingSolver extends BaseSolver {
 
   private *route(): Generator<void> {
     const search = new GridSearch(this.grid)
-    const windows = getWindows(this.problem.timing,this.grid)
+    const windows = getWindows(this.problem.timing, this.grid)
     for (const report of negotiate(search)) {
       if (report) {
         this.stats = report
-        if (report.missing===0 && report.conflicts===0) break
-        if (report.round+1 >= (this.problem.maxRounds ?? 200)) {
-          throw Error(`Routing exhausted with ${report.missing} opens and ${report.conflicts} contested branches`)
+        if (report.missing === 0 && report.conflicts === 0) break
+        if (report.round + 1 >= (this.problem.maxRounds ?? 200)) {
+          throw Error(
+            `Routing exhausted with ${report.missing} opens and ${report.conflicts} contested branches`,
+          )
         }
       }
       yield
     }
-    yield* refine(search,windows)
-    yield* matchLengths(search,windows)
+    yield* refine(search, windows)
+    yield* matchLengths(search, windows)
     yield* shortenTrees(search)
     // Tuning can change both the path and its pair of drills. Only publish
     // a plan after rechecking the final footprints against every other net.

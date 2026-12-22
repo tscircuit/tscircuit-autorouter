@@ -18,8 +18,10 @@ test("a power tree takes the nearest tap and reuses existing copper", () => {
   const solver = new NegotiatedRoutingSolver(problem)
   solver.solve()
   const [tree] = solver.getOutput()
-  expect(tree.routes.map(branch => branch.pin)).toEqual([3, 2, 1, 4])
+  expect(tree.routes.map((branch) => branch.pin)).toEqual([3, 2, 1, 4])
   const tap = tree.routes.at(-1)!
   expect(solver.grid.point(tap.path.at(-1)!)).toEqual({ x: 0, y: 0 })
-  expect(tree.routes.reduce((sum, branch) => sum + branch.path.length - 1, 0)).toBe(80)
+  expect(
+    tree.routes.reduce((sum, branch) => sum + branch.path.length - 1, 0),
+  ).toBe(80)
 })
