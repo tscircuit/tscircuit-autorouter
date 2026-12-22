@@ -60,6 +60,8 @@ export const pipeline9TraceRefinementSteps = [
       return [
         {
           hdRoutes: newHdRoutes,
+          // Keep the repair search independent of finishing cuts.
+          enableChamfers: false,
           obstacles: pipeline.srj.obstacles,
           connMap: pipeline.connMap,
           colorMap: pipeline.colorMap,
