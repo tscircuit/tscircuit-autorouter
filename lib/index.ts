@@ -121,3 +121,10 @@ export {
   Pipeline9HighDensitySolver,
   type Pipeline9HighDensitySolverParams,
 } from "./autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/Pipeline9HighDensitySolver"
+export {
+  NegotiatedRoutingSolver,
+  prepareGrid,
+  type RoutingProblem,
+} from "./solvers/NegotiatedRoutingSolver/NegotiatedRoutingSolver"
+export { terminalAccess } from "./solvers/NegotiatedRoutingSolver/terminalAccess"
+export type { RoutingGrid } from "./solvers/NegotiatedRoutingSolver/RoutingGrid"

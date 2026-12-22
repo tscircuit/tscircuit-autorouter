@@ -1,0 +1,70 @@
+export type Point = { x: number; y: number }
+export type PortId = string
+export type NetId = string
+export type ConnectionName = string
+
+export interface Contact extends Point {
+  id: PortId
+  layers: string[]
+}
+
+export interface Network {
+  key: NetId
+  width: number
+  pins: Contact[]
+  plane?: string
+}
+
+export interface Shape extends Point {
+  width: number
+  height: number
+  round: boolean
+  angle: number
+  layers: string[]
+  owner?: NetId
+  mechanicalHole?: boolean
+  pourExclusion?: boolean
+}
+
+export interface Board {
+  nets: Network[]
+  layers: string[]
+  outline: Point[]
+  pitch: number
+  anchor: Point
+  clearance: number
+  holeClearance: number
+  viaDiameter: number
+  edgeClearance: number
+  obstacles: Shape[]
+}
+
+export interface Terminal extends Contact {
+  cell: number
+  plated: boolean
+  joined: boolean
+}
+
+export interface Branch {
+  pin: number
+  path: number[]
+  planeDrop: boolean
+}
+
+export interface Net extends Network {
+  id: number
+  profile: number
+  pins: Terminal[]
+  routes: Branch[]
+  misses: number
+  conflicts: number
+  timed: boolean
+  limit: number
+  carrierLayer?: number
+}
+
+export interface LengthGroup {
+  members: NetId[]
+  skew: number
+  fixedLengths: number[]
+}
