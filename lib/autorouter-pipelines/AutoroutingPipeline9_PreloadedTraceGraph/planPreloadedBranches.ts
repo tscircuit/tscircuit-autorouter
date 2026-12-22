@@ -19,6 +19,7 @@ import {
   type CompletedBoardPlan,
   isBoardPlanClear,
 } from "./getBgaEscapeHdRoutes"
+import { getRectangularTapBoard } from "./getRectangularTapBoard"
 import { routePreloadedTaps } from "./routePreloadedTaps"
 
 type Wire = Extract<
@@ -63,7 +64,7 @@ export function planPreloadedBranches(
     srj.allowBlindAndBuriedVias ||
     srj.obstacles.some(
       (pad) =>
-        pad.isCopperPour ||
+        (srj.layerCount === 2 && pad.isCopperPour) ||
         pad.isFanoutSourceKeepout ||
         pad.representsFutureVia,
     )
@@ -74,15 +75,19 @@ export function planPreloadedBranches(
   const surface = planSurfaceBranches(srj)
   if (surface) return surface
 
-  const taps = routePreloadedTaps({ srj })
-  if (taps) return planTaps({ srj, taps })
+  const board = getRectangularTapBoard(srj)
+  if (!board) return
+  const taps = routePreloadedTaps({ srj: board })
+  if (taps) return planTaps({ srj, board, taps })
 }
 
 function* planTaps({
   srj,
+  board,
   taps,
 }: {
   srj: SimpleRouteJson
+  board: SimpleRouteJson
   taps: BranchRouting
 }): BoardPlanning {
   const plan = yield* completeBranches(srj, taps)
@@ -90,7 +95,7 @@ function* planTaps({
 
   // A narrow corridor between fixed traces can disappear on the coarse
   // grid. Refine once and validate the resulting copper at full width.
-  const fine = routePreloadedTaps({ srj, fine: true })
+  const fine = routePreloadedTaps({ srj: board, fine: true })
   if (fine) return yield* completeBranches(srj, fine)
 }
 
