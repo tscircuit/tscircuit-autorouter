@@ -15,9 +15,9 @@ jobs:
           ref: d49e612304014cc71d49f1833f1a27bd6603e462
       - uses: actions/download-artifact@v4
         with:
-          run-id: 50929590423
+          run-id: 50931272471
           github-token: ${{ github.token }}
-          pattern: diff-png-and-snap-svg-artifacts-node*
+          pattern: remaining-*
           path: ${{ runner.temp }}/snapshots
       - name: Collect the received SVGs for visual comparison
         run: |
@@ -43,4 +43,4 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git diff --cached --stat
           git commit -m "Collect received Ubuntu snapshots for review"
-          git push origin HEAD:refs/heads/review/received-corners-d49e6123
+          git push origin HEAD:refs/heads/review/received-extra-d49e6123
