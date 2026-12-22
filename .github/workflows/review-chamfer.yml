@@ -1,38 +1,46 @@
-name: Check the remaining full boards on Ubuntu
+name: Inspect Pipeline 9 snapshot changes
 on:
   push:
     branches: [review/chamfer-4322-images]
 permissions:
-  contents: read
+  actions: read
+  contents: write
 jobs:
-  review:
-    strategy:
-      fail-fast: false
-      matrix:
-        board:
-          - pipeline10-artix7-ddr-bus-length-matching
-          - pipeline9-paper-ddr3-allwinner-h3-k51
-          - pipeline9-paper-ddr3-zynq-clg400-full45
-          - pipeline9-butterstick-ddr-fixed-copper
-          - pipeline9-imx6-ddr-fixed-copper
-          - pipeline9-h616-eight-layer-via-in-pad-terminals
-          - pipeline9-h616-solitary-crossing
+  inspect:
     runs-on: ubuntu-24.04
-    timeout-minutes: 9
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
         with:
           ref: d49e612304014cc71d49f1833f1a27bd6603e462
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v1
+      - uses: actions/download-artifact@v4
         with:
-          bun-version: 1.4.3
-      - run: bun install
-      - run: timeout 300 bun test --timeout 295000 tests/repro/${{ matrix.board }}.test.ts
-      - if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: remaining-${{ matrix.board }}
-          path: tests/**/*.received.svg
-          if-no-files-found: ignore
-          retention-days: 1
+          run-id: 50929590423
+          github-token: ${{ github.token }}
+          pattern: diff-png-and-snap-svg-artifacts-node*
+          path: ${{ runner.temp }}/snapshots
+      - name: Collect the received SVGs for visual comparison
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, subprocess
+          root = Path(os.environ["RUNNER_TEMP"]) / "snapshots"
+          for src in sorted(root.glob("*/**/*.received.svg")):
+              part = src.relative_to(root)
+              rel = Path(*part.parts[1:])
+              if rel.parts[0] != "tests":
+                  rel = Path("tests") / rel
+              target = Path(str(rel).replace(".received.svg", ".snap.svg"))
+              assert target.parent.name == "__snapshots__" and target.resolve().is_relative_to(Path("tests").resolve())
+              if not target.is_file():
+                  print("Missing reference", target)
+                  continue
+              print(target)
+              target.write_bytes(src.read_bytes())
+              subprocess.run(["git","add","-u","--",str(target)],check=True)
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git diff --cached --stat
+          git commit -m "Collect received Ubuntu snapshots for review"
+          git push origin HEAD:refs/heads/review/received-corners-d49e6123
