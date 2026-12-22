@@ -4,6 +4,7 @@ import type {
 } from "@tscircuit/solver-utils/connection-tree-routing"
 import {
   type Channel,
+  type SurfaceChannelGrid,
   buildSurfaceChannelGrid,
   getCopperLayerNames,
   negotiateBranchChannels,
@@ -132,41 +133,72 @@ export function routePreloadedTaps({
     minViaPadDiameter: padDiameter,
     minViaHoleDiameter: holeDiameter,
   }
-  return routeGroups({ input, groups, signalLayers, fine })
+  const batches = Array.from(groups, ([width, channels]) => ({
+    width,
+    channels,
+  }))
+  const options = { input, signalLayers, fine }
+  // Only claim this board if the pads support an aligned routing grid.
+  const grid = buildTapGrid({ ...options, ...batches[0]! })
+  if (!grid) return
+  return routeGroups({ options, batches, grid })
 }
 
-// Each raster has one physical wire width. Subsequent groups see the
-// preceding wires at their original widths as well as the fixed copper.
-function* routeGroups({
+type TapGridOptions = {
+  input: ConnectionTreeBoard
+  signalLayers: Set<string>
+  fine: boolean
+}
+
+type WidthGroup = { width: TraceWidthMm; channels: Channel[] }
+
+function buildTapGrid({
+  channels,
+  width,
   input,
-  groups,
   signalLayers,
   fine,
+}: TapGridOptions & WidthGroup): SurfaceChannelGrid | null {
+  const connections = channels.map((c) => c.connection)
+  return buildSurfaceChannelGrid({
+    input: { ...input, connections },
+    signalLayers,
+    fine,
+    connections,
+    alignLaunches: true,
+    traceWidth: () => width,
+  })
+}
+
+// Each group sees all previously routed wires at their original widths.
+function* routeGroups({
+  options,
+  batches,
+  grid,
 }: {
-  fine: boolean
-  input: ConnectionTreeBoard
-  groups: Map<TraceWidthMm, Channel[]>
-  signalLayers: Set<string>
+  options: TapGridOptions
+  batches: WidthGroup[]
+  grid: SurfaceChannelGrid
 }): Generator<void, ConnectionTreeTrace[] | null> {
-  const traces = input.traces!.slice()
-  for (const [width, channels] of groups) {
-    const connections = channels.map((c) => c.connection)
-    const grid = buildSurfaceChannelGrid({
-      input: { ...input, connections, traces },
-      connections,
-      alignLaunches: true,
-      fine,
-      traceWidth: () => width,
-      signalLayers,
-    })
-    if (!grid) return null
+  const { input } = options
+  const traces = input.traces!
+  for (const [index, batch] of batches.entries()) {
+    if (index > 0) {
+      const next = buildTapGrid({ ...options, ...batch })
+      if (!next) return null
+      grid = next
+    }
+    const { channels } = batch
     const carriers = grid.layers.map((_, i) => i)
     for (const channel of channels) channel.carriers = carriers
     const paths = yield* negotiateBranchChannels({ grid, channels })
     if (!paths) return null
     for (const [i, branches] of paths.entries()) {
       for (const { from, to, path } of branches) {
-        const connection = { ...connections[i]!, pointsToConnect: [from, to] }
+        const connection = {
+          ...channels[i]!.connection,
+          pointsToConnect: [from, to],
+        }
         const trace = rawChannelTrace({
           input,
           connection,

@@ -70,9 +70,12 @@ export function planPreloadedBranches(
   )
     return
 
+  // The two-layer tree planner also supports pads without a ball grid.
+  const surface = planSurfaceBranches(srj)
+  if (surface) return surface
+
   const taps = routePreloadedTaps({ srj })
   if (taps) return planTaps({ srj, taps })
-  return planSurfaceBranches(srj)
 }
 
 function* planTaps({
