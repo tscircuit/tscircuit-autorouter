@@ -99,11 +99,23 @@ export function routeTree(
       const xy = q % grid.area
       barrels.push(xy)
       search.markBarrel(xy)
+      grid.padDrills.stampDrills({
+        xy,
+        profile: via,
+        counts: grid.noDrill,
+        delta: 1,
+      })
       for (let i = 0; i < clearance.length; i++)
         grid.noDrill[xy + clearance[i]]++
     }
   }
   for (const xy of barrels) {
+    grid.padDrills.stampDrills({
+      xy,
+      profile: via,
+      counts: grid.noDrill,
+      delta: -1,
+    })
     for (let i = 0; i < clearance.length; i++) grid.noDrill[xy + clearance[i]]--
   }
 }

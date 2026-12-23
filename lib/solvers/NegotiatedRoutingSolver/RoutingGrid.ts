@@ -1,3 +1,10 @@
+import {
+  applyToPoint,
+  compose,
+  rotateDEG,
+  translate,
+} from "transformation-matrix"
+import { PadDrills } from "./PadDrills"
 import type { Board, Branch, Net, NetId, Point, Shape } from "./types"
 
 type Boundary = { nx: number; ny: number; offset: number }
@@ -48,6 +55,7 @@ export class RoutingGrid {
   private readonly viaPadOwner: Int32Array
   readonly hasPadLaunches: boolean = false
   readonly noPlane: Uint8Array
+  readonly padDrills: PadDrills
   readonly offsets: Int32Array[][]
   constructor(readonly board: Board) {
     const { anchor, outline, layers, pitch, nets } = board
@@ -80,8 +88,10 @@ export class RoutingGrid {
     this.directions = [1, w + 1, w, w - 1, -1, -w - 1, -w, 1 - w]
     this.widths = [...new Set(nets.map((n) => n.width))].sort((a, b) => a - b)
     const profiles = this.widths.length
+    const drillGap = board.viaClearance ?? board.clearance
+    const largest = Math.max(board.viaDiameter, ...this.widths)
     const disk = Math.ceil(
-      (board.clearance + Math.max(board.viaDiameter, ...this.widths)) / pitch,
+      (Math.max(board.clearance, drillGap) + largest) / pitch,
     )
     const maskBytes = 4 * (profiles + 1) ** 2 * (2 * disk + 1) ** 2
     const bytes = this.cells * (32 + 9 * profiles) + 52 * this.area + maskBytes
@@ -96,6 +106,7 @@ export class RoutingGrid {
     if (
       board.edgeClearance < pitch ||
       board.clearance <= 0 ||
+      drillGap < board.clearance ||
       this.widths[0] <= 0
     ) {
       throw Error("Invalid routing clearance or trace width")
@@ -141,6 +152,7 @@ export class RoutingGrid {
         routes: [],
       })
     }
+    this.padDrills = new PadDrills(this)
     this.markEdges()
     for (const o of board.obstacles) this.addObstacle(o)
     for (const net of this.nets.values()) {
@@ -158,11 +170,17 @@ export class RoutingGrid {
     this.offsets = sizes.map((a, i) =>
       sizes.map((b, j) =>
         this.clearanceOffsets(
-          (a + b) / 2 + board.clearance,
+          (a + b) / 2 +
+            (i === profiles || j === profiles ? drillGap : board.clearance),
           i < profiles && j < profiles,
         ),
       ),
     )
+    this.padDrills.indexMasks()
+  }
+
+  drillPoint(xy: number): Point {
+    return this.padDrills.centers.get(xy % this.area) ?? this.point(xy)
   }
 
   // A through drill occupies the stack, but the unused stub is not in series.
@@ -196,7 +214,16 @@ export class RoutingGrid {
       for (const { nx, ny, offset } of planes)
         space = Math.min(space, x * nx + y * ny - offset)
       space -= edgeClearance
-      if (space < viaDiameter / 2 - 1e-8) this.noDrill[cell] = 1
+      const drill = this.padDrills.centers.get(cell)
+      let drillSpace = space
+      if (drill) {
+        drillSpace = Infinity
+        for (const { nx, ny, offset } of planes) {
+          const gap = drill.x * nx + drill.y * ny - offset - edgeClearance
+          drillSpace = Math.min(drillSpace, gap)
+        }
+      }
+      if (drillSpace < viaDiameter / 2 - 1e-8) this.noDrill[cell] = 1
       if (space >= this.widths[profiles - 1] / 2) continue
       for (let v = cell; v < this.cells; v += this.area) {
         for (let k = 0; k < profiles; k++) {
@@ -223,14 +250,17 @@ export class RoutingGrid {
         if (Math.hypot(p.x - o.x, p.y - o.y) < 0.01) p.plated = true
       }
     }
-    const drillGap = o.mechanicalHole ? holeClearance : clearance
-    let gap = drillGap
+    const drillGap = o.mechanicalHole
+      ? holeClearance
+      : (this.board.viaClearance ?? clearance)
+    let gap = o.mechanicalHole || o.via ? drillGap : clearance
     if (o.surfacePad) gap = this.board.traceToPadClearance ?? clearance
     const viaInPad = this.board.allowViaInPad && o.surfacePad && net
     const radius = o.round ? Math.min(o.width, o.height) / 2 : 0
-    const angle = (o.angle * Math.PI) / 180
-    const cos = Math.cos(angle)
-    const sin = Math.sin(angle)
+    const boardToObstacleTransform = compose(
+      rotateDEG(-o.angle),
+      translate(-o.x, -o.y),
+    )
     const profiles = this.widths.length
     // For a diagonal with length L, squared clearance to any point can
     // drop by at most L²/4 between the endpoints. Certify both ends so a
@@ -241,7 +271,7 @@ export class RoutingGrid {
     // An axial step can graze a rotated pad corner between its endpoints.
     // Bound its sagitta using half of one axial step.
     const axialLimits = this.widths.map((width) => {
-      if (o.angle % 90 === 0) return width / 2
+      if (!o.round && o.angle % 90 === 0) return width / 2
       return Math.hypot(width / 2 + gap, this.pitch / 2) - gap
     })
     const maxWidth = this.widths[profiles - 1]
@@ -254,34 +284,31 @@ export class RoutingGrid {
       for (let i = -r; i <= r; i++) {
         const cell = center + j * this.columns + i
         if (cell < 0 || cell >= this.area) continue
-        const p = this.point(cell)
-        const x = p.x - o.x
-        const y = p.y - o.y
-        const dx = Math.max(
-          0,
-          Math.abs(x * cos + y * sin) - o.width / 2 + radius,
-        )
-        const dy = Math.max(
-          0,
-          Math.abs(y * cos - x * sin) - o.height / 2 + radius,
-        )
+        const local = applyToPoint(boardToObstacleTransform, this.point(cell))
+        const dx = Math.max(0, Math.abs(local.x) - o.width / 2 + radius)
+        const dy = Math.max(0, Math.abs(local.y) - o.height / 2 + radius)
         const space = Math.sqrt(dx * dx + dy * dy) - radius - gap
+        const drill = this.padDrills.centers.get(cell)
+        const localDrill = drill
+          ? applyToPoint(boardToObstacleTransform, drill)
+          : local
+        const u = Math.abs(localDrill.x) - o.width / 2
+        const v = Math.abs(localDrill.y) - o.height / 2
+        const drillSpace =
+          Math.hypot(Math.max(0, u + radius), Math.max(0, v + radius)) - radius
         if (o.pourExclusion || o.viaExclusion) {
           // Plane cutouts and keepouts can both allow wires. Only a
           // keepout forbids an unrelated through barrel at the same XY.
-          if (o.pourExclusion && space < viaDiameter / 2) this.noPlane[cell] = 1
-          if (o.viaExclusion && space + gap <= viaDiameter / 2 + 1e-6)
+          if (o.pourExclusion && drillSpace - gap < viaDiameter / 2)
+            this.noPlane[cell] = 1
+          if (o.viaExclusion && drillSpace <= viaDiameter / 2 + 1e-6)
             this.noDrill[cell] = 1
           continue
         }
-        if (space + gap < viaDiameter / 2 + drillGap - 1e-7) {
+        if (drillSpace < viaDiameter / 2 + drillGap - 1e-7) {
           // A filled through via can land on the matching SMT pad only
           // if the entire annulus fits. Check both faces independently.
-          const inset = Math.min(
-            o.width / 2 - Math.abs(x * cos + y * sin),
-            o.height / 2 - Math.abs(y * cos - x * sin),
-          )
-          const inside = o.round ? -(space + gap) : inset
+          const inside = o.round ? -drillSpace : -Math.max(u, v)
           const previous = this.viaPadOwner[cell]
           if (
             !viaInPad ||
@@ -347,6 +374,7 @@ export class RoutingGrid {
         const xy = q % area
         const mask = offsets[through ? profiles : net.profile]
         for (let k = 0; k < profiles; k++) {
+          if (through) this.padDrills.stampWire({ xy, profile: k, delta })
           const stencil = mask[k]
           for (let t = 0; t < stencil.length; t++) {
             const shift = stencil[t]
@@ -357,6 +385,10 @@ export class RoutingGrid {
             for (let v = xy + shift; v < cells; v += area)
               tracks[v * profiles + k] += delta
           }
+        }
+        if (this.padDrills.centers.size) {
+          const profile = through ? profiles : net.profile
+          this.padDrills.stampDrills({ xy, profile, counts: drills, delta })
         }
         const drillMask = mask[profiles]
         for (let t = 0; t < drillMask.length; t++)

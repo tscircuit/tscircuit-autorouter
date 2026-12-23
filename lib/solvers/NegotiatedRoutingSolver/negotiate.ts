@@ -53,6 +53,31 @@ function scan(
   return collisions
 }
 
+// Reset both directions of the conflict counts. A saved route set is
+// complete, but its congestion history belongs to an earlier round.
+function restoreContest({
+  search,
+  nets,
+  routes,
+  footprints,
+}: {
+  search: GridSearch
+  nets: Net[]
+  routes: Net["routes"][]
+  footprints: Map<Net, Footprint>
+}): void {
+  search.history.fill(0)
+  for (const [i, net] of nets.entries()) {
+    search.grid.stamp(net, -1)
+    net.routes = routes[i]
+    net.misses = 0
+    footprints.set(net, insert(net, search))
+  }
+  for (const net of nets) {
+    scan({ net, footprint: footprints.get(net)! }, search)
+  }
+}
+
 interface RoundReport {
   round: number
   missing: number
@@ -66,25 +91,46 @@ export function* negotiate(
 ): Generator<RoundReport | undefined> {
   const { grid } = search
   const nets = Array.from(grid.nets.values())
-  const order = [
+  const initialOrder = [
     ...nets.filter((n) => n.timed).reverse(),
     ...nets.filter((n) => !n.timed),
   ]
+  let order = initialOrder.slice()
   const footprints = new Map<Net, Footprint>()
+  // Allow a single crossing to be negotiated for less than a layer change.
+  // Otherwise blocking one exit can displace an entire chain of neighbours.
+  const { wideDrillSpacing } = search
+  const ceiling = wideDrillSpacing ? search.negotiatedDrillCost / 2 : 64
+  let saturatedRounds = 0
+  let lastContest: Net["routes"][] | undefined
+  let resetHistory = false
   let stalls = 0
   let best = Infinity
   for (let round = 0; ; round++) {
     search.expanded = 0
     search.price = Math.min(
-      64,
+      ceiling,
       Math.fround(2.5 + Math.fround(round * Math.fround(0.85))),
     )
-    // Release the present congestion penalty after a plateau. History is
-    // retained so displaced routes can challenge their neighbours.
+    saturatedRounds = search.price === ceiling ? saturatedRounds + 1 : 0
+    // A final two-net dispute no longer needs the penalties accumulated
+    // while all the other nets were moving. Retry the best arrangement
+    // once against the actual occupied copper if negotiation stalls.
+    if (stalls >= 6 && lastContest) {
+      restoreContest({ search, nets, routes: lastContest, footprints })
+      order = initialOrder.slice()
+      resetHistory = true
+      lastContest = undefined
+      stalls = 0
+      best = Infinity
+    }
     const plateau = stalls >= 6
-    const tryFreeExit = plateau && grid.hasPadLaunches
+    // After three full passes at the ceiling, try the remaining exits
+    // with existing copper held fixed before displacing another tree.
+    const probe = wideDrillSpacing && saturatedRounds > 3
+    const tryFreeExit = (plateau || probe) && grid.hasPadLaunches
     if (plateau) {
-      search.price = 1.5
+      search.price = wideDrillSpacing ? Math.sqrt(search.price) : 1.5
       stalls = 0
     }
     for (const net of order) {
@@ -117,6 +163,11 @@ export function* negotiate(
     yield { round, missing, conflicts, cells, expanded: search.expanded }
     if (!missing && !conflicts) return
     const score = missing * 1000 + conflicts * 10 + cells
+    // One remaining crossing is reported by both owners.
+    const singleConflict = !missing && conflicts === 2
+    if (wideDrillSpacing && !resetHistory && singleConflict && score < best) {
+      lastContest = nets.map((net) => net.routes)
+    }
     stalls = score < best ? 0 : stalls + 1
     best = Math.min(score, best)
     order.reverse()
