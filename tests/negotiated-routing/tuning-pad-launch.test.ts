@@ -37,7 +37,9 @@ test("a tuned diagonal launch leaves room between bends at an off-grid pad", () 
   const { path } = net.routes[0]
   const turns = path.filter(
     (cell, i) =>
-      i === 0 || i === path.length - 1 || cell - path[i - 1] !== path[i + 1] - cell,
+      i === 0 ||
+      i === path.length - 1 ||
+      cell - path[i - 1] !== path[i + 1] - cell,
   )
   for (let i = 1; i < turns.length; i++) {
     if (turns[i] >= grid.area || turns[i - 1] >= grid.area) continue

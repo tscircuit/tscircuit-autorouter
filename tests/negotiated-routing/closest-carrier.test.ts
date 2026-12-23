@@ -14,7 +14,11 @@ test("overlapping skew groups follow the nearer reference in either direction", 
       width: 0.12,
     })
     const far = { start: { x: -3, y: 2 }, end: { x: 3, y: 2 }, layer: "inner1" }
-    const near = { start: { x: 3, y: 1 }, end: { x: -3, y: 1 }, layer: "inner2" }
+    const near = {
+      start: { x: 3, y: 1 },
+      end: { x: -3, y: 1 },
+      layer: "inner2",
+    }
     for (const carrier of [far, near]) {
       timing.push({
         members: ["data"],

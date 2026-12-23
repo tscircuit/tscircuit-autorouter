@@ -8,7 +8,10 @@ test("length matching includes both used spans of a through barrel", () => {
   const { board } = problem
   board.layers = ["top", "inner2", "bottom"]
   board.layerDepths = { top: 0.02, inner2: 0.22, bottom: 1.52 }
-  for (const [key, y] of [["inner2", -2], ["bottom", 2]] as const) {
+  for (const [key, y] of [
+    ["inner2", -2],
+    ["bottom", 2],
+  ] as const) {
     board.nets.push({
       key,
       allowedLayers: ["top", key],
