@@ -302,6 +302,32 @@ function tune(
   return length
 }
 
+type Detour = "direct" | "via" | "track"
+
+// A shortest path can leave no tuning room. Discourage reuse of the
+// current drill sites or trace corridor for one strict search at a time.
+// Refinement starts with empty congestion history.
+function priceDetour(
+  { net, detour, cost }: { net: Net; detour: Detour; cost: number },
+  { grid, history }: GridSearch,
+): void {
+  if (detour === "direct") return
+  const via = detour === "via"
+  const profile = via ? grid.widths.length : net.profile
+  const offsets = grid.offsets[profile][profile]
+  for (const cell of grid.occupied(net.routes[0])) {
+    if ((cell >= grid.cells) !== via) continue
+    const layer = Math.floor(cell / grid.area)
+    for (const d of offsets) {
+      const q = cell + d
+      if (Math.floor(q / grid.area) !== layer) continue
+      if (Math.abs((cell % grid.columns) - (q % grid.columns)) > grid.columns / 2)
+        continue
+      history[q] = cost
+    }
+  }
+}
+
 function tuneCarrier(
   { goal, blocked }: { goal: Goal; blocked: Uint8Array },
   search: GridSearch,
@@ -310,20 +336,25 @@ function tuneCarrier(
   const { grid } = search
   let best = tune({ net, goal, blocked }, search)
   const target = Math.min(goal.lower, goal.upper) - 2 * grid.pitch
-  const preferred = search.preferredLayers.get(net)
-  for (const offset of preferred ?? net.layerOffsets) {
-    if (best >= target) break
-    const z = offset / grid.area
-    if (grid.board.layers[z] === net.pins[0].layers[0]) continue
-    const trial: Net = { ...net, carrierLayer: z }
-    routeTree(trial, search)
-    if (trial.misses) continue
-    bevel(trial, search)
-    if (measure(trial, grid).length > goal.upper) continue
-    const next = tune({ net: trial, goal, blocked }, search)
-    if (next <= best) continue
-    net.routes = trial.routes
-    best = next
+  const layers = search.preferredLayers.get(net) ?? net.layerOffsets
+  for (const detour of ["direct", "via", "track"] as const) {
+    const cost = detour === "via" ? search.drillCost : 1
+    for (const offset of layers) {
+      if (best >= target) return
+      const z = offset / grid.area
+      if (grid.board.layers[z] === net.pins[0].layers[0]) continue
+      const trial: Net = { ...net, carrierLayer: z }
+      priceDetour({ net, detour, cost }, search)
+      routeTree(trial, search)
+      priceDetour({ net, detour, cost: 0 }, search)
+      if (trial.misses) continue
+      bevel(trial, search)
+      if (measure(trial, grid).length > goal.upper) continue
+      const next = tune({ net: trial, goal, blocked }, search)
+      if (next <= best) continue
+      net.routes = trial.routes
+      best = next
+    }
   }
 }
 

@@ -40,6 +40,10 @@ export class GridSearch {
   expanded = 0
   strict = false
 
+  get drillCost(): number {
+    return 2.5 / this.grid.pitch
+  }
+
   readonly preferredLayers: Map<Net, number[]>
 
   constructor(readonly grid: RoutingGrid, windows: TimingWindow[] = []) {
@@ -257,7 +261,7 @@ export class GridSearch {
       if (!heading || Math.abs(heading) > columns + 1) continue
       stepInfo.drills = count + 1
       stepInfo.lastDrill = xy
-      let drillCost = viaCost + (strict ? 2.5 / grid.pitch : 32)
+      let drillCost = viaCost + (strict ? this.drillCost : 32)
       if (mode === "prepaid" && count === 0) drillCost += bendCost
       for (const offset of layers) {
         const v = offset + xy
