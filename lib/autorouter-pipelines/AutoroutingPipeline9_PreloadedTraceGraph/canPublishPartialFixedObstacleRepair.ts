@@ -1,13 +1,16 @@
-import { createPcbPadElements } from "lib/utils/convertToCircuitJson"
 import type { SimpleRouteJson } from "lib/types"
+import { createPcbPadElements } from "lib/utils/convertToCircuitJson"
+import { consumeUnchangedInputPortConnectivityError } from "./consumeUnchangedInputPortConnectivityError"
 import { isViaPadClearanceError } from "./isViaPadClearanceError"
 import type { Pipeline9DrcError } from "./pipeline9JointDrcRepairUtils"
 
 /**
  * Partial publication permits inherited pad and board-edge errors that did
- * not worsen, and a trace that was already missing the same port before the
- * repair. Call only after the physical obstacle and new-via guards pass.
- * New connectivity and moving copper errors require a complete repair.
+ * not worsen, a trace already missing the same `missing_pcb_port_id`, and
+ * pre-existing port connectivity errors that remain identical to the stage
+ * input (matched at most once). Call only after the physical obstacle and
+ * new-via guards pass. Unknown, portless disconnected-endpoint, newly
+ * introduced connectivity, and moving-copper errors require a complete repair.
  */
 export const canPublishPartialFixedObstacleRepair = ({
   originalSrj,
@@ -69,6 +72,13 @@ export const canPublishPartialFixedObstacleRepair = ({
       continue
     }
     const prefix = `overlap_${error.pcb_trace_id}_`
+    const connectivityMatch = consumeUnchangedInputPortConnectivityError({
+      error,
+      overlapPrefix: prefix,
+      unmatchedErrors,
+    })
+    if (connectivityMatch === "mismatch") return false
+    if (connectivityMatch === "matched") continue
     const overlapPadId =
       error.type === "pcb_trace_error" &&
       typeof error.pcb_trace_error_id === "string" &&
