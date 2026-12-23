@@ -4,6 +4,8 @@ import type { RoutingGrid } from "./RoutingGrid"
 import type { LengthGroup, Net } from "./types"
 
 export type TimingWindow = {
+  minimum?: number
+  maximum?: number
   skew: number
   shortest: number
   longest: number

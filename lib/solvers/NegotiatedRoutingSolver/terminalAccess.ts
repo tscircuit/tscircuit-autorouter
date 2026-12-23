@@ -13,7 +13,7 @@ function exits(
   const sites = []
   for (let i = 0; i < queue.length && sites.length < 16; i++) {
     const a = queue[i]
-    if (!grid.noDrill[a % grid.area]) sites.push(a % grid.area)
+    if (grid.canDrill(a % grid.area, net.id)) sites.push(a % grid.area)
     if (a !== pin.cell && net.pins.some((p) => p.cell === a)) return
     for (const d of grid.directions) {
       if (visited.has(a + d) || !canMove(grid, { net, a, d })) continue

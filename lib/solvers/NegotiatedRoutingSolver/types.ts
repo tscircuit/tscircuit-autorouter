@@ -24,8 +24,10 @@ export interface Shape extends Point {
   angle: number
   layers: string[]
   owner?: NetId
+  surfacePad?: boolean
   mechanicalHole?: boolean
   pourExclusion?: boolean
+  viaExclusion?: boolean
 }
 
 export interface Board {
@@ -37,6 +39,8 @@ export interface Board {
   pitch: number
   anchor: Point
   clearance: number
+  traceToPadClearance?: number
+  allowViaInPad?: boolean
   holeClearance: number
   viaDiameter: number
   edgeClearance: number
@@ -69,6 +73,8 @@ export interface Net extends Network {
 }
 
 export interface LengthGroup {
+  minLength?: number
+  maxLength?: number
   members: NetId[]
   skew: number
   fixedLengths: number[]
