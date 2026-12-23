@@ -126,5 +126,10 @@ export {
   prepareGrid,
   type RoutingProblem,
 } from "./solvers/NegotiatedRoutingSolver/NegotiatedRoutingSolver"
+export {
+  matchTappedPairs,
+  type TapMatchingOptions,
+  type TappedPair,
+} from "./solvers/NegotiatedRoutingSolver/matchTappedPairs"
 export { terminalAccess } from "./solvers/NegotiatedRoutingSolver/terminalAccess"
 export type { RoutingGrid } from "./solvers/NegotiatedRoutingSolver/RoutingGrid"
