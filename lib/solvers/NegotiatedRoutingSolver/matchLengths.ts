@@ -153,19 +153,19 @@ function fit({ bank, run }: { bank: Bank; run: Run }, budget: Budget): void {
   const gain = 2 * run.unit
   const desired = Math.ceil((deficit / count - extra) / gain)
   const allowed = Math.floor((room / count - extra) / gain)
-  // Compare costs in mm. Charge one routing pitch per lobe so that a
-  // small residual does not justify a long row of closely spaced folds.
+  // A full lobe has eight 45-degree bends. Without a straight rise
+  // the two consecutive shoulders are collinear, leaving four bends.
+  // Price the actual turns in routing pitches to keep the score in mm.
   const separation = pitch * run.unit
   for (let depth = Math.min(desired, allowed); depth >= 0; depth--) {
     const added = count * (extra + gain * depth)
     const height = (2 * corner + depth) * run.unit
-    const score =
-      Math.abs(added - deficit) +
-      separation * count +
-      height / 2 +
-      run.unit * Math.abs(flat - pitch)
-    // Rounding up may overshoot. Once below the target, a shallower
-    // bank loses more length than it saves in height.
+    const bends = depth > 0 ? 8 : 4
+    const turns = separation * count * bends
+    const footprint = height + 2 * run.unit * Math.abs(flat - pitch)
+    const score = Math.abs(added - deficit) + (turns + footprint) / 8
+    // Rounding up may overshoot. Below the target, prefer the first
+    // feasible depth to keep as much of the needed length as possible.
     if (score >= best.score) {
       if (added <= deficit) break
       continue

@@ -1,13 +1,14 @@
 import { routeTree } from "./routeTree"
 import type { GridSearch } from "./GridSearch"
 import type { RoutingGrid } from "./RoutingGrid"
-import type { Net } from "./types"
+import type { LengthGroup, Net } from "./types"
 
 export type TimingWindow = {
   skew: number
   shortest: number
   longest: number
   nets: Net[]
+  fixedCarriers?: LengthGroup["fixedCarriers"]
 }
 
 type RouteCost = { length: number; vertical: number; vias: number; bends: number }

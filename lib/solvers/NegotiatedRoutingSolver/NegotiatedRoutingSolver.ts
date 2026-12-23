@@ -24,7 +24,7 @@ export function prepareGrid({ board, joined }: RoutingProblem): RoutingGrid {
 }
 
 function getWindows(groups: LengthGroup[], grid: RoutingGrid): TimingWindow[] {
-  return groups.map(({ skew, fixedLengths, members }) => {
+  return groups.map(({ skew, fixedLengths, members, fixedCarriers }) => {
     const shortest = Math.min(...fixedLengths)
     const longest = Math.max(0, ...fixedLengths)
     const guard = Math.min(grid.widths[0] + grid.board.clearance, skew / 2)
@@ -43,7 +43,7 @@ function getWindows(groups: LengthGroup[], grid: RoutingGrid): TimingWindow[] {
       net.limit = Math.min(net.limit, shortest + skew - guard)
       return net
     })
-    return { skew, nets, shortest, longest }
+    return { skew, nets, shortest, longest, fixedCarriers }
   })
 }
 

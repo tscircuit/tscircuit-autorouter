@@ -72,4 +72,6 @@ export interface LengthGroup {
   members: NetId[]
   skew: number
   fixedLengths: number[]
+  /** Routed references with a single known carrier layer. */
+  fixedCarriers?: { start: Point; end: Point; layer: string }[]
 }

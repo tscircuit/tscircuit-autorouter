@@ -133,8 +133,13 @@ export class GridSearch {
     for (let i = 1; i < branch.path.length; i++) {
       const q = branch.path[i]
       if (Math.abs(q - branch.path[i - 1]) < area) continue
-      if (last >= 0 && this.tooClose(last, q % area))
-        return this.search(request.pin, mode)
+      if (last >= 0 && this.tooClose(last, q % area)) {
+        const spaced = this.search(request.pin, mode)
+        if (spaced || !this.preferredLayers.has(net)) return spaced
+        // A cheaper new drill can displace an existing path before its
+        // first step. Account for that step before giving up this band.
+        return this.search(request.pin, "prepaid")
+      }
       last = q % area
     }
     // The final plane drop is implicit in the path.
@@ -204,7 +209,7 @@ export class GridSearch {
         previous >= cells ? previous - cells + landing : previous
       const heading = previous < 0 ? 0 : u - previousCell
       const prepaid =
-        mode === "prepaid" && count === 1 && Math.abs(heading) === area
+        mode === "prepaid" && count === 1 && Math.abs(heading) >= area
       stepInfo.from = state
       stepInfo.drills = count
       stepInfo.lastDrill = lastDrill
