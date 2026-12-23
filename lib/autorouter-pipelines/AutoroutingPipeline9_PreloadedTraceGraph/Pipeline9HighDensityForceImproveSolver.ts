@@ -232,11 +232,12 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
       this.inputSrj.minTraceToPadEdgeClearance ??
       this.inputSrj.defaultObstacleMargin ??
       RELAXED_DRC_OPTIONS.traceClearance
-    const viaToPadClearance = this.hasImmutableCopper
-      ? (getViaToPadClearance(this.inputSrj) ?? traceClearance)
-      : (this.inputSrj.minViaEdgeToPadEdgeClearance ??
-        this.inputSrj.minTraceToPadEdgeClearance ??
-        RELAXED_DRC_OPTIONS.traceClearance)
+    const viaToPadClearance =
+      getViaToPadClearance(this.inputSrj) ??
+      (this.hasImmutableCopper
+        ? traceClearance
+        : (this.inputSrj.minTraceToPadEdgeClearance ??
+          RELAXED_DRC_OPTIONS.traceClearance))
     const routeBounds = getPipeline9RouteBounds({
       route,
       margin: route.viaDiameter + Math.max(traceClearance, viaToPadClearance),
