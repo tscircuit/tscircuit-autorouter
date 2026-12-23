@@ -71,6 +71,8 @@ export interface EscapeViaLocationSolverOptions {
   viaDiameter?: number
   minTraceWidth?: number
   obstacleMargin?: number
+  /** Via-only keepouts that allow traces while blocking escape vias. */
+  viaKeepoutObstacles?: readonly Obstacle[]
 }
 
 interface PointPlacementPlan {
@@ -115,6 +117,7 @@ export class EscapeViaLocationSolver extends BaseSolver {
   nextEscapeViaIndex = 0
   private readonly initiallyConnectedMap: ConnectivityMap
   private readonly connMap: ConnectivityMap
+  private readonly viaKeepoutObstacles: readonly Obstacle[]
 
   constructor(
     public readonly ogSrj: SimpleRouteJson,
@@ -142,6 +145,7 @@ export class EscapeViaLocationSolver extends BaseSolver {
     this.initiallyConnectedMap =
       getInitiallyConnectedMapFromSimpleRouteJson(ogSrj)
     this.connMap = opts.connMap ?? getConnectivityMapFromSimpleRouteJson(ogSrj)
+    this.viaKeepoutObstacles = opts.viaKeepoutObstacles ?? []
   }
 
   private getConnectionNetIds(connection: SimpleRouteConnection): Set<string> {
@@ -642,6 +646,18 @@ export class EscapeViaLocationSolver extends BaseSolver {
       minClearance = Math.min(minClearance, clearance)
 
       if (minClearance + GEOMETRIC_TOLERANCE < this.requiredViaToPadClearance) {
+        return minClearance
+      }
+    }
+
+    for (const keepout of this.viaKeepoutObstacles) {
+      const keepoutZs = this.getObstacleZs(keepout)
+      if (!keepoutZs.some((z) => z >= spanMinZ && z <= spanMaxZ)) {
+        continue
+      }
+      const clearance = pointToBoxDistance(candidate, keepout) - this.viaRadius
+      minClearance = Math.min(minClearance, clearance)
+      if (minClearance + GEOMETRIC_TOLERANCE < 0) {
         return minClearance
       }
     }

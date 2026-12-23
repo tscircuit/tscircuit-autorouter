@@ -19,6 +19,7 @@ import { PreloadedTraceGraphSolver } from "./PreloadedTraceGraphSolver"
 import { MergedComponentTopologyView } from "../AutoroutingPipeline7_MultiGraph/MergedComponentTopologyView"
 import { definePipeline9Step } from "./definePipeline9Step"
 import { cutNodesAlongFixedCopper } from "./cutNodesAlongFixedCopper"
+import { splitNodesAroundViaKeepouts } from "./splitNodesAroundViaKeepouts"
 import { ViaInPadRingSolver } from "./ViaInPadRingSolver"
 
 function getComponentCapacityMeshNodeIds(
@@ -76,6 +77,7 @@ export const pipeline9TopologySteps = [
         viaDiameter: pipeline.viaDiameter,
         minTraceWidth: pipeline.minTraceWidth,
         obstacleMargin: pipeline.srj.defaultObstacleMargin ?? 0.15,
+        viaKeepoutObstacles: pipeline.viaKeepoutObstacles,
       },
     ],
     onSolved: (pipeline) => {
@@ -183,7 +185,13 @@ export const pipeline9TopologySteps = [
       pipeline.minNodeArea,
     ],
     onSolved: (pipeline) => {
-      const nodes = pipeline.nodeDimensionSubdivisionSolver!.outputNodes
+      const nodes = splitNodesAroundViaKeepouts({
+        nodes: pipeline.nodeDimensionSubdivisionSolver!.outputNodes,
+        viaKeepouts: pipeline.viaKeepoutObstacles,
+        viaDiameter: pipeline.viaDiameter,
+        layerCount: pipeline.srj.layerCount,
+        allowBlindAndBuriedVias: pipeline.srj.allowBlindAndBuriedVias,
+      })
       if (!pipeline.hasImmutableCopper) {
         pipeline.capacityNodes = nodes
         return
