@@ -33,12 +33,14 @@ export class RoutingGrid {
   readonly ox: number
   readonly oy: number
   readonly pitch: number
+  private readonly depths: number[]
   readonly columns: number
   readonly area: number
   readonly cells: number
   readonly directions: number[]
   readonly widths: number[]
   readonly nets = new Map<NetId, Net>()
+  readonly diagonalClear: Uint8Array
   readonly pad: Int32Array
   readonly tracks: Int32Array
   readonly drills: Int32Array
@@ -57,6 +59,13 @@ export class RoutingGrid {
     ) {
       throw Error("Invalid routing pitch, via diameter or layer stack")
     }
+    this.depths = layers.map((layer) => {
+      if (!board.layerDepths) return 0
+      const depth = board.layerDepths[layer]
+      if (!Number.isFinite(depth))
+        throw Error("Missing copper depth for " + layer)
+      return depth
+    })
     this.pitch = pitch
     this.ox =
       anchor.x - Math.floor((anchor.x - Math.min(...xs)) / pitch) * pitch
@@ -73,7 +82,7 @@ export class RoutingGrid {
       (board.clearance + Math.max(board.viaDiameter, ...this.widths)) / pitch,
     )
     const maskBytes = 4 * (profiles + 1) ** 2 * (2 * disk + 1) ** 2
-    const bytes = this.cells * (32 + 8 * profiles) + 48 * this.area + maskBytes
+    const bytes = this.cells * (32 + 9 * profiles) + 48 * this.area + maskBytes
     if (
       !Number.isFinite(bytes) ||
       !profiles ||
@@ -90,6 +99,7 @@ export class RoutingGrid {
       throw Error("Invalid routing clearance or trace width")
     }
     this.pad = new Int32Array(this.cells * profiles)
+    this.diagonalClear = new Uint8Array(this.pad.length).fill(1)
     this.tracks = new Int32Array(this.cells * profiles)
     this.drills = new Int32Array(this.area)
     this.noDrill = new Int32Array(this.area)
@@ -110,7 +120,13 @@ export class RoutingGrid {
         const cell = x + y * w + z * this.area
         return { ...pin, cell, joined: false, plated: false }
       })
+      const layerOffsets = layers.flatMap((layer, z) => {
+        if (n.allowedLayers && !n.allowedLayers.includes(layer)) return []
+        return [z * this.area]
+      })
+      if (!layerOffsets.length) throw Error("Empty routing layer domain")
       this.nets.set(n.key, {
+        layerOffsets,
         ...n,
         pins,
         id: i + 1,
@@ -124,6 +140,14 @@ export class RoutingGrid {
     }
     this.markEdges()
     for (const o of board.obstacles) this.addObstacle(o)
+    for (const net of this.nets.values()) {
+      for (const pin of net.pins) {
+        const offset = pin.cell - (pin.cell % this.area)
+        if (!pin.plated && !net.layerOffsets.includes(offset)) {
+          throw Error("Surface terminal outside allowed routing layers")
+        }
+      }
+    }
     const sizes = [...this.widths, board.viaDiameter]
     this.offsets = sizes.map((a, i) =>
       sizes.map((b, j) =>
@@ -133,6 +157,13 @@ export class RoutingGrid {
         ),
       ),
     )
+  }
+
+  // A through drill occupies the stack, but the unused stub is not in series.
+  viaTravel(from: number, to: number): number {
+    const start = this.depths[Math.floor(from / this.area)]
+    const end = this.depths[Math.floor(to / this.area)]
+    return Math.abs(end - start)
   }
 
   index(p: Point): number {
@@ -187,6 +218,12 @@ export class RoutingGrid {
     const cos = Math.cos(angle)
     const sin = Math.sin(angle)
     const profiles = this.widths.length
+    // For a diagonal with length L, squared clearance to any point can
+    // drop by at most L²/4 between the endpoints. Certify both ends so a
+    // chamfer can pass a corner even when an unused side cell is blocked.
+    const limits = this.widths.map(
+      (width) => Math.hypot(width / 2 + gap, this.pitch / Math.SQRT2) - gap,
+    )
     const maxWidth = this.widths[profiles - 1]
     const extent =
       (Math.hypot(o.width, o.height) + Math.max(maxWidth, viaDiameter)) / 2 +
@@ -214,10 +251,11 @@ export class RoutingGrid {
           continue
         }
         if (space < viaDiameter / 2 - 1e-7) this.noDrill[cell] = 1
-        if (space > maxWidth / 2) continue
+        if (space > limits[profiles - 1]) continue
         for (const z of zs) {
           const base = (cell + z * this.area) * profiles
           for (let k = 0; k < profiles; k++) {
+            if (space < limits[k]) this.diagonalClear[base + k] = 0
             if (space >= this.widths[k] / 2 - 1e-7) continue
             const prev = this.pad[base + k]
             this.pad[base + k] = prev && prev !== owner ? -1 : owner

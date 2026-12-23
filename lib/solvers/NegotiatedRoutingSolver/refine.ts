@@ -1,19 +1,26 @@
 import { routeTree } from "./routeTree"
 import type { GridSearch } from "./GridSearch"
 import type { RoutingGrid } from "./RoutingGrid"
-import type { Net } from "./types"
+import type { LengthGroup, Net } from "./types"
 
 export type TimingWindow = {
   skew: number
   shortest: number
   longest: number
   nets: Net[]
+  fixedCarriers?: LengthGroup["fixedCarriers"]
 }
 
-type RouteCost = { length: number; vias: number; bends: number }
+type RouteCost = {
+  length: number
+  vertical: number
+  vias: number
+  bends: number
+}
 
 export function measure(net: Net, grid: RoutingGrid): RouteCost {
   let length = 0
+  let vertical = 0
   let vias = 0
   let bends = 0
   for (const { path, planeDrop } of net.routes) {
@@ -23,6 +30,9 @@ export function measure(net: Net, grid: RoutingGrid): RouteCost {
       const d = path[i] - path[i - 1]
       if (Math.abs(d) >= grid.area) {
         vias++
+        const span = grid.viaTravel(path[i - 1], path[i])
+        vertical += span
+        length += span
         heading = 0
         continue
       }
@@ -32,7 +42,7 @@ export function measure(net: Net, grid: RoutingGrid): RouteCost {
       length += grid.pitch * (axial ? 1 : Math.SQRT2)
     }
   }
-  return { length, vias, bends }
+  return { length, vertical, vias, bends }
 }
 
 export function canMove(
@@ -83,9 +93,17 @@ export function bevel(net: Net, search: GridSearch): void {
       const ex = (c % columns) - (b % columns)
       const ey = Math.floor(c / columns) - Math.floor(b / columns)
       const d = dx && dy ? (c - a) / 2 : c - a
+      if (dx * ex + dy * ey !== 0) {
+        path[count++] = b
+        continue
+      }
+      const profiles = grid.widths.length
+      const clearChord =
+        a + d === c &&
+        grid.diagonalClear[a * profiles + net.profile] &&
+        grid.diagonalClear[c * profiles + net.profile]
       if (
-        dx * ex + dy * ey !== 0 ||
-        !canMove(grid, { net, a, d }) ||
+        (!clearChord && !canMove(grid, { net, a, d })) ||
         grid.tracks[(a + d) * grid.widths.length + net.profile]
       ) {
         path[count++] = b
