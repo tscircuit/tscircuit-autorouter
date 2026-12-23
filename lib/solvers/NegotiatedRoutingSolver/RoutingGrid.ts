@@ -238,6 +238,18 @@ export class RoutingGrid {
     return !this.noDrill[xy] && (!owner || owner === id)
   }
 
+  /** How far the closest point of an axial step to a shape can be from both
+   * ends of the step. It is zero for a round pad on the grid. */
+  private getGrazingOffset(shape: Shape): number {
+    const { ox, oy, pitch } = this
+    if (!shape.round && shape.angle % 90 === 0) return 0
+    if (!shape.round || shape.width !== shape.height) return pitch / 2
+    const offsets = [shape.x - ox, shape.y - oy].map((distance) =>
+      Math.abs(distance - Math.round(distance / pitch) * pitch),
+    )
+    return Math.max(...offsets)
+  }
+
   // A rectangular pad, slot or round-ended wire has a signed distance to
   // its inner rectangle minus its end radius. No staircase approximation.
   addObstacle(o: Shape): void {
@@ -268,12 +280,12 @@ export class RoutingGrid {
     const limits = this.widths.map(
       (width) => Math.hypot(width / 2 + gap, this.pitch / Math.SQRT2) - gap,
     )
-    // An axial step can graze a rotated pad corner between its endpoints.
-    // Bound its sagitta using half of one axial step.
-    const axialLimits = this.widths.map((width) => {
-      if (!o.round && o.angle % 90 === 0) return width / 2
-      return Math.hypot(width / 2 + gap, this.pitch / 2) - gap
-    })
+    // An axial step can graze a round pad or a rotated corner between its
+    // endpoints. Demand enough space at the endpoints to rule that out.
+    const offset = this.getGrazingOffset(o)
+    const axialLimits = this.widths.map(
+      (width) => Math.hypot(width / 2 + gap, offset) - gap,
+    )
     const maxWidth = this.widths[profiles - 1]
     const extent =
       (Math.hypot(o.width, o.height) + Math.max(maxWidth, viaDiameter)) / 2 +
