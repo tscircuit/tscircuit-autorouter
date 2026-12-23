@@ -40,6 +40,7 @@ export class RoutingGrid {
   readonly directions: number[]
   readonly widths: number[]
   readonly nets = new Map<NetId, Net>()
+  readonly diagonalClear: Uint8Array
   readonly pad: Int32Array
   readonly tracks: Int32Array
   readonly drills: Int32Array
@@ -80,7 +81,7 @@ export class RoutingGrid {
       (board.clearance + Math.max(board.viaDiameter, ...this.widths)) / pitch,
     )
     const maskBytes = 4 * (profiles + 1) ** 2 * (2 * disk + 1) ** 2
-    const bytes = this.cells * (32 + 8 * profiles) + 48 * this.area + maskBytes
+    const bytes = this.cells * (32 + 9 * profiles) + 48 * this.area + maskBytes
     if (
       !Number.isFinite(bytes) ||
       !profiles ||
@@ -97,6 +98,7 @@ export class RoutingGrid {
       throw Error("Invalid routing clearance or trace width")
     }
     this.pad = new Int32Array(this.cells * profiles)
+    this.diagonalClear = new Uint8Array(this.pad.length).fill(1)
     this.tracks = new Int32Array(this.cells * profiles)
     this.drills = new Int32Array(this.area)
     this.noDrill = new Int32Array(this.area)
@@ -215,6 +217,12 @@ export class RoutingGrid {
     const cos = Math.cos(angle)
     const sin = Math.sin(angle)
     const profiles = this.widths.length
+    // For a diagonal with length L, squared clearance to any point can
+    // drop by at most L²/4 between the endpoints. Certify both ends so a
+    // chamfer can pass a corner even when an unused side cell is blocked.
+    const limits = this.widths.map((width) =>
+      Math.hypot(width / 2 + gap, this.pitch / Math.SQRT2) - gap,
+    )
     const maxWidth = this.widths[profiles - 1]
     const extent =
       (Math.hypot(o.width, o.height) + Math.max(maxWidth, viaDiameter)) / 2 +
@@ -242,10 +250,11 @@ export class RoutingGrid {
           continue
         }
         if (space < viaDiameter / 2 - 1e-7) this.noDrill[cell] = 1
-        if (space > maxWidth / 2) continue
+        if (space > limits[profiles - 1]) continue
         for (const z of zs) {
           const base = (cell + z * this.area) * profiles
           for (let k = 0; k < profiles; k++) {
+            if (space < limits[k]) this.diagonalClear[base + k] = 0
             if (space >= this.widths[k] / 2 - 1e-7) continue
             const prev = this.pad[base + k]
             this.pad[base + k] = prev && prev !== owner ? -1 : owner

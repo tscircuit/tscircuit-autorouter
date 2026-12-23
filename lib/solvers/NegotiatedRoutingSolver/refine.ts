@@ -84,9 +84,17 @@ export function bevel(net: Net, search: GridSearch): void {
       const ex = (c % columns) - (b % columns)
       const ey = Math.floor(c / columns) - Math.floor(b / columns)
       const d = dx && dy ? (c - a) / 2 : c - a
+      if (dx * ex + dy * ey !== 0) {
+        path[count++] = b
+        continue
+      }
+      const profiles = grid.widths.length
+      const clearChord =
+        a + d === c &&
+        grid.diagonalClear[a * profiles + net.profile] &&
+        grid.diagonalClear[c * profiles + net.profile]
       if (
-        dx * ex + dy * ey !== 0 ||
-        !canMove(grid, { net, a, d }) ||
+        (!clearChord && !canMove(grid, { net, a, d })) ||
         grid.tracks[(a + d) * grid.widths.length + net.profile]
       ) {
         path[count++] = b

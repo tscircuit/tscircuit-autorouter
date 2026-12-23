@@ -121,6 +121,11 @@ export class GridSearch {
         return this.search(request.pin, true)
       last = q % area
     }
+    // The final plane drop is implicit in the path.
+    if (branch.planeDrop && last >= 0) {
+      const drop = branch.path.at(-1)! % area
+      if (this.tooClose(last, drop)) return this.search(request.pin, true)
+    }
     return branch
   }
 
@@ -220,8 +225,10 @@ export class GridSearch {
       const viaCost = f(
         f(cost + history[cells + xy]) + (drills[xy] ? f(price * 6) : 0),
       )
-      if (plane) {
-        if ((!strict || !grid.noPlane[xy]) && f(viaCost + 5) < bestDrop) {
+      // A pour cutout removes the plane contact, but still permits a
+      // through via to reach a connected branch on another signal layer.
+      if (plane && (!strict || !grid.noPlane[xy])) {
+        if (f(viaCost + 5) < bestDrop) {
           bestDrop = f(viaCost + 5)
           end = state
           planeDrop = true

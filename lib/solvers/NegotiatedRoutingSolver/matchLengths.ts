@@ -1,4 +1,5 @@
 import type { GridSearch } from "./GridSearch"
+import type { RoutingGrid } from "./RoutingGrid"
 import { bevel, measure, type TimingWindow } from "./refine"
 import { routeTree } from "./routeTree"
 import type { Net } from "./types"
@@ -31,16 +32,30 @@ interface Bank {
 
 type Change = { score: number; path?: number[] }
 
+interface Probe {
+  dx: number
+  dy: number
+  offset: number
+}
+
+function crowding(cell: number, { grid, probes }: Budget): number {
+  const x = cell % grid.columns
+  const y = Math.floor((cell % grid.area) / grid.columns)
+  const center = cell * grid.widths.length
+  let occupied = 0
+  for (const { dx, dy, offset } of probes) {
+    if (x + dx < 0 || x + dx >= grid.columns) continue
+    if (y + dy < 0 || (y + dy) * grid.columns >= grid.area) continue
+    if (grid.tracks[center + offset]) occupied++
+  }
+  return occupied
+}
+
 function placeBank(
   { run, bank }: { run: Run; bank: Bank },
-  {
-    path,
-    clear,
-  }: {
-    path: number[]
-    clear: (cell: number) => boolean
-  },
+  budget: Budget,
 ): number[] | undefined {
+  const { path, clear } = budget
   const { corner, flat, spacing, count, depth } = bank
   const span = count * (4 * corner + flat) + (count - 1) * spacing
   const first = run.first + 2
@@ -58,6 +73,9 @@ function placeBank(
     [run.forward, spacing],
   ]
   const detour: number[] = []
+  let bestStart = -1
+  let bestDetour: number[] = []
+  let bestExposure = Infinity
   positions: for (let i = 0; i <= last - first; i++) {
     const start = middle + (i % 2 ? (i + 1) / 2 : -i / 2)
     let cell = path[start]
@@ -72,20 +90,34 @@ function placeBank(
     }
     if (cell !== path[start + span])
       throw Error("Tuning changed a carrier endpoint")
-    return [
-      ...path.slice(0, start + 1),
-      ...detour,
-      ...path.slice(start + span + 1),
-    ]
+    // Compare only the changed portion. A detour can also move a
+    // previously crowded straight run away from its neighbours.
+    let exposure = 0
+    for (const cell of detour) exposure += crowding(cell, budget)
+    for (let k = start + 1; k <= start + span; k++)
+      exposure -= crowding(path[k], budget)
+    if (exposure >= bestExposure) continue
+    bestExposure = exposure
+    bestStart = start
+    bestDetour = detour.slice()
   }
+  if (bestStart < 0) return
+  return [
+    ...path.slice(0, bestStart + 1),
+    ...bestDetour,
+    ...path.slice(bestStart + span + 1),
+  ]
 }
 
 interface Budget {
   deficit: number
   room: number
   pitch: number
+  width: number
   path: number[]
   clear: (cell: number) => boolean
+  grid: RoutingGrid
+  probes: Probe[]
   best: Change
 }
 
@@ -96,29 +128,40 @@ function fit({ bank, run }: { bank: Bank; run: Run }, budget: Budget): void {
   const gain = 2 * run.unit
   const desired = Math.ceil((deficit / count - extra) / gain)
   const allowed = Math.floor((room / count - extra) / gain)
+  // Compare costs in mm. Charge one routing pitch per lobe so that a
+  // small residual does not justify a long row of closely spaced folds.
+  const separation = pitch * run.unit
   for (let depth = Math.min(desired, allowed); depth >= 0; depth--) {
     const added = count * (extra + gain * depth)
     const height = (2 * corner + depth) * run.unit
-    const missing = Math.max(0, deficit - added)
     const score =
-      missing * 1000 +
-      height * 2 +
-      count * 0.32 +
-      0.15 * Math.abs(corner - 2) +
-      0.04 * Math.abs(flat - pitch) +
-      0.8 * (added - deficit)
-    if (score >= best.score) break
+      Math.abs(added - deficit) +
+      separation * count +
+      height / 2 +
+      run.unit * Math.abs(flat - pitch)
+    // Rounding up may overshoot. Once below the target, a shallower
+    // bank loses more length than it saves in height.
+    if (score >= best.score) {
+      if (added <= deficit) break
+      continue
+    }
     bank.depth = depth
     const path = placeBank({ run, bank }, budget)
     if (!path) continue
     best.score = score
     best.path = path
-    break
+    if (added <= deficit) break
   }
 }
 
 function searchBanks(run: Run, budget: Budget): void {
+  // A terminal run ends at the exact pad center, which may lie slightly
+  // off grid. Leave enough straight copper between turns that correcting
+  // the final angle cannot bridge the two legs of the bend.
+  const atPad = run.first === 0 || run.last === budget.path.length - 1
   for (const corner of [2, 3, 1, 4]) {
+    const shoulder = Math.SQRT2 * corner * run.unit
+    if (atPad && shoulder <= budget.width) continue
     const spacing = Math.max(2, budget.pitch - 2 * corner)
     for (let flat = spacing; flat <= spacing + 8; flat += 2) {
       const capacity =
@@ -150,14 +193,24 @@ function extend(
   const separation = board.clearance + net.width
   const clearance = Math.ceil(separation / pitch)
   const best: Change = { score: Infinity }
+  const vias = grid.occupied(net.routes[0]).filter((q) => q >= grid.cells)
+  const viaClearance = offsets[grid.widths.length][net.profile]
+  // Probe one track pitch beyond the hard clearance mask. The mask
+  // itself still decides legality for every width and every segment.
+  const probes = directions.map((direction, i) => {
+    const step = i % 2 === 0 ? pitch : pitch * Math.SQRT2
+    const cells = direction * Math.round(separation / step)
+    const dy = Math.round(cells / grid.columns)
+    const dx = cells - dy * grid.columns
+    return { dx, dy, offset: cells * grid.widths.length + net.profile }
+  })
   const clear = (cell: number): boolean => {
     const index = cell * grid.widths.length + net.profile
-    const owner = grid.pad[index]
     return (
       cell >= 0 &&
       cell < grid.cells &&
       !blocked[cell] &&
-      (!owner || owner === net.id) &&
+      !grid.pad[index] &&
       !grid.tracks[index]
     )
   }
@@ -178,6 +231,13 @@ function extend(
       for (const off of offsets[net.profile][net.profile])
         blocked[path[i] + off] = 1
     }
+    // A bend touching its own via or pad bypasses part of the tuned path.
+    // Through barrels occupy every layer, including the current run.
+    const layer = path[first] - (path[first] % grid.area)
+    for (const via of vias) {
+      const center = layer + (via % grid.area)
+      for (const off of viaClearance) blocked[center + off] = 1
+    }
     for (const side of [1, -1]) {
       searchBanks(
         {
@@ -195,8 +255,11 @@ function extend(
           room,
           path,
           clear,
+          grid,
+          probes,
           best,
           pitch: Math.ceil(separation / unit),
+          width: net.width,
         },
       )
     }
