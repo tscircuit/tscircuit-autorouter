@@ -1,3 +1,4 @@
+import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
 import { getViaLayers } from "high-density-repair03/lib"
 import type {
   ConnectionPoint,
@@ -5,19 +6,21 @@ import type {
   SimpleRouteJson,
 } from "lib/types"
 import { getConnectionPointLayers } from "lib/types"
-import { getConnectivityMapFromSimpleRouteJson } from "lib/utils/getConnectivityMapFromSimpleRouteJson"
 
 /** A fixed trace is already a path from its terminal to each of its vias. */
 export function getConnectionWithPreloadedViaAttachments({
   connection,
   inputSrj,
+  connMap,
 }: {
   connection: SimpleRouteConnection
+  /** A board with preloaded traces. */
   inputSrj: SimpleRouteJson
+  /** Connectivity of the whole `inputSrj`. */
+  connMap: ConnectivityMap
 }): SimpleRouteConnection {
-  if (!inputSrj.traces?.length || connection.path?.length) return connection
+  if (connection.path?.length) return connection
   if (connection.pointsToConnect.length !== 2) return connection
-  const connMap = getConnectivityMapFromSimpleRouteJson(inputSrj)
   const rootConnectionName =
     connection.__rootConnectionNames?.[0] ?? connection.name
   const pointsToConnect: ConnectionPoint[] = [...connection.pointsToConnect]

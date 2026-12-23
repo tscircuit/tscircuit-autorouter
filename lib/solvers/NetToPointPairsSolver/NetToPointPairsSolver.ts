@@ -8,6 +8,7 @@ import {
   getConnectionPointLayers,
 } from "lib/types"
 import { seededRandom } from "lib/utils/cloneAndShuffleArray"
+import { getConnectivityMapFromSimpleRouteJson } from "lib/utils/getConnectivityMapFromSimpleRouteJson"
 import { BaseSolver } from "../BaseSolver"
 import { buildMinimumSpanningTree } from "./buildMinimumSpanningTree"
 import { getConnectionWithPreloadedViaAttachments } from "./getConnectionWithPreloadedViaAttachments"
@@ -64,6 +65,8 @@ export class NetToPointPairsSolver extends BaseSolver {
   /** Generated pairs, before selecting attachment points on fixed copper. */
   readonly pointPairsBeforeViaAttachments: SimpleRouteConnection[] = []
   readonly initiallyConnectedMap: ConnectivityMap
+  /** Connectivity of `ogSrj`, built once for every pair that needs it. */
+  private boardConnMap?: ConnectivityMap
   /** Each connection's `path` as hops, in written order. */
   readonly pathHopsByConnectionName = new Map<ConnectionName, PathHop[]>()
 
@@ -157,10 +160,12 @@ export class NetToPointPairsSolver extends BaseSolver {
       connection.width = pathWidth
     }
     this.pointPairsBeforeViaAttachments.push(connection)
-    if (!pathEdge) {
+    if (!pathEdge && this.ogSrj.traces?.length) {
+      this.boardConnMap ??= getConnectivityMapFromSimpleRouteJson(this.ogSrj)
       connection = getConnectionWithPreloadedViaAttachments({
         connection,
         inputSrj: this.ogSrj,
+        connMap: this.boardConnMap,
       })
     }
     this.newConnections.push(connection)
