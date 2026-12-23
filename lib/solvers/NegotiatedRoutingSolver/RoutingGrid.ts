@@ -1,3 +1,9 @@
+import {
+  applyToPoint,
+  compose,
+  rotateDEG,
+  translate,
+} from "transformation-matrix"
 import { PadDrills } from "./PadDrills"
 import type { Board, Branch, Net, NetId, Point, Shape } from "./types"
 
@@ -251,9 +257,10 @@ export class RoutingGrid {
     if (o.surfacePad) gap = this.board.traceToPadClearance ?? clearance
     const viaInPad = this.board.allowViaInPad && o.surfacePad && net
     const radius = o.round ? Math.min(o.width, o.height) / 2 : 0
-    const angle = (o.angle * Math.PI) / 180
-    const cos = Math.cos(angle)
-    const sin = Math.sin(angle)
+    const boardToObstacleTransform = compose(
+      rotateDEG(-o.angle),
+      translate(-o.x, -o.y),
+    )
     const profiles = this.widths.length
     // For a diagonal with length L, squared clearance to any point can
     // drop by at most L²/4 between the endpoints. Certify both ends so a
@@ -277,23 +284,16 @@ export class RoutingGrid {
       for (let i = -r; i <= r; i++) {
         const cell = center + j * this.columns + i
         if (cell < 0 || cell >= this.area) continue
-        const p = this.point(cell)
-        const x = p.x - o.x
-        const y = p.y - o.y
-        const dx = Math.max(
-          0,
-          Math.abs(x * cos + y * sin) - o.width / 2 + radius,
-        )
-        const dy = Math.max(
-          0,
-          Math.abs(y * cos - x * sin) - o.height / 2 + radius,
-        )
+        const local = applyToPoint(boardToObstacleTransform, this.point(cell))
+        const dx = Math.max(0, Math.abs(local.x) - o.width / 2 + radius)
+        const dy = Math.max(0, Math.abs(local.y) - o.height / 2 + radius)
         const space = Math.sqrt(dx * dx + dy * dy) - radius - gap
-        const drill = this.padDrills.centers.get(cell) ?? p
-        const drillX = drill.x - o.x
-        const drillY = drill.y - o.y
-        const u = Math.abs(drillX * cos + drillY * sin) - o.width / 2
-        const v = Math.abs(drillY * cos - drillX * sin) - o.height / 2
+        const drill = this.padDrills.centers.get(cell)
+        const localDrill = drill
+          ? applyToPoint(boardToObstacleTransform, drill)
+          : local
+        const u = Math.abs(localDrill.x) - o.width / 2
+        const v = Math.abs(localDrill.y) - o.height / 2
         const drillSpace =
           Math.hypot(Math.max(0, u + radius), Math.max(0, v + radius)) - radius
         if (o.pourExclusion || o.viaExclusion) {
@@ -374,7 +374,7 @@ export class RoutingGrid {
         const xy = q % area
         const mask = offsets[through ? profiles : net.profile]
         for (let k = 0; k < profiles; k++) {
-          if (through) this.padDrills.stampWire(xy, k, delta)
+          if (through) this.padDrills.stampWire({ xy, profile: k, delta })
           const stencil = mask[k]
           for (let t = 0; t < stencil.length; t++) {
             const shift = stencil[t]
@@ -388,7 +388,7 @@ export class RoutingGrid {
         }
         if (this.padDrills.centers.size) {
           const profile = through ? profiles : net.profile
-          this.padDrills.stampDrills(xy, profile, drills, delta)
+          this.padDrills.stampDrills({ xy, profile, counts: drills, delta })
         }
         const drillMask = mask[profiles]
         for (let t = 0; t < drillMask.length; t++)

@@ -27,7 +27,15 @@ export class PadDrills {
     }
   }
 
-  private adjust(key: MaskKey, target: Cell, include: boolean): void {
+  private adjust({
+    key,
+    target,
+    include,
+  }: {
+    key: MaskKey
+    target: Cell
+    include: boolean
+  }): void {
     const map = include ? this.added : this.removed
     const cells = map.get(key)
     if (cells) cells.push(target)
@@ -80,19 +88,28 @@ export class PadDrills {
         if (blocked === mask.has(offset)) continue
         // A wire must exclude the drill exactly when the drill excludes
         // that wire. The final bank holds the reverse drill-to-wire masks.
-        this.adjust(profile * area + target, cell, blocked)
+        this.adjust({
+          key: profile * area + target,
+          target: cell,
+          include: blocked,
+        })
         const reverse = profile === via ? via : via + 1 + profile
-        this.adjust(reverse * area + cell, target, blocked)
+        this.adjust({ key: reverse * area + cell, target, include: blocked })
       }
     }
   }
 
-  stampDrills(
-    xy: Cell,
-    profile: number,
-    counts: Int32Array,
-    delta: number,
-  ): void {
+  stampDrills({
+    xy,
+    profile,
+    counts,
+    delta,
+  }: {
+    xy: Cell
+    profile: number
+    counts: Int32Array
+    delta: number
+  }): void {
     const key = profile * this.grid.area + xy
     const add = this.added.get(key)
     const remove = this.removed.get(key)
@@ -100,7 +117,15 @@ export class PadDrills {
     if (remove) for (const q of remove) counts[q] -= delta
   }
 
-  stampWire(xy: Cell, profile: number, delta: number): void {
+  stampWire({
+    xy,
+    profile,
+    delta,
+  }: {
+    xy: Cell
+    profile: number
+    delta: number
+  }): void {
     const { area, tracks, widths, cells } = this.grid
     const key = (widths.length + 1 + profile) * area + xy
     for (const q of this.added.get(key) ?? []) {
