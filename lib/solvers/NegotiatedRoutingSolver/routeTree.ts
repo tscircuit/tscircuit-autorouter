@@ -50,7 +50,11 @@ export function routeTree(
   net.routes = []
   net.misses = 0
   if (!net.plane && !tree.length) {
-    const start = pending.shift()!.pin
+    const root =
+      net.rootPortId === undefined
+        ? 0
+        : pending.findIndex(({ pin }) => net.pins[pin].id === net.rootPortId)
+    const [{ pin: start }] = pending.splice(root, 1)
     tree.push(start)
     search.markContact(net.pins[start])
   }

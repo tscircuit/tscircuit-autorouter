@@ -13,6 +13,10 @@ export interface Network {
   width: number
   pins: Contact[]
   plane?: string
+  /** Root an uncommitted tree at this contact. Joined copper takes priority. */
+  rootPortId?: PortId
+  /** Maximum number of new drills along a branch to the existing tree. */
+  maxBranchVias?: number
   /** Routing layers only. A through drill still occupies the entire stack. */
   allowedLayers?: string[]
 }
