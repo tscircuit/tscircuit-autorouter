@@ -17,5 +17,7 @@ test("the requested protection tap starts the tree regardless of pin order", () 
   expect(tree.routes.map((branch) => branch.pin)).toEqual([2, 0])
   expect(tree.routes[0].path.at(-1)).toBe(tree.pins[1].cell)
   net.rootPortId = "missing"
-  expect(() => new NegotiatedRoutingSolver(problem)).toThrow("routing tree root")
+  expect(() => new NegotiatedRoutingSolver(problem)).toThrow(
+    "routing tree root",
+  )
 })
