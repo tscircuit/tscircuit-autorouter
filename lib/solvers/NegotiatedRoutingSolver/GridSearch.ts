@@ -7,7 +7,8 @@ import type { Branch, Net, Terminal } from "./types"
 const f = Math.fround
 const diagonal = f(1.414214)
 const bendCost = 1.25
-const negotiatedDrillCost = 32
+const fullSearchBudget = 240_000
+const escapeSearchBudget = 40_000
 
 interface Step {
   cell: number
@@ -19,6 +20,15 @@ interface Step {
 }
 
 export class GridSearch {
+  readonly negotiatedDrillCost: number
+  readonly wideDrillSpacing: boolean
+
+  // Limit only provisional attempts to find a free exit. Final refinement
+  // and regular negotiation both retain the full search budget.
+  private get probingExit(): boolean {
+    return this.wideDrillSpacing && this.strict && this.price > 0
+  }
+
   readonly history: Float32Array
   readonly tree: Uint32Array
   private readonly seen: Uint32Array
@@ -53,6 +63,15 @@ export class GridSearch {
     readonly grid: RoutingGrid,
     windows: TimingWindow[] = [],
   ) {
+    const { board, pitch, hasPadLaunches } = grid
+    const gap = board.viaClearance ?? board.clearance
+    this.wideDrillSpacing = hasPadLaunches && gap > board.clearance
+    // On boards with extra drill clearance an early detour can occupy
+    // several neighbouring exits. Price a provisional hop in grid steps
+    // across two drill pitches. Refinement uses the full physical cost.
+    this.negotiatedDrillCost = this.wideDrillSpacing
+      ? Math.min(32, 2 * Math.ceil((board.viaDiameter + gap) / pitch))
+      : 32
     this.preferredLayers = preferredCarrierLayers({ grid, windows })
     // A bus can return to its launch layer only after leaving its carrier.
     // Track the return separately so it cannot be pruned by a cheaper launch.
@@ -100,7 +119,7 @@ export class GridSearch {
     // even when a straight line on the current layer looks cheaper.
     let score = cost + f(this.weight * estimate)
     if (this.singleTargetLayer && Math.floor(cell / area) !== this.targetLayer)
-      score += this.strict ? this.drillCost : negotiatedDrillCost
+      score += this.strict ? this.drillCost : this.negotiatedDrillCost
     entry.score = f(score)
     this.frontier.push(entry)
   }
@@ -116,12 +135,11 @@ export class GridSearch {
   }
 
   private tooClose(a: number, b: number): boolean {
-    const { columns, pitch, board } = this.grid
-    const dx = (a % columns) - (b % columns)
-    const dy = Math.floor(a / columns) - Math.floor(b / columns)
-    return (
-      Math.hypot(dx, dy) * pitch < board.viaDiameter + board.clearance - 1e-8
-    )
+    const { board } = this.grid
+    const p = this.grid.drillPoint(a)
+    const q = this.grid.drillPoint(b)
+    const gap = board.viaClearance ?? board.clearance
+    return Math.hypot(p.x - q.x, p.y - q.y) < board.viaDiameter + gap - 1e-8
   }
 
   find(
@@ -144,6 +162,7 @@ export class GridSearch {
     this.y = Math.floor((this.target % area) / columns)
     // A plane has no single destination. Search outward by cost.
     this.weight = f(this.strict ? 1.08 : 1.7)
+    if (this.probingExit) this.weight = 2
     if (net.plane) this.weight = 0
     const branch = this.search(request.pin, "direct")
     if (!branch) return
@@ -211,6 +230,7 @@ export class GridSearch {
     let bestDrop = Infinity
     let end = -1
     let planeDrop = false
+    const budget = this.probingExit ? escapeSearchBudget : fullSearchBudget
     let expanded = 0
     while (frontier.size > 0) {
       const state = frontier.cells[0]
@@ -226,7 +246,7 @@ export class GridSearch {
         planeDrop = false
         break
       }
-      if (++expanded > 240_000) break
+      if (++expanded > budget) break
       const count = this.viaCounts[state]
       const travel = this.distances[state]
       const lastDrill = this.lastVia[state]
@@ -294,7 +314,8 @@ export class GridSearch {
       if (Math.abs(heading) > columns + 1) continue
       stepInfo.drills = count + 1
       stepInfo.lastDrill = xy
-      let drillCost = viaCost + (strict ? this.drillCost : negotiatedDrillCost)
+      let drillCost =
+        viaCost + (strict ? this.drillCost : this.negotiatedDrillCost)
       if (mode === "prepaid" && count === 0) drillCost += bendCost
       for (const offset of layers) {
         const v = offset + xy

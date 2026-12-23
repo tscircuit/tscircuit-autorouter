@@ -171,6 +171,7 @@ export function* refine(
 ): Generator<void> {
   const { grid } = search
   search.history.fill(0)
+  search.price = 0
   search.strict = true
   const minimum = new Map<Net, number>()
   for (const { nets } of windows) {
