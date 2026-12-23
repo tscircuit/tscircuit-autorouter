@@ -358,7 +358,14 @@ function tuneCarrier(
   }
 }
 
-function range(group: TimingWindow, search: GridSearch) {
+interface LengthRange {
+  shortest: number
+  longest: number
+  longestPlanar: number
+  spanSpread: number
+}
+
+function range(group: TimingWindow, search: GridSearch): LengthRange {
   let longestPlanar = 0
   let minVertical = Infinity
   let maxVertical = 0

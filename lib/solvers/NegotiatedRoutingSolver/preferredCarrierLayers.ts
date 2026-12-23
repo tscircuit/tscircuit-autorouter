@@ -1,15 +1,12 @@
+import { distance } from "@tscircuit/math-utils"
 import type { TimingWindow } from "./refine"
 import type { RoutingGrid } from "./RoutingGrid"
-import type { Net, Point } from "./types"
+import type { Net } from "./types"
 
 interface SkewLimits {
   reference: number
   peers: number
   carrier?: { layer: string; distance: number }
-}
-
-function terminalDistance(a: Point, b: Point): number {
-  return Math.hypot(a.x - b.x, a.y - b.y)
 }
 
 // Overlapping skew rules can refer to different pairs. Prefer the
@@ -25,8 +22,8 @@ function closestCarrier({
     for (const { pins } of nets) {
       const [a, b] = pins
       total += Math.min(
-        terminalDistance(a, start) + terminalDistance(b, end),
-        terminalDistance(a, end) + terminalDistance(b, start),
+        distance(a, start) + distance(b, end),
+        distance(a, end) + distance(b, start),
       )
     }
     const mean = total / nets.length
