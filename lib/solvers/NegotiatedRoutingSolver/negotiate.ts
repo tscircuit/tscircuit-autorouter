@@ -81,7 +81,9 @@ export function* negotiate(
     )
     // Release the present congestion penalty after a plateau. History is
     // retained so displaced routes can challenge their neighbours.
-    if (stalls >= 6) {
+    const plateau = stalls >= 6
+    const tryFreeExit = plateau && grid.hasPadLaunches
+    if (plateau) {
       search.price = 1.5
       stalls = 0
     }
@@ -89,7 +91,14 @@ export function* negotiate(
       if (round && !net.conflicts && !net.misses) continue
       grid.stamp(net, -1)
       const { routes, misses } = net
-      routeTree(net, search)
+      if (tryFreeExit) {
+        // First try to resolve the crossing on free copper. A conflict
+        // elsewhere on the board need not disrupt this tree.
+        search.strict = true
+        routeTree(net, search)
+        search.strict = false
+      }
+      if (!tryFreeExit || net.misses) routeTree(net, search)
       if (net.misses > misses && routes.length) {
         net.routes = routes
         net.misses = misses

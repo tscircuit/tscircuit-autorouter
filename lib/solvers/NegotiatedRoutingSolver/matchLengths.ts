@@ -400,7 +400,15 @@ export function* matchLengths(
   const { grid } = search
   const goals = new Map<Net, Goal>()
   for (const group of windows) {
-    const { longest, longestPlanar, spanSpread } = range(group, search)
+    const { longest: actual, longestPlanar, spanSpread } = range(group, search)
+    // Give the grid room to round up when the entire group is shorter
+    // than its requested length. A zero-width goal is rarely reachable.
+    const margin = Math.min(group.skew / 2, 2 * grid.pitch)
+    let floor = 0
+    if (group.minimum !== undefined) {
+      floor = Math.min(group.minimum + margin, group.maximum ?? Infinity)
+    }
+    const longest = Math.max(actual, floor)
     // With no fixed reference, aim for equal planar runs when the difference
     // in barrel travel fits the physical budget on its own.
     const alignPlanar =
@@ -417,11 +425,16 @@ export function* matchLengths(
         upper: Infinity,
       }
       let target = longest
-      if (alignPlanar) target = longestPlanar + vertical
+      if (alignPlanar) target = Math.max(longestPlanar + vertical, floor)
       goal.longest = Math.max(goal.longest, longest)
-      goal.minimum = Math.max(goal.minimum, longest - group.skew)
+      goal.minimum = Math.max(
+        goal.minimum,
+        group.minimum ?? 0,
+        longest - group.skew,
+      )
       goal.maximum = Math.min(
         goal.maximum,
+        group.maximum ?? Infinity,
         Math.min(group.shortest, longest) + group.skew,
       )
       goal.lower = Math.max(goal.lower, goal.minimum, target - group.skew / 5)
@@ -450,6 +463,12 @@ export function* matchLengths(
   }
   for (const group of windows) {
     const { shortest: low, longest: high } = range(group, search)
+    if (
+      low < (group.minimum ?? 0) - 1e-6 ||
+      high > (group.maximum ?? Infinity) + 1e-6
+    ) {
+      throw Error(`Outside the bus length window ${low}..${high}`)
+    }
     if (high - low > group.skew + 1e-6)
       throw Error(
         "Length range " + low + ".." + high + " exceeds " + group.skew,

@@ -24,7 +24,9 @@ export function prepareGrid({ board, joined }: RoutingProblem): RoutingGrid {
 }
 
 function getWindows(groups: LengthGroup[], grid: RoutingGrid): TimingWindow[] {
-  return groups.map(({ skew, fixedLengths, members, fixedCarriers }) => {
+  return groups.map((group) => {
+    const { skew, fixedLengths, members, fixedCarriers, minLength, maxLength } =
+      group
     const shortest = Math.min(...fixedLengths)
     const longest = Math.max(0, ...fixedLengths)
     const guard = Math.min(grid.widths[0] + grid.board.clearance, skew / 2)
@@ -40,10 +42,22 @@ function getWindows(groups: LengthGroup[], grid: RoutingGrid): TimingWindow[] {
         throw Error("A matched path needs two uncommitted same-layer terminals")
       }
       net.timed = true
-      net.limit = Math.min(net.limit, shortest + skew - guard)
+      net.limit = Math.min(
+        net.limit,
+        shortest + skew - guard,
+        maxLength ?? Infinity,
+      )
       return net
     })
-    return { skew, nets, shortest, longest, fixedCarriers }
+    return {
+      skew,
+      nets,
+      shortest,
+      longest,
+      fixedCarriers,
+      minimum: minLength,
+      maximum: maxLength,
+    }
   })
 }
 
@@ -92,11 +106,11 @@ export class NegotiatedRoutingSolver extends BaseSolver {
   }
 
   private checkFootprint(net: Net): void {
-    const { area, cells, drills, tracks, noDrill, widths, pad } = this.grid
+    const { area, cells, drills, tracks, widths, pad } = this.grid
     for (const branch of net.routes) {
       for (const q of this.grid.occupied(branch)) {
         if (q >= cells) {
-          if (drills[q % area] || noDrill[q % area]) {
+          if (drills[q % area] || !this.grid.canDrill(q % area, net.id)) {
             throw Error("Insufficient drill clearance")
           }
           continue

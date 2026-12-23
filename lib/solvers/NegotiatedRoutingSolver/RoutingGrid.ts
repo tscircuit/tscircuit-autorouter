@@ -45,6 +45,8 @@ export class RoutingGrid {
   readonly tracks: Int32Array
   readonly drills: Int32Array
   readonly noDrill: Int32Array
+  private readonly viaPadOwner: Int32Array
+  readonly hasPadLaunches: boolean = false
   readonly noPlane: Uint8Array
   readonly offsets: Int32Array[][]
   constructor(readonly board: Board) {
@@ -82,7 +84,7 @@ export class RoutingGrid {
       (board.clearance + Math.max(board.viaDiameter, ...this.widths)) / pitch,
     )
     const maskBytes = 4 * (profiles + 1) ** 2 * (2 * disk + 1) ** 2
-    const bytes = this.cells * (32 + 9 * profiles) + 48 * this.area + maskBytes
+    const bytes = this.cells * (32 + 9 * profiles) + 52 * this.area + maskBytes
     if (
       !Number.isFinite(bytes) ||
       !profiles ||
@@ -103,6 +105,7 @@ export class RoutingGrid {
     this.tracks = new Int32Array(this.cells * profiles)
     this.drills = new Int32Array(this.area)
     this.noDrill = new Int32Array(this.area)
+    this.viaPadOwner = new Int32Array(this.area)
     this.noPlane = new Uint8Array(this.area)
     for (const [i, n] of nets.entries()) {
       if (this.nets.has(n.key) || !n.pins.length || !(n.width > 0)) {
@@ -142,7 +145,10 @@ export class RoutingGrid {
     for (const o of board.obstacles) this.addObstacle(o)
     for (const net of this.nets.values()) {
       for (const pin of net.pins) {
-        const offset = pin.cell - (pin.cell % this.area)
+        const xy = pin.cell % this.area
+        if (this.viaPadOwner[xy] === net.id && this.canDrill(xy, net.id))
+          this.hasPadLaunches = true
+        const offset = pin.cell - xy
         if (!pin.plated && !net.layerOffsets.includes(offset)) {
           throw Error("Surface terminal outside allowed routing layers")
         }
@@ -200,6 +206,11 @@ export class RoutingGrid {
     }
   }
 
+  canDrill(xy: number, id: number): boolean {
+    const owner = this.viaPadOwner[xy]
+    return !this.noDrill[xy] && (!owner || owner === id)
+  }
+
   // A rectangular pad, slot or round-ended wire has a signed distance to
   // its inner rectangle minus its end radius. No staircase approximation.
   addObstacle(o: Shape): void {
@@ -212,7 +223,10 @@ export class RoutingGrid {
         if (Math.hypot(p.x - o.x, p.y - o.y) < 0.01) p.plated = true
       }
     }
-    const gap = o.mechanicalHole ? holeClearance : clearance
+    const drillGap = o.mechanicalHole ? holeClearance : clearance
+    let gap = drillGap
+    if (o.surfacePad) gap = this.board.traceToPadClearance ?? clearance
+    const viaInPad = this.board.allowViaInPad && o.surfacePad && net
     const radius = o.round ? Math.min(o.width, o.height) / 2 : 0
     const angle = (o.angle * Math.PI) / 180
     const cos = Math.cos(angle)
@@ -224,10 +238,16 @@ export class RoutingGrid {
     const limits = this.widths.map(
       (width) => Math.hypot(width / 2 + gap, this.pitch / Math.SQRT2) - gap,
     )
+    // An axial step can graze a rotated pad corner between its endpoints.
+    // Bound its sagitta using half of one axial step.
+    const axialLimits = this.widths.map((width) => {
+      if (o.angle % 90 === 0) return width / 2
+      return Math.hypot(width / 2 + gap, this.pitch / 2) - gap
+    })
     const maxWidth = this.widths[profiles - 1]
     const extent =
       (Math.hypot(o.width, o.height) + Math.max(maxWidth, viaDiameter)) / 2 +
-      gap
+      Math.max(gap, drillGap)
     const r = Math.ceil(extent / this.pitch) + 1
     const center = this.index(o)
     for (let j = -r; j <= r; j++) {
@@ -246,17 +266,39 @@ export class RoutingGrid {
           Math.abs(y * cos - x * sin) - o.height / 2 + radius,
         )
         const space = Math.sqrt(dx * dx + dy * dy) - radius - gap
-        if (o.pourExclusion) {
-          if (space < viaDiameter / 2) this.noPlane[cell] = 1
+        if (o.pourExclusion || o.viaExclusion) {
+          // Plane cutouts and keepouts can both allow wires. Only a
+          // keepout forbids an unrelated through barrel at the same XY.
+          if (o.pourExclusion && space < viaDiameter / 2) this.noPlane[cell] = 1
+          if (o.viaExclusion && space + gap <= viaDiameter / 2 + 1e-6)
+            this.noDrill[cell] = 1
           continue
         }
-        if (space < viaDiameter / 2 - 1e-7) this.noDrill[cell] = 1
+        if (space + gap < viaDiameter / 2 + drillGap - 1e-7) {
+          // A filled through via can land on the matching SMT pad only
+          // if the entire annulus fits. Check both faces independently.
+          const inset = Math.min(
+            o.width / 2 - Math.abs(x * cos + y * sin),
+            o.height / 2 - Math.abs(y * cos - x * sin),
+          )
+          const inside = o.round ? -(space + gap) : inset
+          const previous = this.viaPadOwner[cell]
+          if (
+            !viaInPad ||
+            inside < viaDiameter / 2 - 1e-7 ||
+            (previous && previous !== owner)
+          ) {
+            this.noDrill[cell] = 1
+          } else {
+            this.viaPadOwner[cell] = owner
+          }
+        }
         if (space > limits[profiles - 1]) continue
         for (const z of zs) {
           const base = (cell + z * this.area) * profiles
           for (let k = 0; k < profiles; k++) {
             if (space < limits[k]) this.diagonalClear[base + k] = 0
-            if (space >= this.widths[k] / 2 - 1e-7) continue
+            if (space >= axialLimits[k] - 1e-7) continue
             const prev = this.pad[base + k]
             this.pad[base + k] = prev && prev !== owner ? -1 : owner
           }
