@@ -122,6 +122,18 @@ export class RoutingGrid {
       if (this.nets.has(n.key) || !n.pins.length || !(n.width > 0)) {
         throw Error("Invalid or duplicate routing request")
       }
+      if (
+        n.maxBranchVias !== undefined &&
+        (!Number.isSafeInteger(n.maxBranchVias) || n.maxBranchVias < 0)
+      ) {
+        throw Error("Expected a non-negative integer branch via limit")
+      }
+      if (
+        n.rootPortId !== undefined &&
+        (n.plane || !n.pins.some((pin) => pin.id === n.rootPortId))
+      ) {
+        throw Error("Expected a routing tree root on " + n.key)
+      }
       const pins = n.pins.map((pin) => {
         const z = layers.indexOf(pin.layers[0])
         // Check coordinates before flattening. A pin past the right edge

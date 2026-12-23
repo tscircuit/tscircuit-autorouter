@@ -294,6 +294,8 @@ export class GridSearch {
         this.push(stepInfo)
       }
       const xy = u % area
+      if (net.maxBranchVias !== undefined && count >= net.maxBranchVias)
+        continue
       if (exited || !grid.canDrill(xy, id) || (strict && drills[xy])) continue
       if (checkDrills && lastDrill >= 0 && this.tooClose(xy, lastDrill))
         continue
