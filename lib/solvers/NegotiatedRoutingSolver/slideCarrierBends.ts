@@ -15,7 +15,10 @@ function runsOf(path: number[]): Run[] {
   for (let first = 0; first + 1 < path.length; ) {
     let last = first + 1
     const direction = path[last] - path[first]
-    while (last + 1 < path.length && path[last + 1] - path[last] === direction) {
+    while (
+      last + 1 < path.length &&
+      path[last + 1] - path[last] === direction
+    ) {
       last++
     }
     runs.push({ first, last, direction })

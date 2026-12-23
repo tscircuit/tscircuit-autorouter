@@ -11,7 +11,12 @@ export type TimingWindow = {
   fixedCarriers?: LengthGroup["fixedCarriers"]
 }
 
-type RouteCost = { length: number; vertical: number; vias: number; bends: number }
+type RouteCost = {
+  length: number
+  vertical: number
+  vias: number
+  bends: number
+}
 
 export function measure(net: Net, grid: RoutingGrid): RouteCost {
   let length = 0

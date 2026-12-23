@@ -62,7 +62,8 @@ export class RoutingGrid {
     this.depths = layers.map((layer) => {
       if (!board.layerDepths) return 0
       const depth = board.layerDepths[layer]
-      if (!Number.isFinite(depth)) throw Error("Missing copper depth for " + layer)
+      if (!Number.isFinite(depth))
+        throw Error("Missing copper depth for " + layer)
       return depth
     })
     this.pitch = pitch
@@ -220,8 +221,8 @@ export class RoutingGrid {
     // For a diagonal with length L, squared clearance to any point can
     // drop by at most L²/4 between the endpoints. Certify both ends so a
     // chamfer can pass a corner even when an unused side cell is blocked.
-    const limits = this.widths.map((width) =>
-      Math.hypot(width / 2 + gap, this.pitch / Math.SQRT2) - gap,
+    const limits = this.widths.map(
+      (width) => Math.hypot(width / 2 + gap, this.pitch / Math.SQRT2) - gap,
     )
     const maxWidth = this.widths[profiles - 1]
     const extent =

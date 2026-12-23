@@ -316,12 +316,16 @@ function priceDetour(
   const profile = via ? grid.widths.length : net.profile
   const offsets = grid.offsets[profile][profile]
   for (const cell of grid.occupied(net.routes[0])) {
-    if ((cell >= grid.cells) !== via) continue
+    const isDrill = cell >= grid.cells
+    if (isDrill !== via) continue
     const layer = Math.floor(cell / grid.area)
     for (const d of offsets) {
       const q = cell + d
       if (Math.floor(q / grid.area) !== layer) continue
-      if (Math.abs((cell % grid.columns) - (q % grid.columns)) > grid.columns / 2)
+      if (
+        Math.abs((cell % grid.columns) - (q % grid.columns)) >
+        grid.columns / 2
+      )
         continue
       history[q] = cost
     }

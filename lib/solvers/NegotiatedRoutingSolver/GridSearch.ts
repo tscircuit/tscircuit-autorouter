@@ -46,7 +46,10 @@ export class GridSearch {
 
   readonly preferredLayers: Map<Net, number[]>
 
-  constructor(readonly grid: RoutingGrid, windows: TimingWindow[] = []) {
+  constructor(
+    readonly grid: RoutingGrid,
+    windows: TimingWindow[] = [],
+  ) {
     this.preferredLayers = preferredCarrierLayers({ grid, windows })
     // A bus can return to its launch layer only after leaving its carrier.
     // Track the return separately so it cannot be pruned by a cheaper launch.
