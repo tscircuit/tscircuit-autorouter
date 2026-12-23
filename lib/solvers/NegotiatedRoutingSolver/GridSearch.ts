@@ -144,9 +144,9 @@ export class GridSearch {
     const landing = this.target - (this.target % area)
     const epoch = ++this.epoch
     frontier.size = 0
-    const first = contact.plated ? start % area : start
-    const limit = contact.plated ? cells : start + 1
-    for (let v = first; v < limit; v += area) {
+    for (const offset of net.layerOffsets) {
+      const v = offset + (start % area)
+      if (!contact.plated && v !== start) continue
       const owner = pad[v * profiles + profile]
       if (owner && owner !== id) continue
       stepInfo.cell = v
@@ -230,10 +230,10 @@ export class GridSearch {
       }
       if (!heading || Math.abs(heading) > columns + 1) continue
       stepInfo.drills = count + 1
-      stepInfo.travel = travel
       stepInfo.lastDrill = xy
       const drillCost = viaCost + (strict ? 2.5 / grid.pitch : 32)
-      for (let v = xy; v < cells; v += area) {
+      for (const offset of net.layerOffsets) {
+        const v = offset + xy
         if (v === u || (timed && count === 1 && v !== landing + xy)) continue
         if (
           !count &&
@@ -248,6 +248,11 @@ export class GridSearch {
         const owner = pad[slot]
         if (owner && owner !== id) continue
         const g = drillCost + history[v] + (tracks[slot] ? price : 0)
+        // A timed path returns to its launch layer. Budget both spans
+        // before entering a carrier that might exhaust its length window.
+        stepInfo.travel = travel
+        if (timed && count === 0)
+          stepInfo.travel += (2 * grid.viaTravel(u, v)) / grid.pitch
         stepInfo.cell = v
         stepInfo.cost = f(g)
         this.push(stepInfo)

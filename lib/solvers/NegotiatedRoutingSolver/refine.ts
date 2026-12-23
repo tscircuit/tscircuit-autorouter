@@ -23,6 +23,7 @@ export function measure(net: Net, grid: RoutingGrid): RouteCost {
       const d = path[i] - path[i - 1]
       if (Math.abs(d) >= grid.area) {
         vias++
+        length += grid.viaTravel(path[i - 1], path[i])
         heading = 0
         continue
       }

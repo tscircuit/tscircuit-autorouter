@@ -33,6 +33,7 @@ export class RoutingGrid {
   readonly ox: number
   readonly oy: number
   readonly pitch: number
+  private readonly depths: number[]
   readonly columns: number
   readonly area: number
   readonly cells: number
@@ -57,6 +58,12 @@ export class RoutingGrid {
     ) {
       throw Error("Invalid routing pitch, via diameter or layer stack")
     }
+    this.depths = layers.map((layer) => {
+      if (!board.layerDepths) return 0
+      const depth = board.layerDepths[layer]
+      if (!Number.isFinite(depth)) throw Error("Missing copper depth for " + layer)
+      return depth
+    })
     this.pitch = pitch
     this.ox =
       anchor.x - Math.floor((anchor.x - Math.min(...xs)) / pitch) * pitch
@@ -110,7 +117,13 @@ export class RoutingGrid {
         const cell = x + y * w + z * this.area
         return { ...pin, cell, joined: false, plated: false }
       })
+      const layerOffsets = layers.flatMap((layer, z) => {
+        if (n.allowedLayers && !n.allowedLayers.includes(layer)) return []
+        return [z * this.area]
+      })
+      if (!layerOffsets.length) throw Error("Empty routing layer domain")
       this.nets.set(n.key, {
+        layerOffsets,
         ...n,
         pins,
         id: i + 1,
@@ -124,6 +137,14 @@ export class RoutingGrid {
     }
     this.markEdges()
     for (const o of board.obstacles) this.addObstacle(o)
+    for (const net of this.nets.values()) {
+      for (const pin of net.pins) {
+        const offset = pin.cell - (pin.cell % this.area)
+        if (!pin.plated && !net.layerOffsets.includes(offset)) {
+          throw Error("Surface terminal outside allowed routing layers")
+        }
+      }
+    }
     const sizes = [...this.widths, board.viaDiameter]
     this.offsets = sizes.map((a, i) =>
       sizes.map((b, j) =>
@@ -133,6 +154,13 @@ export class RoutingGrid {
         ),
       ),
     )
+  }
+
+  // A through drill occupies the stack, but the unused stub is not in series.
+  viaTravel(from: number, to: number): number {
+    const start = this.depths[Math.floor(from / this.area)]
+    const end = this.depths[Math.floor(to / this.area)]
+    return Math.abs(end - start)
   }
 
   index(p: Point): number {

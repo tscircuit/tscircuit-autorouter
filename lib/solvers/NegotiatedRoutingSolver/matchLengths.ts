@@ -228,7 +228,9 @@ function tuneCarrier(
   const { grid } = search
   let best = tune({ net, goal, blocked }, search)
   const target = Math.min(goal.lower, goal.upper) - 2 * grid.pitch
-  for (let z = 0; z < grid.board.layers.length && best < target; z++) {
+  for (const offset of net.layerOffsets) {
+    if (best >= target) break
+    const z = offset / grid.area
     if (grid.board.layers[z] === net.pins[0].layers[0]) continue
     const trial: Net = { ...net, carrierLayer: z }
     routeTree(trial, search)

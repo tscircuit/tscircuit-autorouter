@@ -13,6 +13,8 @@ export interface Network {
   width: number
   pins: Contact[]
   plane?: string
+  /** Routing layers only. A through drill still occupies the entire stack. */
+  allowedLayers?: string[]
 }
 
 export interface Shape extends Point {
@@ -29,6 +31,8 @@ export interface Shape extends Point {
 export interface Board {
   nets: Network[]
   layers: string[]
+  /** Copper center depths in mm. Omit for planar matching. */
+  layerDepths?: Record<string, number>
   outline: Point[]
   pitch: number
   anchor: Point
@@ -54,6 +58,7 @@ export interface Branch {
 export interface Net extends Network {
   id: number
   profile: number
+  layerOffsets: number[]
   pins: Terminal[]
   routes: Branch[]
   misses: number
