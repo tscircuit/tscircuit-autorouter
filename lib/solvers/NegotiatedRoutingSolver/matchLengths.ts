@@ -2,6 +2,7 @@ import type { GridSearch } from "./GridSearch"
 import type { RoutingGrid } from "./RoutingGrid"
 import { bevel, measure, type TimingWindow } from "./refine"
 import { routeTree } from "./routeTree"
+import { slideCarrierBends } from "./slideCarrierBends"
 import type { Net } from "./types"
 
 interface Goal {
@@ -41,7 +42,28 @@ interface Probe {
   offset: number
 }
 
-function crowding(cell: number, { grid, probes }: Budget): number {
+function getProbes({
+  grid,
+  net,
+  radius,
+}: {
+  grid: RoutingGrid
+  net: Net
+  radius: number
+}): Probe[] {
+  return grid.directions.map((direction, i) => {
+    const step = i % 2 === 0 ? grid.pitch : grid.pitch * Math.SQRT2
+    const cells = direction * Math.round(radius / step)
+    const dy = Math.round(cells / grid.columns)
+    const dx = cells - dy * grid.columns
+    return { dx, dy, offset: cells * grid.widths.length + net.profile }
+  })
+}
+
+function crowding(
+  cell: number,
+  { grid, probes }: Pick<Budget, "grid" | "probes">,
+): number {
   const x = cell % grid.columns
   const y = Math.floor((cell % grid.area) / grid.columns)
   const center = cell * grid.widths.length
@@ -200,13 +222,7 @@ function extend(
   const viaClearance = offsets[grid.widths.length][net.profile]
   // Probe one track pitch beyond the hard clearance mask. The mask
   // itself still decides legality for every width and every segment.
-  const probes = directions.map((direction, i) => {
-    const step = i % 2 === 0 ? pitch : pitch * Math.SQRT2
-    const cells = direction * Math.round(separation / step)
-    const dy = Math.round(cells / grid.columns)
-    const dx = cells - dy * grid.columns
-    return { dx, dy, offset: cells * grid.widths.length + net.profile }
-  })
+  const probes = getProbes({ grid, net, radius: separation })
   const clear = (cell: number): boolean => {
     const index = cell * grid.widths.length + net.profile
     return (
@@ -396,5 +412,24 @@ export function* matchLengths(
       throw Error(
         "Length range " + low + ".." + high + " exceeds " + group.skew,
       )
+  }
+}
+
+// Finish all tree taps first. A spacing change must not displace a
+// branch or change the via count on an unrelated net.
+export function spreadMatchedTraces(search: GridSearch): void {
+  const { grid } = search
+  for (const net of grid.nets.values()) {
+    if (!net.timed) continue
+    const probes = [net.width, 2 * net.width].flatMap((radius) =>
+      getProbes({ grid, net, radius }),
+    )
+    grid.stamp(net, -1)
+    slideCarrierBends({
+      net,
+      search,
+      exposure: (cell) => crowding(cell, { grid, probes }),
+    })
+    grid.stamp(net, 1)
   }
 }

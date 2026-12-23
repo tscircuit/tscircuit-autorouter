@@ -1,7 +1,7 @@
 import { BaseSolver } from "../BaseSolver"
 import { GridSearch } from "./GridSearch"
 import { RoutingGrid } from "./RoutingGrid"
-import { matchLengths } from "./matchLengths"
+import { matchLengths, spreadMatchedTraces } from "./matchLengths"
 import { negotiate } from "./negotiate"
 import { refine, shortenTrees, type TimingWindow } from "./refine"
 import type { Board, LengthGroup, Net } from "./types"
@@ -81,6 +81,7 @@ export class NegotiatedRoutingSolver extends BaseSolver {
     yield* refine(search, windows)
     yield* matchLengths(search, windows)
     yield* shortenTrees(search)
+    spreadMatchedTraces(search)
     // Tuning can change both the path and its pair of drills. Only publish
     // a plan after rechecking the final footprints against every other net.
     for (const net of this.grid.nets.values()) {
