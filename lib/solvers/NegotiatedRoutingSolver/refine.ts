@@ -10,10 +10,11 @@ export type TimingWindow = {
   nets: Net[]
 }
 
-type RouteCost = { length: number; vias: number; bends: number }
+type RouteCost = { length: number; vertical: number; vias: number; bends: number }
 
 export function measure(net: Net, grid: RoutingGrid): RouteCost {
   let length = 0
+  let vertical = 0
   let vias = 0
   let bends = 0
   for (const { path, planeDrop } of net.routes) {
@@ -23,7 +24,9 @@ export function measure(net: Net, grid: RoutingGrid): RouteCost {
       const d = path[i] - path[i - 1]
       if (Math.abs(d) >= grid.area) {
         vias++
-        length += grid.viaTravel(path[i - 1], path[i])
+        const span = grid.viaTravel(path[i - 1], path[i])
+        vertical += span
+        length += span
         heading = 0
         continue
       }
@@ -33,7 +36,7 @@ export function measure(net: Net, grid: RoutingGrid): RouteCost {
       length += grid.pitch * (axial ? 1 : Math.SQRT2)
     }
   }
-  return { length, vias, bends }
+  return { length, vertical, vias, bends }
 }
 
 export function canMove(

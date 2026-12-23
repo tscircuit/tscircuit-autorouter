@@ -42,6 +42,10 @@ export function routeTree(
     if (p.joined || (net.plane && p.plated)) search.markContact(p)
     else pending.push({ pin: i, distance: Infinity, target: -1 })
   }
+  // A depth band is a preference. After both directions have failed,
+  // reopen the full legal domain on the next negotiation round.
+  const retry = net.timed && net.misses > 0
+  if (retry) search.preferredLayers.delete(net)
   if (net.misses && pending.length === 2) pending.reverse()
   net.routes = []
   net.misses = 0
@@ -58,12 +62,13 @@ export function routeTree(
       if (pending[i].distance < pending[index].distance) index = i
     }
     const [{ pin, target }] = pending.splice(index, 1)
-    const branch = search.find(net, { pin, target })
+    const branch = search.find(net, { pin, target, retry })
     if (!branch) {
       if (!net.plane && net.pins.length === 2) {
         search.mark++
         search.markContact(net.pins[pin])
         const reversed = search.find(net, {
+          retry,
           pin: tree[0],
           target: net.pins[pin].cell,
         })

@@ -1,9 +1,12 @@
+import { preferredCarrierLayers } from "./preferredCarrierLayers"
+import type { TimingWindow } from "./refine"
 import { Frontier } from "./Frontier"
 import type { RoutingGrid } from "./RoutingGrid"
 import type { Branch, Net, Terminal } from "./types"
 
 const f = Math.fround
 const diagonal = f(1.414214)
+const bendCost = 1.25
 
 interface Step {
   cell: number
@@ -37,7 +40,10 @@ export class GridSearch {
   expanded = 0
   strict = false
 
-  constructor(readonly grid: RoutingGrid) {
+  readonly preferredLayers: Map<Net, number[]>
+
+  constructor(readonly grid: RoutingGrid, windows: TimingWindow[] = []) {
+    this.preferredLayers = preferredCarrierLayers({ grid, windows })
     // A bus can return to its launch layer only after leaving its carrier.
     // Track the return separately so it cannot be pruned by a cheaper launch.
     const states = grid.cells + grid.area
@@ -102,7 +108,10 @@ export class GridSearch {
     )
   }
 
-  find(net: Net, request: { pin: number; target: number }): Branch | undefined {
+  find(
+    net: Net,
+    request: { pin: number; target: number; retry?: boolean },
+  ): Branch | undefined {
     this.net = net
     this.target = request.target
     const { area, columns } = this.grid
@@ -111,25 +120,32 @@ export class GridSearch {
     // A plane has no single destination. Search outward by cost.
     this.weight = f(this.strict ? 1.08 : 1.7)
     if (net.plane) this.weight = 0
-    const branch = this.search(request.pin, false)
+    const branch = this.search(request.pin, "direct")
     if (!branch) return
+    // When both launch directions failed, charge the first drill for the
+    // mandatory step off its barrel before comparing it with existing paths.
+    const mode = request.retry ? "prepaid" : "separated"
     let last = -1
     for (let i = 1; i < branch.path.length; i++) {
       const q = branch.path[i]
       if (Math.abs(q - branch.path[i - 1]) < area) continue
       if (last >= 0 && this.tooClose(last, q % area))
-        return this.search(request.pin, true)
+        return this.search(request.pin, mode)
       last = q % area
     }
     // The final plane drop is implicit in the path.
     if (branch.planeDrop && last >= 0) {
       const drop = branch.path.at(-1)! % area
-      if (this.tooClose(last, drop)) return this.search(request.pin, true)
+      if (this.tooClose(last, drop)) return this.search(request.pin, mode)
     }
     return branch
   }
 
-  private search(pin: number, checkDrills: boolean): Branch | undefined {
+  private search(
+    pin: number,
+    mode: "direct" | "separated" | "prepaid",
+  ): Branch | undefined {
+    const checkDrills = mode !== "direct"
     const { grid, net, frontier, history, parent, strict, price, seen, best } =
       this
     const { area, cells, pad, tracks, drills, columns, directions, noDrill } =
@@ -149,7 +165,8 @@ export class GridSearch {
     const landing = this.target - (this.target % area)
     const epoch = ++this.epoch
     frontier.size = 0
-    for (const offset of net.layerOffsets) {
+    const layers = this.preferredLayers.get(net) ?? net.layerOffsets
+    for (const offset of layers) {
       const v = offset + (start % area)
       if (!contact.plated && v !== start) continue
       const owner = pad[v * profiles + profile]
@@ -182,6 +199,8 @@ export class GridSearch {
       const previousCell =
         previous >= cells ? previous - cells + landing : previous
       const heading = previous < 0 ? 0 : u - previousCell
+      const prepaid =
+        mode === "prepaid" && count === 1 && Math.abs(heading) === area
       stepInfo.from = state
       stepInfo.drills = count
       stepInfo.lastDrill = lastDrill
@@ -208,7 +227,7 @@ export class GridSearch {
           if ((a && a !== id) || (b && b !== id)) continue
         }
         const step = corner ? diagonal : 1
-        const bend = heading && heading !== d ? 1.25 : 0
+        const bend = heading && !prepaid && heading !== d ? bendCost : 0
         const g = f(
           f(f(f(cost + step) + bend) + history[v]) + (busy ? price : 0),
         )
@@ -238,8 +257,9 @@ export class GridSearch {
       if (!heading || Math.abs(heading) > columns + 1) continue
       stepInfo.drills = count + 1
       stepInfo.lastDrill = xy
-      const drillCost = viaCost + (strict ? 2.5 / grid.pitch : 32)
-      for (const offset of net.layerOffsets) {
+      let drillCost = viaCost + (strict ? 2.5 / grid.pitch : 32)
+      if (mode === "prepaid" && count === 0) drillCost += bendCost
+      for (const offset of layers) {
         const v = offset + xy
         if (v === u || (timed && count === 1 && v !== landing + xy)) continue
         if (

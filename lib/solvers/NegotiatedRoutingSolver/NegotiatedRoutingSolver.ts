@@ -64,8 +64,8 @@ export class NegotiatedRoutingSolver extends BaseSolver {
   }
 
   private *route(): Generator<void> {
-    const search = new GridSearch(this.grid)
     const windows = getWindows(this.problem.timing, this.grid)
+    const search = new GridSearch(this.grid, windows)
     for (const report of negotiate(search)) {
       if (report) {
         this.stats = report

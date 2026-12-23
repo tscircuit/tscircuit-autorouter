@@ -6,6 +6,9 @@ import type { Net } from "./types"
 
 interface Goal {
   net: Net
+  longest: number
+  minimum: number
+  maximum: number
   lower: number
   upper: number
   length: number
@@ -291,7 +294,8 @@ function tuneCarrier(
   const { grid } = search
   let best = tune({ net, goal, blocked }, search)
   const target = Math.min(goal.lower, goal.upper) - 2 * grid.pitch
-  for (const offset of net.layerOffsets) {
+  const preferred = search.preferredLayers.get(net)
+  for (const offset of preferred ?? net.layerOffsets) {
     if (best >= target) break
     const z = offset / grid.area
     if (grid.board.layers[z] === net.pins[0].layers[0]) continue
@@ -307,15 +311,26 @@ function tuneCarrier(
   }
 }
 
-function range(group: TimingWindow, search: GridSearch): number[] {
+function range(group: TimingWindow, search: GridSearch) {
+  let longestPlanar = 0
+  let minVertical = Infinity
+  let maxVertical = 0
   let { shortest, longest } = group
   for (const net of group.nets) {
-    const { length, vias } = measure(net, search.grid)
+    const { length, vias, vertical } = measure(net, search.grid)
+    minVertical = Math.min(minVertical, vertical)
+    maxVertical = Math.max(maxVertical, vertical)
+    longestPlanar = Math.max(longestPlanar, length - vertical)
     if (vias !== 2) throw Error("Unbalanced layer transitions")
     shortest = Math.min(shortest, length)
     longest = Math.max(longest, length)
   }
-  return [shortest, longest]
+  return {
+    shortest,
+    longest,
+    longestPlanar,
+    spanSpread: maxVertical - minVertical,
+  }
 }
 
 // Intersect every applicable skew window before allocating space, including
@@ -327,18 +342,42 @@ export function* matchLengths(
   const { grid } = search
   const goals = new Map<Net, Goal>()
   for (const group of windows) {
-    const [, longest] = range(group, search)
+    const { longest, longestPlanar, spanSpread } = range(group, search)
+    // With no fixed reference, aim for equal planar runs when the difference
+    // in barrel travel fits the physical budget on its own.
+    const alignPlanar =
+      !Number.isFinite(group.shortest) && spanSpread <= group.skew
     for (const net of group.nets) {
+      const { length, vertical } = measure(net, grid)
       const goal = goals.get(net) ?? {
         net,
+        length,
+        longest: 0,
+        minimum: 0,
+        maximum: Infinity,
         lower: 0,
         upper: Infinity,
-        length: measure(net, grid).length,
       }
-      goal.lower = Math.max(goal.lower, longest - group.skew / 5)
-      goal.upper = Math.min(goal.upper, longest, group.shortest + group.skew)
+      let target = longest
+      if (alignPlanar) target = longestPlanar + vertical
+      goal.longest = Math.max(goal.longest, longest)
+      goal.minimum = Math.max(goal.minimum, longest - group.skew)
+      goal.maximum = Math.min(
+        goal.maximum,
+        Math.min(group.shortest, longest) + group.skew,
+      )
+      goal.lower = Math.max(goal.lower, goal.minimum, target - group.skew / 5)
+      goal.upper = Math.min(goal.upper, Math.max(longest, target), goal.maximum)
       goals.set(net, goal)
     }
+  }
+  // A path can belong to two buses whose preferred lengths disagree.
+  // Centre it between their targets, clipped to the hard intersection.
+  for (const goal of goals.values()) {
+    if (goal.lower <= goal.upper || goal.minimum > goal.maximum) continue
+    const midpoint = (goal.upper + goal.longest) / 2
+    goal.lower = Math.max(goal.minimum, Math.min(midpoint, goal.maximum))
+    goal.upper = Math.min(goal.lower + grid.pitch, goal.maximum)
   }
   const blocked = new Uint8Array(grid.cells)
   const ordered = [...goals.values()].sort(
@@ -352,7 +391,7 @@ export function* matchLengths(
     yield
   }
   for (const group of windows) {
-    const [low, high] = range(group, search)
+    const { shortest: low, longest: high } = range(group, search)
     if (high - low > group.skew + 1e-6)
       throw Error(
         "Length range " + low + ".." + high + " exceeds " + group.skew,
