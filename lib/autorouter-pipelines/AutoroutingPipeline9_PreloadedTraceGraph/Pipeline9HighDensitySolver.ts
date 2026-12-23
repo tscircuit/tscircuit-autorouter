@@ -35,6 +35,7 @@ import {
 import {
   createRegionalFallbackProblem,
   type FixedRouteSection,
+  resolveFixedRouteSectionReplacement,
   spliceFixedRouteSectionWithMutationMask,
 } from "./pipeline9RegionalFallback"
 import { Pipeline9RegionalFallbackSolver } from "./Pipeline9RegionalFallbackSolver"
@@ -865,6 +866,7 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       boardImmutableHdRoutes: fixedHdRoutes.filter(
         (route) => route.isFixed === true,
       ),
+      fixedRouteSectionsByConnectionName: this.activeFallbackFixedRouteSections,
       movablePreloadedConnectionNames: movableFixedRouteConnectionNames,
       viaToPadClearance: this.viaToPadClearance,
       layerCount: this.layerCount,
@@ -931,14 +933,21 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
         unchangedFixedRouteSections.push(section)
         continue
       }
-      if (replacementRoutes.length > 1) {
-        this.error = `Pipeline9 regional fallback expected one replacement for fixed route "${connectionName}", got ${replacementRoutes.length}`
-        this.failed = true
-        return
+      const replacement = resolveFixedRouteSectionReplacement(
+        section,
+        replacementRoutes,
+      )
+      if (!replacement) {
+        // Multi-segment or duplicate emissions that do not form a continuous
+        // path across this fixed section cannot be spliced safely. Keep the
+        // original fixed copper unchanged and include it in the conflict check
+        // below rather than failing the entire pipeline.
+        unchangedFixedRouteSections.push(section)
+        continue
       }
       const splicedRoute = spliceFixedRouteSectionWithMutationMask({
         section,
-        replacement: replacementRoutes[0]!,
+        replacement,
         sourceMutationMasks: this.preloadedTraceMutationMasks,
         replacementIsMutated: true,
       })
