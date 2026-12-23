@@ -178,8 +178,7 @@ export class GridSearch {
     const checkDrills = mode !== "direct"
     const { grid, net, frontier, history, parent, strict, price, seen, best } =
       this
-    const { area, cells, pad, tracks, drills, columns, directions } =
-      grid
+    const { area, cells, pad, tracks, drills, columns, directions } = grid
     const { id, profile, timed, plane } = net
     const profiles = grid.widths.length
     const contact = net.pins[pin]
