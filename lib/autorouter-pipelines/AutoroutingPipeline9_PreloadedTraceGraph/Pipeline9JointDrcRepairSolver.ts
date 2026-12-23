@@ -1,5 +1,6 @@
 import { isExistingMultilayerObstacle } from "lib/utils/isExistingMultilayerObstacle"
 import { RELAXED_DRC_OPTIONS } from "lib/utils/drcPresets"
+import { pointToBoxDistance } from "@tscircuit/math-utils"
 import type { AnyCircuitElement } from "circuit-json"
 import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
 import type { GraphicsObject } from "graphics-debug"
@@ -118,6 +119,7 @@ type PreparedCandidateDrcInput = {
   originalTraceIdByEvaluationTraceId: ReadonlyMap<string, string>
   routedTraces: SimplifiedPcbTrace[]
   solverTraceIdByEvaluationTraceId: ReadonlyMap<string, string>
+  unplatedLayerChangeErrors: Array<Record<string, unknown>>
 }
 
 type NormalizedCandidateDrcResult = {
@@ -126,6 +128,7 @@ type NormalizedCandidateDrcResult = {
 }
 
 const POINT_EPSILON = 1e-9
+const PLATED_COPPER_TOLERANCE_MM = 1e-6
 
 const getAutoroutingViaElements = (
   traces: readonly SimplifiedPcbTrace[],
@@ -1343,6 +1346,32 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       return connected
     }
 
+    // A layer change marked through_obstacle gets no via. A repair that moves
+    // it off the plated copper it uses would leave the net open.
+    const getUnplatedLayerChangeErrors = (
+      route: HighDensityRoute,
+    ): Array<Record<string, unknown>> =>
+      route.route.flatMap((start, index) => {
+        const end = route.route[index + 1]
+        const isMarked = start.toNextSegmentType === "through_obstacle"
+        if (!isMarked || !end || end.z === start.z) return []
+        const isPlated = getConnectedMultilayerObstacles(route).some(
+          (obstacle) =>
+            Math.max(
+              pointToBoxDistance(start, obstacle),
+              pointToBoxDistance(end, obstacle),
+            ) <= PLATED_COPPER_TOLERANCE_MM,
+        )
+        if (isPlated) return []
+        return {
+          type: "pcb_trace_error",
+          pcb_trace_error_id: `unplated_layer_change_${route.connectionName}_${index}`,
+          pcb_trace_id: `${route.connectionName}_0`,
+          center: { x: start.x, y: start.y },
+          message: `${route.connectionName} changes layers outside plated copper`,
+        }
+      })
+
     const prepareCandidateDrcInput = (
       evaluatedRoutes: HighDensityRoute[],
     ): PreparedCandidateDrcInput => {
@@ -1433,6 +1462,9 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
         originalTraceIdByEvaluationTraceId,
         routedTraces,
         solverTraceIdByEvaluationTraceId,
+        unplatedLayerChangeErrors: evaluatedNewRoutes.flatMap(
+          getUnplatedLayerChangeErrors,
+        ),
       }
     }
     const normalizeCandidateDrcResult = ({
@@ -1441,12 +1473,14 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       circuitJson,
       movableTraceIds,
       solverTraceIdByEvaluationTraceId,
+      unplatedLayerChangeErrors,
     }: {
       errors: Array<Record<string, unknown>>
       errorsWithCenters: Array<Record<string, unknown>>
       circuitJson: AnyCircuitElement[]
       movableTraceIds: ReadonlySet<string>
       solverTraceIdByEvaluationTraceId: ReadonlyMap<string, string>
+      unplatedLayerChangeErrors: Array<Record<string, unknown>>
     }): NormalizedCandidateDrcResult => {
       const remappedCircuitJson = circuitJson.map((element) => {
         if (
@@ -1466,7 +1500,7 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
           errors: remapDrcTraceIds(errors, solverTraceIdByEvaluationTraceId),
           circuitJson: remappedCircuitJson,
           newTraceIds: movableTraceIds,
-        }),
+        }).concat(unplatedLayerChangeErrors),
         errorsWithCenters: normalizePipeline9DrcErrorsForRepair({
           errors: remapDrcTraceIds(
             errorsWithCenters,
@@ -1474,7 +1508,7 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
           ),
           circuitJson: remappedCircuitJson,
           newTraceIds: movableTraceIds,
-        }),
+        }).concat(unplatedLayerChangeErrors),
       }
     }
 
@@ -1560,6 +1594,7 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
         movableTraceIds: candidateDrcInput.movableTraceIds,
         solverTraceIdByEvaluationTraceId:
           candidateDrcInput.solverTraceIdByEvaluationTraceId,
+        unplatedLayerChangeErrors: candidateDrcInput.unplatedLayerChangeErrors,
       })
     }
     const cachedReferenceDrcEvaluator: DrcEvaluator = ({
@@ -1758,6 +1793,7 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
         movableTraceIds: candidateDrcInput.movableTraceIds,
         solverTraceIdByEvaluationTraceId:
           candidateDrcInput.solverTraceIdByEvaluationTraceId,
+        unplatedLayerChangeErrors: candidateDrcInput.unplatedLayerChangeErrors,
       })
       this.indexedDrcEvaluationTimeMs +=
         performance.now() - evaluationStartedAtMs
