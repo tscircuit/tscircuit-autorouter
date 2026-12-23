@@ -241,10 +241,13 @@ export class RoutingGrid {
   /** How far the closest point of an axial step to a shape can be from both
    * ends of the step. It is zero for a round pad on the grid. */
   private getGrazingOffset(shape: Shape): number {
+    const { ox, oy, pitch } = this
     if (!shape.round && shape.angle % 90 === 0) return 0
-    if (!shape.round || shape.width !== shape.height) return this.pitch / 2
-    const cell = this.point(this.index(shape))
-    return Math.max(Math.abs(cell.x - shape.x), Math.abs(cell.y - shape.y))
+    if (!shape.round || shape.width !== shape.height) return pitch / 2
+    const offsets = [shape.x - ox, shape.y - oy].map((distance) =>
+      Math.abs(distance - Math.round(distance / pitch) * pitch),
+    )
+    return Math.max(...offsets)
   }
 
   // A rectangular pad, slot or round-ended wire has a signed distance to
