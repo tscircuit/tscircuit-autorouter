@@ -148,4 +148,57 @@ test("Pipeline9HighDensityForceImproveSolver rejects splitting a shared BGA junc
   )
   guardedPour.solve()
   expect(guardedPour.getOutput()[1]!.vias[0]).toEqual(splitVia116)
+
+  // Boards without immutable copper respect minPadEdgeToPadEdgeClearance via
+  // getViaToPadClearance while ignoring planning defaultObstacleMargin.
+  const defaultMarginScenario = createSharedBgaViaScenario([pad104, pad116])
+  delete defaultMarginScenario.inputSrj.minViaEdgeToPadEdgeClearance
+  defaultMarginScenario.inputSrj.defaultObstacleMargin = 0.2
+  const guardedDefaultMargin = new Pipeline9HighDensityForceImproveSolver(
+    defaultMarginScenario,
+  )
+  guardedDefaultMargin.solve()
+  expect(guardedDefaultMargin.getOutput()[0]!.vias[0]).toEqual({
+    x: 0.418,
+    y: -3.582,
+  })
+  expect(guardedDefaultMargin.getOutput()[1]!.vias[0]).toEqual({
+    x: 0.418,
+    y: -3.582,
+  })
+
+  const widerPad104: Obstacle = {
+    ...pad104,
+    center: { x: -0.04, y: -3.16 },
+  }
+  const widerPad116: Obstacle = {
+    ...pad116,
+    center: { x: 0.84, y: -4.04 },
+  }
+  const relaxedPadScenario = createSharedBgaViaScenario([
+    widerPad104,
+    widerPad116,
+  ])
+  delete relaxedPadScenario.inputSrj.minViaEdgeToPadEdgeClearance
+  const guardedRelaxed = new Pipeline9HighDensityForceImproveSolver(
+    relaxedPadScenario,
+  )
+  guardedRelaxed.solve()
+  expect(guardedRelaxed.getOutput()[1]!.vias[0]).toEqual(splitVia116)
+
+  const padRuleScenario = createSharedBgaViaScenario([widerPad104, widerPad116])
+  delete padRuleScenario.inputSrj.minViaEdgeToPadEdgeClearance
+  padRuleScenario.inputSrj.minPadEdgeToPadEdgeClearance = 0.15
+  const guardedPadRule = new Pipeline9HighDensityForceImproveSolver(
+    padRuleScenario,
+  )
+  guardedPadRule.solve()
+  expect(guardedPadRule.getOutput()[0]!.vias[0]).toEqual({
+    x: 0.418,
+    y: -3.582,
+  })
+  expect(guardedPadRule.getOutput()[1]!.vias[0]).toEqual({
+    x: 0.418,
+    y: -3.582,
+  })
 })
