@@ -294,10 +294,8 @@ export class RoutingGrid {
         const drillY = drill.y - o.y
         const u = Math.abs(drillX * cos + drillY * sin) - o.width / 2
         const v = Math.abs(drillY * cos - drillX * sin) - o.height / 2
-        const drillSpace = Math.hypot(
-          Math.max(0, u + radius),
-          Math.max(0, v + radius),
-        ) - radius
+        const drillSpace =
+          Math.hypot(Math.max(0, u + radius), Math.max(0, v + radius)) - radius
         if (o.pourExclusion || o.viaExclusion) {
           // Plane cutouts and keepouts can both allow wires. Only a
           // keepout forbids an unrelated through barrel at the same XY.
