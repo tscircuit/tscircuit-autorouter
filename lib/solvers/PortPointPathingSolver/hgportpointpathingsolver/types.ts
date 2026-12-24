@@ -109,6 +109,8 @@ export interface HgPortPointPathingSolverParams {
     USE_SELECTIVE_RERIP_ROUTING?: boolean
     /** Preserve native routing with dense cost tables and SolverRuntime geometry preparation. */
     USE_PREPARED_PORT_POINT_ROUTING?: boolean
+    /** Force or disable stall-triggered bidirectional prepared routing; defaults to 4M-budget auto-activation. */
+    USE_BIDIRECTIONAL_PREPARED_PORT_POINT_ROUTING?: boolean
     /** Count preloaded assignments when applying partial-rip scale bounds. */
     USE_PARTIAL_RIP_ROUTING_WITH_PRELOADED_TRACES?: boolean
     /**
