@@ -1,5 +1,4 @@
 import { distance } from "@tscircuit/math-utils"
-import { ConnectivityMap } from "connectivity-map"
 import { GraphicsObject } from "graphics-debug"
 import { SimpleRouteConnection } from "lib/types"
 import { HighDensityIntraNodeRoute } from "lib/types/high-density-types"
@@ -95,8 +94,9 @@ export class MultipleHighDensityRouteStitchSolver extends BaseSolver {
       { prevHash: string; routeIndex: number }
     >()
 
-    while (queue.length > 0) {
-      const currentHash = queue.shift()!
+    let queueIndex = 0
+    while (queueIndex < queue.length) {
+      const currentHash = queue[queueIndex++]!
       if (currentHash === endHash) break
 
       for (const edge of adjacency.get(currentHash) ?? []) {
@@ -145,9 +145,7 @@ export class MultipleHighDensityRouteStitchSolver extends BaseSolver {
     this.defaultViaDiameter =
       firstRoute?.viaDiameter ?? params.defaultViaDiameter ?? 0.3
 
-    const routeIslandConnectivityMap = new ConnectivityMap({})
     const routeIslandConnections: Array<string[]> = []
-    const routeIslands = []
 
     const pointHashCounts = new Map<string, number>()
 
@@ -161,7 +159,6 @@ export class MultipleHighDensityRouteStitchSolver extends BaseSolver {
         `${hdRoute.connectionName}:${roundedPointHash(end)}`,
       ])
     }
-    routeIslandConnectivityMap.addConnections(routeIslandConnections)
     for (const routeIslandConnection of routeIslandConnections) {
       for (const pointHash of routeIslandConnection.slice(1)) {
         pointHashCounts.set(
@@ -173,22 +170,60 @@ export class MultipleHighDensityRouteStitchSolver extends BaseSolver {
 
     this.unsolvedRoutes = []
 
-    const uniqueNets = Array.from(
-      new Set(Object.values(routeIslandConnectivityMap.idToNetMap)),
-    )
+    // Group route islands that share an endpoint into nets. Building the
+    // groups directly avoids ConnectivityMap.addConnections' per-connection
+    // Object.keys(netMap) scan, which made construction quadratic.
+    const routeParent = params.hdRoutes.map((_, index) => index)
+    const findRouteRoot = (index: number): number => {
+      let root = index
+      while (routeParent[root] !== root) root = routeParent[root]!
+      let current = index
+      while (routeParent[current] !== current) {
+        const next = routeParent[current]!
+        routeParent[current] = root
+        current = next
+      }
+      return root
+    }
+    const unionRoutes = (a: number, b: number) => {
+      const rootA = findRouteRoot(a)
+      const rootB = findRouteRoot(b)
+      if (rootA === rootB) return
+      if (rootA < rootB) routeParent[rootB] = rootA
+      else routeParent[rootA] = rootB
+    }
+    const routeIndexByEndpointId = new Map<string, number>()
+    for (let i = 0; i < params.hdRoutes.length; i++) {
+      const [, startEndpointId, endEndpointId] = routeIslandConnections[i]!
+      for (const endpointId of [startEndpointId!, endEndpointId!]) {
+        const existingRouteIndex = routeIndexByEndpointId.get(endpointId)
+        if (existingRouteIndex === undefined) {
+          routeIndexByEndpointId.set(endpointId, i)
+        } else {
+          unionRoutes(existingRouteIndex, i)
+        }
+      }
+    }
+    const routeIndexesByNet = new Map<number, number[]>()
+    for (let i = 0; i < params.hdRoutes.length; i++) {
+      const root = findRouteRoot(i)
+      const routeIndexes = routeIndexesByNet.get(root)
+      if (routeIndexes) routeIndexes.push(i)
+      else routeIndexesByNet.set(root, [i])
+    }
 
-    for (const netName of uniqueNets) {
-      const netMembers =
-        routeIslandConnectivityMap.getIdsConnectedToNet(netName)
+    const connectionByName = new Map<string, SimpleRouteConnection>()
+    for (const connection of params.connections) {
+      if (!connectionByName.has(connection.name)) {
+        connectionByName.set(connection.name, connection)
+      }
+    }
 
-      const hdRoutes = params.hdRoutes.filter((r, i) =>
-        netMembers.includes(`route_island_${i}`),
-      )
+    for (const routeIndexes of routeIndexesByNet.values()) {
+      const hdRoutes = routeIndexes.map((index) => params.hdRoutes[index]!)
       if (hdRoutes.length === 0) continue
 
-      const connection = params.connections.find(
-        (c) => c.name === hdRoutes[0].connectionName,
-      )!
+      const connection = connectionByName.get(hdRoutes[0].connectionName)!
 
       const possibleEndpoints1 = hdRoutes.flatMap((r) => [
         r.route[0],
@@ -278,9 +313,7 @@ export class MultipleHighDensityRouteStitchSolver extends BaseSolver {
         return unsolvedRoutes
       }
 
-      const connection = params.connections.find(
-        (c) => c.name === connectionName,
-      )
+      const connection = connectionByName.get(connectionName)
       if (!connection) return unsolvedRoutes
 
       const start = {

@@ -14,6 +14,7 @@ import { getConnectivityMapFromSimpleRouteJson } from "lib/utils/getConnectivity
 import { getViaDimensions } from "lib/utils/getViaDimensions"
 import type { LayerName } from "lib/utils/mapZToLayerName"
 import { mapZToLayerName } from "lib/utils/mapZToLayerName"
+import RBush from "rbush"
 import { getSrjWithImportedPadPortIds } from "./getSrjWithImportedPadPortIds"
 
 type RouteEndpoint = {
@@ -21,6 +22,28 @@ type RouteEndpoint = {
   y: number
   layers: string[]
 }
+
+type IndexedObstacle = {
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+  obstacle: Obstacle
+  originalIndex: number
+}
+
+const CONNECTION_POINT_TOLERANCE = 1e-6
+
+type IndexedConnectionPoint = {
+  connectionIndex: number
+  pointIndex: number
+  pcbPortId: string
+  x: number
+  y: number
+}
+
+const getConnectionPointCellKey = (x: number, y: number): string =>
+  `${Math.floor(x / CONNECTION_POINT_TOLERANCE)},${Math.floor(y / CONNECTION_POINT_TOLERANCE)}`
 
 /**
  * Convert a simplified PCB trace from the autorouter to a circuit-json compatible PCB trace
@@ -428,6 +451,34 @@ function createSourceTraces(
   sourceConnectivityMap?: ConnectivityMap,
 ): AnyCircuitElement[] {
   const sourceTraces: AnyCircuitElement[] = []
+  const sourceTraceById = new Map<string, AnyCircuitElement>()
+  const hdRouteByConnectionName = new Map<
+    string,
+    SimplifiedPcbTrace | HighDensityRoute
+  >()
+  for (const route of hdRoutes) {
+    const connectionName =
+      "connection_name" in route ? route.connection_name : route.connectionName
+    if (!hdRouteByConnectionName.has(connectionName)) {
+      hdRouteByConnectionName.set(connectionName, route)
+    }
+  }
+  let obstacleIndex: RBush<IndexedObstacle> | undefined
+  const getObstacleIndex = (): RBush<IndexedObstacle> => {
+    if (!obstacleIndex) {
+      obstacleIndex = new RBush<IndexedObstacle>().load(
+        obstacles.map((obstacle, originalIndex) => ({
+          minX: obstacle.center.x - obstacle.width / 2,
+          minY: obstacle.center.y - obstacle.height / 2,
+          maxX: obstacle.center.x + obstacle.width / 2,
+          maxY: obstacle.center.y + obstacle.height / 2,
+          obstacle,
+          originalIndex,
+        })),
+      )
+    }
+    return obstacleIndex
+  }
   const connections =
     sourceSrj === srj
       ? srj.connections
@@ -476,18 +527,20 @@ function createSourceTraces(
 
     // Physical terminals fix the net; unbound routes can attach by geometry.
     const obstaclesContainingEndpoints: Obstacle[] = []
-    const hdRoute = hdRoutes.find((route): boolean => {
-      const connectionName =
-        "connection_name" in route
-          ? route.connection_name
-          : route.connectionName
-      return connectionName === connection.name
-    })
+    const hdRoute = hdRouteByConnectionName.get(connection.name)
     if (hdRoute) {
       const endpoints = getRouteEndpoints(hdRoute, srj)
 
       for (const endpoint of endpoints) {
-        for (const obstacle of obstacles) {
+        const containingObstacles = getObstacleIndex()
+          .search({
+            minX: endpoint.x,
+            minY: endpoint.y,
+            maxX: endpoint.x,
+            maxY: endpoint.y,
+          })
+          .sort((a, b) => a.originalIndex - b.originalIndex)
+        for (const { obstacle } of containingObstacles) {
           if (
             endpoint.layers.some((layer) => obstacle.layers.includes(layer)) &&
             pointToBoxDistance(endpoint, obstacle) <= 0 &&
@@ -502,10 +555,7 @@ function createSourceTraces(
     }
 
     // Check if this source_trace already exists
-    const existingSourceTrace = sourceTraces.find(
-      (st) =>
-        st.type === "source_trace" && st.source_trace_id === netConnectionName,
-    )
+    const existingSourceTrace = sourceTraceById.get(netConnectionName)
 
     if (existingSourceTrace) {
       // Add these port IDs to the existing source_trace
@@ -527,14 +577,16 @@ function createSourceTraces(
       ]
     } else {
       // Create a new source_trace for this connection
-      sourceTraces.push({
+      const sourceTrace: AnyCircuitElement = {
         type: "source_trace",
         source_trace_id: netConnectionName,
         connected_source_port_ids: connectedPortIds,
         connected_source_net_ids: getNonEndpointObstacleConnectivityIds(
           obstaclesContainingEndpoints,
         ).concat(connectedPointIds),
-      })
+      }
+      sourceTraces.push(sourceTrace)
+      sourceTraceById.set(netConnectionName, sourceTrace)
     }
   })
 
@@ -615,11 +667,7 @@ function createSourceTraces(
         (connection
           ? getCircuitJsonSourceTraceId(connection)
           : (trace.connection_name as CircuitJsonSourceTraceId))
-      const existingSourceTrace = sourceTraces.find(
-        (sourceTrace) =>
-          sourceTrace.type === "source_trace" &&
-          sourceTrace.source_trace_id === sourceTraceId,
-      )
+      const existingSourceTrace = sourceTraceById.get(sourceTraceId)
       if (existingSourceTrace?.type === "source_trace") {
         existingSourceTrace.connected_source_port_ids = [
           ...new Set([
@@ -635,12 +683,14 @@ function createSourceTraces(
         ]
         continue
       }
-      sourceTraces.push({
+      const sourceTrace: AnyCircuitElement = {
         type: "source_trace",
         source_trace_id: sourceTraceId,
         connected_source_port_ids: connectedSourcePortIds,
         connected_source_net_ids: connectedSourceNetIds,
-      })
+      }
+      sourceTraces.push(sourceTrace)
+      sourceTraceById.set(sourceTraceId, sourceTrace)
     }
   }
 
@@ -763,6 +813,87 @@ export function createPcbPadElements(
   const addedPlatedHoleIds = new Map<string, Set<string>>()
   const portPositionMap = getPcbPortPositionMap(srj)
   const declaredPcbPortIds = getSrjDeclaredPcbPortIds(srj)
+  let connectionPointsByCell: Map<string, IndexedConnectionPoint[]> | undefined
+  let connectionReferenceSets: Set<string>[] | undefined
+  const getLegacyCandidatePortIds = (
+    obstacle: Obstacle,
+    connectedTo: string[],
+  ): string[] => {
+    if (!connectionPointsByCell) {
+      connectionPointsByCell = new Map()
+      for (const [connectionIndex, connection] of srj.connections.entries()) {
+        for (const [
+          pointIndex,
+          point,
+        ] of connection.pointsToConnect.entries()) {
+          if (!point.pcb_port_id) continue
+          const cellKey = getConnectionPointCellKey(point.x, point.y)
+          const entry: IndexedConnectionPoint = {
+            connectionIndex,
+            pointIndex,
+            pcbPortId: point.pcb_port_id,
+            x: point.x,
+            y: point.y,
+          }
+          const cell = connectionPointsByCell.get(cellKey)
+          if (cell) cell.push(entry)
+          else connectionPointsByCell.set(cellKey, [entry])
+        }
+      }
+    }
+    if (!connectionReferenceSets) {
+      connectionReferenceSets = srj.connections.map(
+        (connection) => new Set(getSrjDeclaredConnectionReferences(connection)),
+      )
+    }
+    const centerCellX = Math.floor(
+      obstacle.center.x / CONNECTION_POINT_TOLERANCE,
+    )
+    const centerCellY = Math.floor(
+      obstacle.center.y / CONNECTION_POINT_TOLERANCE,
+    )
+    const nearbyPoints: IndexedConnectionPoint[] = []
+    for (let offsetX = -1; offsetX <= 1; offsetX++) {
+      for (let offsetY = -1; offsetY <= 1; offsetY++) {
+        const cell = connectionPointsByCell.get(
+          `${centerCellX + offsetX},${centerCellY + offsetY}`,
+        )
+        if (!cell) continue
+        for (const entry of cell) {
+          if (
+            Math.hypot(
+              entry.x - obstacle.center.x,
+              entry.y - obstacle.center.y,
+            ) < CONNECTION_POINT_TOLERANCE
+          ) {
+            nearbyPoints.push(entry)
+          }
+        }
+      }
+    }
+    nearbyPoints.sort(
+      (a, b) =>
+        a.connectionIndex - b.connectionIndex || a.pointIndex - b.pointIndex,
+    )
+    const connectedToSet = new Set(connectedTo)
+    const candidatePortIds: string[] = []
+    for (const entry of nearbyPoints) {
+      if (!obstacle.netIsAssignable) {
+        const connectionReferences =
+          connectionReferenceSets[entry.connectionIndex]!
+        let matchesConnection = false
+        for (const reference of connectionReferences) {
+          if (connectedToSet.has(reference)) {
+            matchesConnection = true
+            break
+          }
+        }
+        if (!matchesConnection) continue
+      }
+      candidatePortIds.push(entry.pcbPortId)
+    }
+    return candidatePortIds
+  }
 
   for (const [obstacleIndex, obstacle] of srj.obstacles.entries()) {
     if (obstacle.isNonPlatedHole) {
@@ -835,25 +966,7 @@ export function createPcbPadElements(
     // Legacy SRJs may identify pad ownership only by the connection name.
     // Require both electrical ownership and the terminal's physical center.
     if (candidatePortIds.length === 0) {
-      for (const connection of srj.connections) {
-        if (
-          !obstacle.netIsAssignable &&
-          !getSrjDeclaredConnectionReferences(connection).some((id) =>
-            connectedTo.includes(id),
-          )
-        )
-          continue
-        for (const point of connection.pointsToConnect) {
-          if (
-            point.pcb_port_id &&
-            Math.hypot(
-              point.x - obstacle.center.x,
-              point.y - obstacle.center.y,
-            ) < 1e-6
-          )
-            candidatePortIds.push(point.pcb_port_id)
-        }
-      }
+      candidatePortIds.push(...getLegacyCandidatePortIds(obstacle, connectedTo))
     }
     // Imported metadata may use an older port alias. Prefer it only when
     // that port is present in the SRJ's exported connection points.
