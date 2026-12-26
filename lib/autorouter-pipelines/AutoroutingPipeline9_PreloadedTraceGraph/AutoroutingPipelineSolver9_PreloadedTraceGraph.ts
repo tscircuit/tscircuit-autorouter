@@ -81,6 +81,10 @@ import type { PowerTraceExpansionSolver } from "../AutoroutingPipeline7_MultiGra
 import { convertHdRoutesToSimplifiedPcbTraces } from "lib/utils/convertHdRoutesToSimplifiedPcbTraces"
 import type { Pipeline7PowerTraceExpansionInput } from "../AutoroutingPipeline7_MultiGraph/prepare-pipeline7-power-trace-expansion-input"
 import { definePipeline9Step } from "./definePipeline9Step"
+import {
+  type ClearanceViolationReport,
+  evaluatePipeline9FinalClearance,
+} from "./evaluatePipeline9FinalClearance"
 import { getPipeline9PortPointPathingInput } from "./getPipeline9PortPointPathingInput"
 import { visualizePipeline9 } from "./visualizePipeline9"
 import { pipeline9TopologySteps } from "./pipeline9TopologySteps"
@@ -101,6 +105,13 @@ interface CapacityMeshSolverOptions {
   /** Retain low-level high-density search history for visualization. */
   captureSearchDebug?: boolean
   powerTraceExpansion?: PowerTraceExpanderOptions
+  /**
+   * When true, validate final routed traces against declared clearance rules.
+   * Any violating connections are recorded in `clearanceViolations` and
+   * `unroutedConnectionNames`, omitted from `getClearanceCompliantTraces()`,
+   * and cause the solver to fail instead of returning clearance-breaking copper.
+   */
+  rejectClearanceViolations?: boolean
 }
 export type AutoroutingPipelineSolverOptions = CapacityMeshSolverOptions
 
@@ -179,6 +190,9 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   portPointPlanSeed?: PortPointPlanSeed
   /** Re-plans around nodes that detailed routing proved impassable. */
   readonly failedNodeReplans: FailedNodeReplan[] = []
+  clearanceViolations: ClearanceViolationReport[] = []
+  unroutedConnectionNames: string[] = []
+  private clearanceCompliantTraces?: SimplifiedPcbTraces
   private hasRefinedFixedWireViaSites = false
   capacityNodes: CapacityMeshNode[] | null = null
   capacityEdges: CapacityMeshEdge[] | null = null
@@ -451,6 +465,21 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   _step() {
     const pipelineStepDef = this.pipelineDef[this.currentPipelineStepIndex]
     if (!pipelineStepDef) {
+      if (this.opts.rejectClearanceViolations) {
+        const clearanceCheck = evaluatePipeline9FinalClearance({
+          originalSrj: this.originalSrj,
+          srjWithPointPairs: this.srjWithPointPairs!,
+          routedTraces: this.computeOutputSimplifiedPcbTraces(),
+        })
+        this.clearanceViolations = clearanceCheck.violations
+        this.unroutedConnectionNames = clearanceCheck.unroutedConnectionNames
+        this.clearanceCompliantTraces = clearanceCheck.compliantTraces
+        if (clearanceCheck.violations.length > 0) {
+          this.failed = true
+          this.error = clearanceCheck.errorMessage
+          return
+        }
+      }
       this.solved = true
       return
     }
@@ -681,10 +710,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     ).fixedTraces
   }
 
-  getOutputSimplifiedPcbTraces(): SimplifiedPcbTraces {
-    if (!this.solved) {
-      throw new Error("Cannot get output before solving is complete")
-    }
+  private computeOutputSimplifiedPcbTraces(): SimplifiedPcbTraces {
     if (!this.powerTraceExpansionSolver) {
       throw new Error(
         "Pipeline9 invariant violated: solved pipeline is missing the unconditional power-trace expansion solver",
@@ -699,6 +725,20 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
       ],
       this.viaInPadTerminalSolver!.viaInPadTerminals,
     )
+  }
+
+  getClearanceCompliantTraces(): SimplifiedPcbTraces {
+    if (this.clearanceCompliantTraces !== undefined) {
+      return this.clearanceCompliantTraces
+    }
+    return this.getOutputSimplifiedPcbTraces()
+  }
+
+  getOutputSimplifiedPcbTraces(): SimplifiedPcbTraces {
+    if (!this.solved) {
+      throw new Error("Cannot get output before solving is complete")
+    }
+    return this.computeOutputSimplifiedPcbTraces()
   }
 
   getOutputSimpleRouteJson(): SimpleRouteJson {
