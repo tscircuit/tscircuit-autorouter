@@ -1,3 +1,8 @@
+import {
+  type Point,
+  isPointInsidePolygon,
+  pointToSegmentDistance,
+} from "@tscircuit/math-utils"
 import type {
   SimpleRouteJson,
   SimplifiedPcbTrace,
@@ -5,8 +10,16 @@ import type {
 } from "lib/types"
 import { RELAXED_DRC_OPTIONS } from "lib/utils/drcPresets"
 import { getDrcErrorTraceIds } from "lib/utils/getDrcErrorTraceIds"
+import { getViaDimensions } from "lib/utils/getViaDimensions"
 import { getViaToPadClearance } from "lib/utils/getViaToPadClearance"
 import { createPipeline9AutoroutingDrcEvaluator } from "./createPipeline9AutoroutingDrcEvaluator"
+
+const BOARD_EDGE_CLEARANCE_EPSILON = 1e-6
+
+type BoardEdgeSegment = {
+  start: Point
+  end: Point
+}
 
 export interface ClearanceViolationLocation {
   x: number
@@ -54,7 +67,11 @@ function collectErrorTraceIds(
   error: Record<string, unknown>,
   viaTraceIdByViaId: ReadonlyMap<string, string>,
 ): string[] {
-  const traceIds = new Set<string>(getDrcErrorTraceIds(error))
+  const traceIds = new Set<string>()
+  for (const participantId of getDrcErrorTraceIds(error)) {
+    const mappedTraceId = viaTraceIdByViaId.get(participantId)
+    traceIds.add(mappedTraceId ?? participantId)
+  }
   const viaIds: string[] = []
   if (typeof error.pcb_via_id === "string") {
     viaIds.push(error.pcb_via_id)
@@ -73,6 +90,81 @@ function collectErrorTraceIds(
     }
   }
   return Array.from(traceIds)
+}
+
+function getBoardOutlinePoints(srj: SimpleRouteJson): Point[] {
+  if (srj.outline && srj.outline.length >= 3) {
+    return srj.outline
+  }
+  const { minX, maxX, minY, maxY } = srj.bounds
+  return [
+    { x: minX, y: minY },
+    { x: maxX, y: minY },
+    { x: maxX, y: maxY },
+    { x: minX, y: maxY },
+  ]
+}
+
+function collectViaBoardEdgeViolations({
+  originalSrj,
+  srjWithPointPairs,
+  routedTraces,
+}: {
+  originalSrj: SimpleRouteJson
+  srjWithPointPairs: SimpleRouteJson
+  routedTraces: SimplifiedPcbTraces
+}): ClearanceViolationReport[] {
+  const outlinePoints = getBoardOutlinePoints(originalSrj)
+  if (outlinePoints.length < 3) {
+    return []
+  }
+  const edges: BoardEdgeSegment[] = outlinePoints.map((start, index) => ({
+    start,
+    end: outlinePoints[(index + 1) % outlinePoints.length]!,
+  }))
+  const margin = originalSrj.minBoardEdgeClearance ?? 0
+  const defaultViaDiameter =
+    originalSrj.minViaDiameter ??
+    getViaDimensions(srjWithPointPairs).padDiameter
+  const violations: ClearanceViolationReport[] = []
+
+  for (const trace of routedTraces) {
+    for (const point of trace.route) {
+      if (point.route_type !== "via") continue
+      const viaDiameter = point.via_diameter ?? defaultViaDiameter
+      const viaRadius = viaDiameter / 2
+      const center: Point = { x: point.x, y: point.y }
+      let minimumEdgeDistance = Number.POSITIVE_INFINITY
+      for (const edge of edges) {
+        const edgeDistance = pointToSegmentDistance(
+          center,
+          edge.start,
+          edge.end,
+        )
+        if (edgeDistance < minimumEdgeDistance) {
+          minimumEdgeDistance = edgeDistance
+        }
+      }
+      const isInsideBoard = isPointInsidePolygon(center, outlinePoints)
+      const actualClearance = isInsideBoard
+        ? minimumEdgeDistance - viaRadius
+        : -minimumEdgeDistance - viaRadius
+      if (actualClearance + BOARD_EDGE_CLEARANCE_EPSILON >= margin) {
+        continue
+      }
+      violations.push({
+        connectionName: trace.connection_name,
+        pcbTraceId: trace.pcb_trace_id,
+        errorType: "pcb_placement_error",
+        message: `Via too close to board edge (${actualClearance.toFixed(3)}mm < ${margin.toFixed(3)}mm required)`,
+        location: { x: point.x, y: point.y },
+        actualClearance,
+        minimumClearance: margin,
+      })
+    }
+  }
+
+  return violations
 }
 
 function formatClearanceViolationError(
@@ -168,15 +260,19 @@ export function evaluatePipeline9FinalClearance({
       typeof error.message === "string"
         ? error.message
         : "Route violates required clearance"
+    const rawActualClearance =
+      error.actual_clearance ?? error.actual_board_edge_clearance
     const actualClearance =
-      typeof error.actual_clearance === "number" &&
-      Number.isFinite(error.actual_clearance)
-        ? error.actual_clearance
+      typeof rawActualClearance === "number" &&
+      Number.isFinite(rawActualClearance)
+        ? rawActualClearance
         : undefined
+    const rawMinimumClearance =
+      error.minimum_clearance ?? error.minimum_board_edge_clearance
     const minimumClearance =
-      typeof error.minimum_clearance === "number" &&
-      Number.isFinite(error.minimum_clearance)
-        ? error.minimum_clearance
+      typeof rawMinimumClearance === "number" &&
+      Number.isFinite(rawMinimumClearance)
+        ? rawMinimumClearance
         : undefined
 
     for (const pcbTraceId of participantTraceIds) {
@@ -197,6 +293,19 @@ export function evaluatePipeline9FinalClearance({
         minimumClearance,
       })
     }
+  }
+
+  for (const violation of collectViaBoardEdgeViolations({
+    originalSrj,
+    srjWithPointPairs,
+    routedTraces,
+  })) {
+    const dedupeKey = `${violation.connectionName}|${violation.pcbTraceId}|${violation.errorType}|${violation.location?.x ?? ""}|${violation.location?.y ?? ""}|${violation.message}`
+    if (seenViolationKeys.has(dedupeKey)) continue
+    seenViolationKeys.add(dedupeKey)
+
+    violatingConnectionNames.add(violation.connectionName)
+    violations.push(violation)
   }
 
   const unroutedConnectionNames = Array.from(violatingConnectionNames).sort()
