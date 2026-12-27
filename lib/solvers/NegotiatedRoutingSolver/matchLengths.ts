@@ -213,13 +213,14 @@ function extend(
   search: GridSearch,
 ): boolean {
   const { grid } = search
-  const { directions, pitch, board, offsets } = grid
+  const { directions, pitch, board, stencils } = grid
   const path = net.routes[0].path
   const separation = board.clearance + net.width
   const clearance = Math.ceil(separation / pitch)
   const best: Change = { score: Infinity }
   const vias = grid.occupied(net.routes[0]).filter((q) => q >= grid.cells)
-  const viaClearance = offsets[grid.widths.length][net.profile]
+  const trackStencil = stencils[net.profile][net.profile]
+  const viaClearance = stencils[grid.widths.length][net.profile]
   // Probe one track pitch beyond the hard clearance mask. The mask
   // itself still decides legality for every width and every segment.
   const probes = getProbes({ grid, net, radius: separation })
@@ -247,15 +248,18 @@ function extend(
     blocked.fill(0)
     for (let i = 0; i < path.length; i++) {
       if (i >= first - clearance && i <= last + clearance) continue
-      for (const off of offsets[net.profile][net.profile])
-        blocked[path[i] + off] = 1
+      grid.forEachInBounds(path[i], trackStencil, (target) => {
+        blocked[target] = 1
+      })
     }
     // A bend touching its own via or pad bypasses part of the tuned path.
     // Through barrels occupy every layer, including the current run.
     const layer = path[first] - (path[first] % grid.area)
     for (const via of vias) {
       const center = layer + (via % grid.area)
-      for (const off of viaClearance) blocked[center + off] = 1
+      grid.forEachInBounds(center, viaClearance, (target) => {
+        blocked[target] = 1
+      })
     }
     for (const side of [1, -1]) {
       searchBanks(
@@ -314,21 +318,13 @@ function priceDetour(
   if (detour === "direct") return
   const via = detour === "via"
   const profile = via ? grid.widths.length : net.profile
-  const offsets = grid.offsets[profile][profile]
+  const stencil = grid.stencils[profile][profile]
   for (const cell of grid.occupied(net.routes[0])) {
     const isDrill = cell >= grid.cells
     if (isDrill !== via) continue
-    const layer = Math.floor(cell / grid.area)
-    for (const d of offsets) {
-      const q = cell + d
-      if (Math.floor(q / grid.area) !== layer) continue
-      if (
-        Math.abs((cell % grid.columns) - (q % grid.columns)) >
-        grid.columns / 2
-      )
-        continue
+    grid.forEachInBounds(cell, stencil, (q) => {
       history[q] = cost
-    }
+    })
   }
 }
 

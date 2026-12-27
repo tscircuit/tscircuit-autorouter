@@ -9,6 +9,13 @@ import type { Board, Branch, Net, NetId, Point, Shape } from "./types"
 
 type Boundary = { nx: number; ny: number; offset: number }
 
+export interface ClearanceStencil {
+  offsets: Int32Array
+  dx: Int16Array
+  dy: Int16Array
+  radius: number
+}
+
 function inwardNormals(vertices: Point[]): Boundary[] {
   const center = {
     x: vertices.reduce((sum, p) => sum + p.x, 0) / vertices.length,
@@ -42,6 +49,7 @@ export class RoutingGrid {
   readonly pitch: number
   private readonly depths: number[]
   readonly columns: number
+  readonly rows: number
   readonly area: number
   readonly cells: number
   readonly directions: number[]
@@ -57,6 +65,8 @@ export class RoutingGrid {
   readonly noPlane: Uint8Array
   readonly padDrills: PadDrills
   readonly offsets: Int32Array[][]
+  readonly stencils: ClearanceStencil[][]
+  private readonly maxStencilRadius: number
   constructor(readonly board: Board) {
     const { anchor, outline, layers, pitch, nets } = board
     const xs = outline.map((p) => p.x)
@@ -82,8 +92,10 @@ export class RoutingGrid {
     this.oy =
       anchor.y - Math.floor((anchor.y - Math.min(...ys)) / pitch) * pitch
     const w = 1 + Math.floor((Math.max(...xs) - this.ox) / pitch)
+    const h = 1 + Math.floor((Math.max(...ys) - this.oy) / pitch)
     this.columns = w
-    this.area = w * (1 + Math.floor((Math.max(...ys) - this.oy) / pitch))
+    this.rows = h
+    this.area = w * h
     this.cells = this.area * layers.length
     this.directions = [1, w + 1, w, w - 1, -1, -w - 1, -w, 1 - w]
     this.widths = [...new Set(nets.map((n) => n.width))].sort((a, b) => a - b)
@@ -167,14 +179,19 @@ export class RoutingGrid {
       }
     }
     const sizes = [...this.widths, board.viaDiameter]
-    this.offsets = sizes.map((a, i) =>
+    this.stencils = sizes.map((a, i) =>
       sizes.map((b, j) =>
-        this.clearanceOffsets(
+        this.clearanceStencil(
           (a + b) / 2 +
             (i === profiles || j === profiles ? drillGap : board.clearance),
           i < profiles && j < profiles,
         ),
       ),
+    )
+    this.offsets = this.stencils.map((row) => row.map((s) => s.offsets))
+    this.maxStencilRadius = Math.max(
+      0,
+      ...this.stencils.flatMap((row) => row.map((s) => s.radius)),
     )
     this.padDrills.indexMasks()
   }
@@ -279,11 +296,15 @@ export class RoutingGrid {
       (Math.hypot(o.width, o.height) + Math.max(maxWidth, viaDiameter)) / 2 +
       Math.max(gap, drillGap)
     const r = Math.ceil(extent / this.pitch) + 1
-    const center = this.index(o)
-    for (let j = -r; j <= r; j++) {
-      for (let i = -r; i <= r; i++) {
-        const cell = center + j * this.columns + i
-        if (cell < 0 || cell >= this.area) continue
+    const centerX = Math.round((o.x - this.ox) / this.pitch)
+    const centerY = Math.round((o.y - this.oy) / this.pitch)
+    const minRow = Math.max(0, centerY - r)
+    const maxRow = Math.min(this.rows - 1, centerY + r)
+    const minCol = Math.max(0, centerX - r)
+    const maxCol = Math.min(this.columns - 1, centerX + r)
+    for (let row = minRow; row <= maxRow; row++) {
+      for (let col = minCol; col <= maxCol; col++) {
+        const cell = row * this.columns + col
         const local = applyToPoint(boardToObstacleTransform, this.point(cell))
         const dx = Math.max(0, Math.abs(local.x) - o.width / 2 + radius)
         const dy = Math.max(0, Math.abs(local.y) - o.height / 2 + radius)
@@ -334,9 +355,15 @@ export class RoutingGrid {
     }
   }
 
-  private clearanceOffsets(radius: number, diagonal: boolean): Int32Array {
-    const offsets = []
+  private clearanceStencil(
+    radius: number,
+    diagonal: boolean,
+  ): ClearanceStencil {
+    const offsets: number[] = []
+    const dx: number[] = []
+    const dy: number[] = []
     const steps = Math.ceil(radius / this.pitch)
+    let maxStep = 0
     for (let j = -steps; j <= steps; j++) {
       for (let i = -steps; i <= steps; i++) {
         const between =
@@ -346,10 +373,50 @@ export class RoutingGrid {
             radius - 1e-8
         if (between || this.pitch ** 2 * (i * i + j * j) < radius ** 2 - 1e-8) {
           offsets.push(j * this.columns + i)
+          dx.push(i)
+          dy.push(j)
+          maxStep = Math.max(maxStep, Math.abs(i), Math.abs(j))
         }
       }
     }
-    return Int32Array.from(offsets)
+    return {
+      offsets: Int32Array.from(offsets),
+      dx: Int16Array.from(dx),
+      dy: Int16Array.from(dy),
+      radius: maxStep,
+    }
+  }
+
+  isInterior(xy: number, radius: number): boolean {
+    const col = xy % this.columns
+    const row = (xy / this.columns) | 0
+    return (
+      col >= radius &&
+      col < this.columns - radius &&
+      row >= radius &&
+      row < this.rows - radius
+    )
+  }
+
+  forEachInBounds(
+    cell: number,
+    stencil: ClearanceStencil,
+    visit: (target: number) => void,
+  ): void {
+    const xy = cell % this.area
+    const { offsets, dx, dy, radius } = stencil
+    if (this.isInterior(xy, radius)) {
+      for (let t = 0; t < offsets.length; t++) visit(cell + offsets[t])
+      return
+    }
+    const col = xy % this.columns
+    const row = (xy / this.columns) | 0
+    for (let t = 0; t < offsets.length; t++) {
+      const nx = col + dx[t]
+      const ny = row + dy[t]
+      if (nx < 0 || nx >= this.columns || ny < 0 || ny >= this.rows) continue
+      visit(cell + offsets[t])
+    }
   }
 
   occupied({ path, planeDrop }: Branch): number[] {
@@ -366,33 +433,65 @@ export class RoutingGrid {
   }
 
   stamp(net: Net, delta: 1 | -1): void {
-    const { area, cells, tracks, drills, offsets } = this
+    const { area, cells, columns, rows, tracks, drills, stencils } = this
     const profiles = this.widths.length
+    const maxRadius = this.maxStencilRadius
     for (const branch of net.routes) {
       for (const q of this.occupied(branch)) {
         const through = q >= cells
         const xy = q % area
-        const mask = offsets[through ? profiles : net.profile]
+        const col = xy % columns
+        const row = (xy / columns) | 0
+        const interior =
+          col >= maxRadius &&
+          col < columns - maxRadius &&
+          row >= maxRadius &&
+          row < rows - maxRadius
+        const mask = stencils[through ? profiles : net.profile]
         for (let k = 0; k < profiles; k++) {
           if (through) this.padDrills.stampWire({ xy, profile: k, delta })
-          const stencil = mask[k]
-          for (let t = 0; t < stencil.length; t++) {
-            const shift = stencil[t]
-            if (!through) {
-              tracks[(q + shift) * profiles + k] += delta
-              continue
+          const { offsets: stencil, dx, dy } = mask[k]
+          if (interior) {
+            for (let t = 0; t < stencil.length; t++) {
+              const shift = stencil[t]
+              if (!through) {
+                tracks[(q + shift) * profiles + k] += delta
+                continue
+              }
+              for (let v = xy + shift; v < cells; v += area)
+                tracks[v * profiles + k] += delta
             }
-            for (let v = xy + shift; v < cells; v += area)
-              tracks[v * profiles + k] += delta
+          } else {
+            for (let t = 0; t < stencil.length; t++) {
+              const nx = col + dx[t]
+              const ny = row + dy[t]
+              if (nx < 0 || nx >= columns || ny < 0 || ny >= rows) continue
+              const shift = stencil[t]
+              if (!through) {
+                tracks[(q + shift) * profiles + k] += delta
+                continue
+              }
+              for (let v = xy + shift; v < cells; v += area)
+                tracks[v * profiles + k] += delta
+            }
           }
         }
         if (this.padDrills.centers.size) {
           const profile = through ? profiles : net.profile
           this.padDrills.stampDrills({ xy, profile, counts: drills, delta })
         }
-        const drillMask = mask[profiles]
-        for (let t = 0; t < drillMask.length; t++)
-          drills[xy + drillMask[t]] += delta
+        const { offsets: drillMask, dx: drillDx, dy: drillDy } = mask[profiles]
+        if (interior) {
+          for (let t = 0; t < drillMask.length; t++)
+            drills[xy + drillMask[t]] += delta
+        } else {
+          for (let t = 0; t < drillMask.length; t++) {
+            const nx = col + drillDx[t]
+            const ny = row + drillDy[t]
+            if (nx < 0 || nx >= columns || ny < 0 || ny >= rows) continue
+            drills[xy + drillMask[t]] += delta
+          }
+        }
       }
     }
   }

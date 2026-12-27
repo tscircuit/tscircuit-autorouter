@@ -55,19 +55,23 @@ function advances({ search, net, start, end }: Slide): boolean {
 function protectStationaryCopper({ search, net, start, end }: Slide): number {
   const { grid, tree } = search
   const { path } = net.routes[0]
-  const { area, offsets, widths } = grid
+  const { area, stencils, widths } = grid
+  const trackStencil = stencils[net.profile][net.profile]
+  const viaStencil = stencils[widths.length][net.profile]
   const layer = path[start.first] - (path[start.first] % area)
   const mark = ++search.mark
   for (let i = 0; i < path.length; i++) {
     const cell = path[i]
     if (i < start.first || i > end.last) {
-      for (const delta of offsets[net.profile][net.profile])
-        tree[cell + delta] = mark
+      grid.forEachInBounds(cell, trackStencil, (target) => {
+        tree[target] = mark
+      })
     }
     if (i && Math.abs(cell - path[i - 1]) >= area) {
       const via = layer + (cell % area)
-      for (const delta of offsets[widths.length][net.profile])
-        tree[via + delta] = mark
+      grid.forEachInBounds(via, viaStencil, (target) => {
+        tree[target] = mark
+      })
     }
   }
   return mark

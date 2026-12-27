@@ -36,7 +36,7 @@ export function routeTree(
   const tree: number[] = []
   const barrels: number[] = []
   const via = grid.widths.length
-  const clearance = grid.offsets[via][via]
+  const clearance = grid.stencils[via][via]
   for (const [i, p] of net.pins.entries()) {
     if (p.joined) tree.push(i)
     if (p.joined || (net.plane && p.plated)) search.markContact(p)
@@ -105,8 +105,9 @@ export function routeTree(
         counts: grid.noDrill,
         delta: 1,
       })
-      for (let i = 0; i < clearance.length; i++)
-        grid.noDrill[xy + clearance[i]]++
+      grid.forEachInBounds(xy, clearance, (target) => {
+        grid.noDrill[target]++
+      })
     }
   }
   for (const xy of barrels) {
@@ -116,6 +117,8 @@ export function routeTree(
       counts: grid.noDrill,
       delta: -1,
     })
-    for (let i = 0; i < clearance.length; i++) grid.noDrill[xy + clearance[i]]--
+    grid.forEachInBounds(xy, clearance, (target) => {
+      grid.noDrill[target]--
+    })
   }
 }

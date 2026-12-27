@@ -49,7 +49,11 @@ export class PadDrills {
     const gap = board.viaClearance ?? board.clearance
     for (const [profile, width] of sizes.entries()) {
       const clearance = gap + (board.viaDiameter + width) / 2
-      const mask = new Set(this.grid.offsets[widths.length][profile])
+      const stencil = this.grid.stencils[widths.length][profile]
+      const mask = new Set<number>()
+      for (let t = 0; t < stencil.offsets.length; t++) {
+        mask.add((stencil.dx[t] << 16) | (stencil.dy[t] & 0xffff))
+      }
       for (const [cell, point] of this.centers)
         this.indexCenter({ cell, point, profile, clearance, mask })
     }
@@ -69,23 +73,28 @@ export class PadDrills {
     mask: Set<number>
   }): void {
     const { grid } = this
-    const { pitch, columns, widths, area } = grid
+    const { pitch, columns, rows, widths, area } = grid
     const via = widths.length
+    const cellX = cell % columns
+    const cellY = (cell / columns) | 0
     // Either end can shift by half a grid step in each axis. Leave an
     // additional step for the diagonal wire between consecutive sites.
     const steps = Math.ceil(clearance / pitch) + 2
     const limit = clearance ** 2 + (profile === via ? 0 : pitch ** 2 / 2)
     for (let dy = -steps; dy <= steps; dy++) {
+      const ny = cellY + dy
+      if (ny < 0 || ny >= rows) continue
       for (let dx = -steps; dx <= steps; dx++) {
+        const nx = cellX + dx
+        if (nx < 0 || nx >= columns) continue
         const offset = dy * columns + dx
         const target = cell + offset
-        if (target < 0 || target >= area) continue
         if (profile === via && target < cell && this.centers.has(target))
           continue
         const q = profile === via ? grid.drillPoint(target) : grid.point(target)
         const distance = (point.x - q.x) ** 2 + (point.y - q.y) ** 2
         const blocked = distance < limit - 1e-8
-        if (blocked === mask.has(offset)) continue
+        if (blocked === mask.has((dx << 16) | (dy & 0xffff))) continue
         // A wire must exclude the drill exactly when the drill excludes
         // that wire. The final bank holds the reverse drill-to-wire masks.
         this.adjust({
