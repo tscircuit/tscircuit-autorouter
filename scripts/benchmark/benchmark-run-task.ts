@@ -53,6 +53,7 @@ type SolverInstance = Omit<PipelineStageTimingSource, "pipelineDef"> & {
   pipelineDef: ReadonlyArray<BenchmarkPipelineStep>
   srjWithPointPairs?: SimpleRouteJson
   step?: () => void
+  stepAsync?: () => Promise<void>
   solve?: () => void | Promise<void>
   solveAsync?: (runtime?: SolverRuntimeExecutor) => Promise<void>
   getOutputSimplifiedPcbTraces?: () => SimplifiedPcbTrace[]
@@ -65,6 +66,7 @@ type SolverInstance = Omit<PipelineStageTimingSource, "pipelineDef"> & {
   }
   highDensityRouteSolver?: HighDensityBenchmarkSource
   highDensityRepairSolver?: HighDensityBenchmarkSource
+  timeToSolve?: number
   timeSpentOnPhase: Record<string, number>
 }
 
@@ -534,10 +536,18 @@ export const solveWithProgress = async (
     options.onProgress(getProgressInfo(task, solver, elapsedTimeMs))
   }
 
+  const startProgressInterval = () =>
+    options.onProgress &&
+    Number.isFinite(progressIntervalMs) &&
+    progressIntervalMs > 0
+      ? setInterval(() => emitProgress(true), progressIntervalMs)
+      : null
+
   emitProgress(true)
 
+  const threadCount = task.threads ?? 1
   if (
-    (task.threads ?? 1) > 1 &&
+    threadCount > 1 &&
     ((task.solverConstructorName ?? task.solverName) !==
       "AutoroutingPipelineSolver9_PreloadedTraceGraph" ||
       typeof solver.solveAsync !== "function")
@@ -545,24 +555,19 @@ export const solveWithProgress = async (
     throw new Error("--threads > 1 requires Pipeline9_PreloadedTraceGraph")
   }
 
-  if (typeof solver.solveAsync === "function") {
-    const interval =
-      options.onProgress && progressIntervalMs > 0
-        ? setInterval(() => emitProgress(true), progressIntervalMs)
-        : null
+  if (threadCount > 1 && typeof solver.solveAsync === "function") {
+    const interval = startProgressInterval()
     let runtime:
       | (SolverRuntimeExecutor & { dispose(): Promise<void> })
       | undefined
     try {
-      if ((task.threads ?? 1) > 1) {
-        const { createAutorouterSolverRuntime } = await import(
-          "../../lib/runtime/bun"
-        )
-        runtime = createAutorouterSolverRuntime({
-          workerCount: task.threads!,
-          requireWorker: true,
-        })
-      }
+      const { createAutorouterSolverRuntime } = await import(
+        "../../lib/runtime/bun"
+      )
+      runtime = createAutorouterSolverRuntime({
+        workerCount: threadCount,
+        requireWorker: true,
+      })
       await solver.solveAsync(runtime)
     } finally {
       if (interval) {
@@ -574,10 +579,43 @@ export const solveWithProgress = async (
     return
   }
 
+  if (typeof solver.stepAsync === "function") {
+    const interval = startProgressInterval()
+    const solveStartedAt = Date.now()
+    try {
+      while (!solver.solved && !solver.failed) {
+        await solver.stepAsync()
+        emitProgress()
+      }
+      solver.timeToSolve = Date.now() - solveStartedAt
+    } finally {
+      if (interval) {
+        clearInterval(interval)
+      }
+    }
+    emitProgress(true)
+    return
+  }
+
   if (typeof solver.step === "function") {
+    const solveStartedAt = Date.now()
     while (!solver.solved && !solver.failed) {
       solver.step()
       emitProgress()
+    }
+    solver.timeToSolve = Date.now() - solveStartedAt
+    emitProgress(true)
+    return
+  }
+
+  if (typeof solver.solveAsync === "function") {
+    const interval = startProgressInterval()
+    try {
+      await solver.solveAsync()
+    } finally {
+      if (interval) {
+        clearInterval(interval)
+      }
     }
     emitProgress(true)
     return
@@ -589,7 +627,9 @@ export const solveWithProgress = async (
     return
   }
 
-  throw new Error("Solver does not implement step(), solve(), or solveAsync()")
+  throw new Error(
+    "Solver does not implement step(), stepAsync(), solve(), or solveAsync()",
+  )
 }
 
 const createBenchmarkSnapshot = async ({
