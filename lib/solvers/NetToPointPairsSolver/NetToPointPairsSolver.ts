@@ -67,7 +67,10 @@ export class NetToPointPairsSolver extends BaseSolver {
   readonly pointPairsBeforeViaAttachments: SimpleRouteConnection[] = []
   readonly initiallyConnectedMap: ConnectivityMap
   /** Pin-to-net declarations apply only to pairs incident on that pin. */
-  private readonly clearanceByTerminal = new Map<PointId, SimpleRouteConnection>()
+  private readonly clearanceByTerminal = new Map<
+    PointId,
+    SimpleRouteConnection
+  >()
   /** Each connection's `path` as hops, in written order. */
   readonly pathHopsByConnectionName = new Map<ConnectionName, PathHop[]>()
 
@@ -100,14 +103,22 @@ export class NetToPointPairsSolver extends BaseSolver {
           : Math.max(busWidth, traceWidth ?? 0)
       const terminal = connection.pointsToConnect[0]?.pointId
       if (
-        terminal && connection.pointsToConnect.length === 1 &&
+        terminal &&
+        connection.pointsToConnect.length === 1 &&
         connection.minTraceClearance !== undefined
       ) {
         const previous = this.clearanceByTerminal.get(terminal)
-        if ((previous?.minTraceClearance ?? -1) < connection.minTraceClearance) {
+        if (
+          previous?.minTraceClearance === undefined ||
+          previous.minTraceClearance < connection.minTraceClearance
+        ) {
           this.clearanceByTerminal.set(terminal, connection)
         }
-        return { ...connection, nominalTraceWidth, minTraceClearance: undefined }
+        return {
+          ...connection,
+          nominalTraceWidth,
+          minTraceClearance: undefined,
+        }
       }
       if (!path || path.length < 2) {
         if (nominalTraceWidth === connection.nominalTraceWidth)
@@ -272,9 +283,12 @@ export class NetToPointPairsSolver extends BaseSolver {
     // Kruskal drops the last edge of a cycle. A constrained hop still needs
     // that physical pair even when the other requested pairs already span it.
     for (const pathEdge of pathEdges) {
-      if (!pathEdge.hops.some((hop) =>
-        hop.nominalTraceWidth !== undefined || (hop.minTraceClearance ?? 0) > 0
-      )) continue
+      const constrained = pathEdge.hops.some(
+        (hop) =>
+          hop.nominalTraceWidth !== undefined ||
+          (hop.minTraceClearance ?? 0) > 0,
+      )
+      if (!constrained) continue
       if (
         !edges.includes(pathEdge) &&
         !isSamePadLocation(pathEdge.from, pathEdge.to)

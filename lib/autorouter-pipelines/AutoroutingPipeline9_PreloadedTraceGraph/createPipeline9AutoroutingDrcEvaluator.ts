@@ -119,7 +119,10 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
     annotateTraceEndpointPorts(circuitJson)
     const clearances = new Map(padClearances)
     for (const trace of traces) {
-      if (trace.minTraceClearance !== undefined && trace.minTraceClearance > 0) {
+      if (
+        trace.minTraceClearance !== undefined &&
+        trace.minTraceClearance > 0
+      ) {
         clearances.set(trace.pcb_trace_id, trace.minTraceClearance)
       }
     }

@@ -892,7 +892,10 @@ export function createPcbPadElements(
         addedPlatedHoleIds,
       )
       if (id === undefined) continue
-      if (obstacle.minTraceClearance !== undefined && obstacle.minTraceClearance > 0) {
+      if (
+        obstacle.minTraceClearance !== undefined &&
+        obstacle.minTraceClearance > 0
+      ) {
         padClearances?.set(id, obstacle.minTraceClearance)
       }
 
@@ -968,7 +971,10 @@ export function createPcbPadElements(
     )
     if (id === undefined) continue
 
-    if (obstacle.minTraceClearance !== undefined && obstacle.minTraceClearance > 0) {
+    if (
+      obstacle.minTraceClearance !== undefined &&
+      obstacle.minTraceClearance > 0
+    ) {
       padClearances?.set(id, obstacle.minTraceClearance)
     }
     // Imported SRJ can contain oval pads beyond the router's rectangle type.

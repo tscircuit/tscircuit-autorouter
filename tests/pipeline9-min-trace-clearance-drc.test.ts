@@ -26,7 +26,10 @@ test("local clearance covers foreign pads, vias and wires only on shared layers"
     drcOptions: { traceClearance: 0.15, includeTraceContinuity: false },
   })
   const wire = (
-    name: string, y: number, layer = "top", net = name,
+    name: string,
+    y: number,
+    layer = "top",
+    net = name,
   ): SimplifiedPcbTrace => ({
     type: "pcb_trace",
     pcb_trace_id: name,
@@ -46,10 +49,16 @@ test("local clearance covers foreign pads, vias and wires only on shared layers"
       type: "pcb_trace",
       pcb_trace_id: "via_trace",
       connection_name: "via_net",
-      route: [{
-        route_type: "via", from_layer: "top", to_layer: "bottom",
-        x: 2, y: 0.6, via_diameter: 0.3,
-      }],
+      route: [
+        {
+          route_type: "via",
+          from_layer: "top",
+          to_layer: "bottom",
+          x: 2,
+          y: 0.6,
+          via_diameter: 0.3,
+        },
+      ],
     },
   ]
   const errors = evaluate([...others, { ...hv, minTraceClearance: 0.5 }]).errors
@@ -60,5 +69,8 @@ test("local clearance covers foreign pads, vias and wires only on shared layers"
   ])
   for (const error of errors) expect(error.minimum_clearance).toBe(0.5)
   expect(evaluate([hv, ...others]).errors).toEqual([])
-  expect(evaluate([{ ...hv, minTraceClearance: 0 }, ...others]).errors).toEqual([])
+  const zero = { ...hv, minTraceClearance: 0 }
+  expect(evaluate([zero, ...others]).errors).toEqual([])
+  const close = wire("close", -0.3)
+  expect(evaluate([zero, close]).errors).toHaveLength(1)
 })

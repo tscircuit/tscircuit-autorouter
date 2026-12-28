@@ -14,8 +14,10 @@ export function minimumWireGap(
       const c = right.route[j - 1]!
       const d = right.route[j]!
       if (
-        a.route_type !== "wire" || b.route_type !== "wire" ||
-        c.route_type !== "wire" || d.route_type !== "wire" ||
+        a.route_type !== "wire" ||
+        b.route_type !== "wire" ||
+        c.route_type !== "wire" ||
+        d.route_type !== "wire" ||
         a.layer !== c.layer
       ) {
         throw new Error("Expected continuous wires on the same layer")

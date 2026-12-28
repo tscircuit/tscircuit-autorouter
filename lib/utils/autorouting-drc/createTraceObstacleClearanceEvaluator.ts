@@ -626,7 +626,11 @@ export const createTraceObstacleClearanceEvaluator = (
     obstacles.filter((obstacle) => obstacle.element.type === "pcb_hole"),
   )
 
-  return (circuitJson, connMap, clearanceByCopperId): TraceClearanceErrorGroups => {
+  return (
+    circuitJson,
+    connMap,
+    clearanceByCopperId,
+  ): TraceClearanceErrorGroups => {
     const board = circuitJson.find((element) => element.type === "pcb_board")
     const traceClearance =
       options.traceClearance ??
@@ -690,8 +694,8 @@ export const createTraceObstacleClearanceEvaluator = (
           typedWidth: clearanceByCopperId?.size
             ? width
             : start.route_type === "wire" && end.route_type === "wire"
-                ? (start.width ?? end.width ?? 0.1)
-                : undefined,
+              ? (start.width ?? end.width ?? 0.1)
+              : undefined,
           layer: wire.layer,
           order: segments.length,
           minX: Math.min(start.x, end.x),
@@ -810,9 +814,11 @@ export const createTraceObstacleClearanceEvaluator = (
                 center: getTracePairCenter(segment, item),
               }
             : getTraceObstacleClearance(start, end, width, item)
+        const tolerance =
+          requested > 0 ? MIN_TRACE_CLEARANCE_EPSILON : clearanceTolerance
         if (
           "trace" in item
-            ? clearance.gap > minimum - (requested > 0 ? MIN_TRACE_CLEARANCE_EPSILON : clearanceTolerance)
+            ? clearance.gap > minimum - tolerance
             : clearance.gap > 0
         )
           continue
@@ -833,11 +839,12 @@ export const createTraceObstacleClearanceEvaluator = (
               ? `PCB trace ${traceName} overlaps with ${otherName} (accidental contact)`
               : `PCB trace ${traceName} is too close to ${otherName} (gap: ${clearance.gap.toFixed(3)}mm)`,
           pcb_trace_id: trace.pcb_trace_id,
-          ...(requested > 0 && !hole && {
-            min_trace_clearance: requested,
-            minimum_clearance: minimum,
-            actual_clearance: clearance.gap,
-          }),
+          ...(requested > 0 &&
+            !hole && {
+              min_trace_clearance: requested,
+              minimum_clearance: minimum,
+              actual_clearance: clearance.gap,
+            }),
           source_trace_id: hole ? (trace.source_trace_id ?? "") : "",
           pcb_trace_error_id: `overlap_${pairId}`,
           pcb_component_ids:
@@ -882,17 +889,20 @@ export const createTraceObstacleClearanceEvaluator = (
         overlappingTypedPairs.add(pairId)
         return
       }
-      const otherId = obstacle.element.type === "pcb_via"
-        ? obstacle.element.pcb_trace_id
-        : obstacle.id
+      const otherId =
+        obstacle.element.type === "pcb_via"
+          ? obstacle.element.pcb_trace_id
+          : obstacle.id
       const requested = Math.max(
         clearanceByCopperId?.get(segment.trace.pcb_trace_id) ?? 0,
         otherId ? (clearanceByCopperId?.get(otherId) ?? 0) : 0,
       )
       const minimum = Math.max(traceClearance, requested)
+      const tolerance =
+        requested > 0 ? MIN_TRACE_CLEARANCE_EPSILON : clearanceTolerance
       if (
         overlappingTypedPairs.has(pairId) ||
-        gap + (requested > 0 ? MIN_TRACE_CLEARANCE_EPSILON : clearanceTolerance) >= minimum ||
+        gap + tolerance >= minimum ||
         (typedErrors.get(pairId)?.gap ?? Infinity) <= gap
       )
         return

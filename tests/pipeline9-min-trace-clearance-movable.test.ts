@@ -4,7 +4,11 @@ import { AutoroutingPipelineSolver9_PreloadedTraceGraph } from "lib/autorouter-p
 import type { SimpleRouteConnection, SimpleRouteJson } from "lib/types"
 
 test("movable traces honor a single path clearance in either order without widening unrelated gaps", () => {
-  const connection = (name: string, x: number, y: number): SimpleRouteConnection => ({
+  const connection = (
+    name: string,
+    x: number,
+    y: number,
+  ): SimpleRouteConnection => ({
     name,
     pointsToConnect: [
       { x: -x, y, layer: "top", pointId: name + "_a" },
@@ -17,7 +21,10 @@ test("movable traces honor a single path clearance in either order without widen
     minTraceClearance: 0.5,
   }
   const signal = connection("signal", 5, 0.4)
-  for (const pair of [[hv, signal], [signal, hv]]) {
+  for (const pair of [
+    [hv, signal],
+    [signal, hv],
+  ]) {
     const srj: SimpleRouteJson = {
       minTraceWidth: 0.2,
       minTraceToPadEdgeClearance: 0.1,
@@ -32,8 +39,13 @@ test("movable traces honor a single path clearance in either order without widen
     solver.solve()
     expect(solver.error).toBeFalsy()
     const traces = solver.getOutputSimplifiedPcbTraces()
-    const byName = new Map(traces.map((trace) => [trace.connection_name, trace]))
-    const protectedGap = minimumWireGap(byName.get("hv")!, byName.get("signal")!)
+    const byName = new Map(
+      traces.map((trace) => [trace.connection_name, trace]),
+    )
+    const protectedGap = minimumWireGap(
+      byName.get("hv")!,
+      byName.get("signal")!,
+    )
     const otherGap = minimumWireGap(byName.get("a")!, byName.get("b")!)
     expect(protectedGap).toBeGreaterThanOrEqual(0.5 - 1e-6)
     expect(otherGap).toBeGreaterThanOrEqual(0.1 - 1e-6)

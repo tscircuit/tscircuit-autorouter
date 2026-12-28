@@ -133,7 +133,9 @@ export const createPipeline9FixedCopperDrcEvaluator = ({
         )
       }
       const geometry = JSON.stringify([
-        trace.connection_name, trace.minTraceClearance, copperGeometry,
+        trace.connection_name,
+        trace.minTraceClearance,
+        copperGeometry,
       ])
       let check = checksByTraceId.get(trace.pcb_trace_id)
       if (check?.geometry !== geometry) {

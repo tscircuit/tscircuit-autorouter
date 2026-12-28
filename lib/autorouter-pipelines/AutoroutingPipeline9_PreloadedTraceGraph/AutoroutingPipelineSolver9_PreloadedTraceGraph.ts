@@ -462,7 +462,8 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
           inputSrj: { ...this.originalSrj, traces: [] },
           srjWithPointPairs: this.srjWithPointPairs!,
           drcOptions: {
-            traceClearance: this.originalSrj.minTraceToPadEdgeClearance ??
+            traceClearance:
+              this.originalSrj.minTraceToPadEdgeClearance ??
               this.originalSrj.defaultObstacleMargin,
             includeTraceContinuity: false,
           },

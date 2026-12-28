@@ -217,8 +217,9 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
   }
 
   private queueAttemptsForNextError(): boolean {
+    if (!this.params.isEnabled) return false
     // Local rules can require rerouting either of two movable traces.
-    const extraReach = this.problem.maxTraceClearance ?? 0
+    const extraReach = this.params.maxTraceClearance ?? 0
     const junctionViaPoints = getPipeline9JunctionViaPoints(this.routes)
     const errorCenter = this.errorCenters.find(
       (center): center is Point =>
@@ -226,7 +227,8 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
         !this.triedErrorKeys.has(
           `${center.x.toFixed(3)},${center.y.toFixed(3)}`,
         ) &&
-        (extraReach > 0 || this.isNearImmovableCopper(center, junctionViaPoints)),
+        (extraReach > 0 ||
+          this.isNearImmovableCopper(center, junctionViaPoints)),
     )
     if (!errorCenter) return false
     this.triedErrorKeys.add(
@@ -242,9 +244,11 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
     const routeIndexes = nearbyRoutes
       .filter(({ distance }) => distance <= ERROR_REACH_MM + extraReach)
       .map(({ routeIndex }) => routeIndex)
-    const windowSizes = extraReach > 0
-      ? [...WINDOW_SIZES_MM, 8 + 4 * extraReach]
-      : WINDOW_SIZES_MM
+    const windowSizes: number[] = [...WINDOW_SIZES_MM]
+    if (extraReach > 0) {
+      // Allow the detour to clear both ends of a parallel run.
+      windowSizes.push(WINDOW_SIZES_MM.at(-1)! + 4 * extraReach)
+    }
     for (const windowSize of windowSizes) {
       for (const routeIndex of routeIndexes) {
         this.attempts.push({ errorCenter, routeIndex, windowSize })
@@ -417,7 +421,8 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
   > {
     const route = routes[routeIndex]!
     const { connMap, layerCount, allowBlindAndBuriedVias } = this.problem
-    const obstacleReach = OBSTACLE_REACH_MM + (this.problem.maxTraceClearance ?? 0)
+    const obstacleReach =
+      OBSTACLE_REACH_MM + (this.problem.maxTraceClearance ?? 0)
     const nearWindow = getPipeline9GrownBounds({
       bounds: window,
       margin: obstacleReach,
@@ -468,8 +473,7 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
           getPipeline9GrownBounds({
             bounds: window,
             margin:
-              obstacleReach +
-              Math.hypot(obstacle.width, obstacle.height) / 2,
+              obstacleReach + Math.hypot(obstacle.width, obstacle.height) / 2,
           }),
         ),
       )

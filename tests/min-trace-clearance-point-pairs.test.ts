@@ -5,7 +5,10 @@ import type { SimpleRouteJson } from "lib/types"
 
 test("path and pin clearances only increase the corresponding pairs of a shared net", () => {
   const points = ["a", "b", "c", "d"].map((pointId, x) => ({
-    x, y: 0, layer: "top", pointId,
+    x,
+    y: 0,
+    layer: "top",
+    pointId,
   }))
   const srj: SimpleRouteJson = {
     minTraceWidth: 0.2,
@@ -38,6 +41,10 @@ test("path and pin clearances only increase the corresponding pairs of a shared 
   }))
   expect(rules).toHaveLength(3)
   expect(rules).toContainEqual({ points: ["a", "b"], gap: 0.8, source: "path" })
-  expect(rules).toContainEqual({ points: ["b", "c"], gap: 0.2, source: undefined })
+  expect(rules).toContainEqual({
+    points: ["b", "c"],
+    gap: 0.2,
+    source: undefined,
+  })
   expect(rules).toContainEqual({ points: ["c", "d"], gap: 0.5, source: "pin" })
 })
