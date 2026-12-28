@@ -71,9 +71,11 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
       })
     : undefined
   const representedPadObstacleIndexes = new Set<number>()
+  const padClearances = new Map<string, number>()
   const staticCircuitJson = convertToCircuitJson(srjWithPointPairs, [], {
     ...conversionOptions,
     representedPadObstacleIndexes,
+    padClearances,
   })
   if (board) staticCircuitJson.push(board)
   const evaluateTraceObstacles = createTraceObstacleClearanceEvaluator(
@@ -115,7 +117,17 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
     if (board) circuitJson.push(board)
     const connMap = createDrcConnectivityMap(circuitJson)
     annotateTraceEndpointPorts(circuitJson)
-    const obstacleErrors = evaluateTraceObstacles(circuitJson, connMap)
+    const clearances = new Map(padClearances)
+    for (const trace of traces) {
+      if (trace.minTraceClearance !== undefined && trace.minTraceClearance > 0) {
+        clearances.set(trace.pcb_trace_id, trace.minTraceClearance)
+      }
+    }
+    const obstacleErrors = evaluateTraceObstacles(
+      circuitJson,
+      connMap,
+      clearances.size ? clearances : undefined,
+    )
     const errors = [
       ...obstacleErrors.traceErrors,
       ...evaluateFixedCopper(traces),

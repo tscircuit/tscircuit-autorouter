@@ -137,6 +137,8 @@ export interface SimpleRouteBus {
 }
 
 export interface Obstacle {
+  /** Minimum copper edge gap in mm to traces of other nets on shared layers. */
+  minTraceClearance?: number
   obstacleId?: string
   /** Optional source component identifier associated with this obstacle. */
   componentId?: string
@@ -170,6 +172,8 @@ export interface Obstacle {
 }
 
 export interface SimpleRouteConnection {
+  /** Minimum copper edge gap in mm to traces of other nets on shared layers. */
+  minTraceClearance?: number
   name: string
   routingPcbGroupId?: string
   source_trace_id?: string
@@ -194,6 +198,8 @@ export interface SimpleRouteConnection {
 }
 
 export interface SimplifiedPcbTrace {
+  /** Minimum copper edge gap in mm to traces of other nets on shared layers. */
+  minTraceClearance?: number
   /** Internal: width the power trace expander should widen this trace to. */
   __desiredNominalTraceWidth?: number
   type: "pcb_trace"

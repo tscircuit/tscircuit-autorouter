@@ -89,6 +89,7 @@ export function mergeConnections(
     const mergedExternallyConnectedPointIds: PointId[][] = []
     const mergedNetConnectionNames: Set<string> = new Set()
     let nominalTraceWidth: number | undefined = undefined
+    let minTraceClearance: number | undefined
 
     simpleRouteConnectionGroup.forEach((simpleRouteConnection) => {
       // Collect unique points
@@ -125,6 +126,13 @@ export function mergeConnections(
         mergedNetConnectionNames.add(simpleRouteConnection.__netConnectionName)
       }
 
+      // Path and terminal rules were separated before merging net defaults.
+      if (simpleRouteConnection.minTraceClearance !== undefined) {
+        minTraceClearance = Math.max(
+          minTraceClearance ?? 0,
+          simpleRouteConnection.minTraceClearance,
+        )
+      }
       // A merged net carries the widest width any of its connections requested
       if (simpleRouteConnection.nominalTraceWidth !== undefined) {
         nominalTraceWidth = Math.max(
@@ -152,6 +160,7 @@ export function mergeConnections(
           : undefined,
       __rootConnectionNames: Array.from(mergedRootConnectionNames),
       nominalTraceWidth,
+      ...(minTraceClearance !== undefined && { minTraceClearance }),
     }
 
     mergedSimpleRouteConnections.push(newSimpleRouteConnection)

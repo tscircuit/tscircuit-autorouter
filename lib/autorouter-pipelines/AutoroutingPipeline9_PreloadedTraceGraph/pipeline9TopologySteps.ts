@@ -281,7 +281,8 @@ export const pipeline9TopologySteps = [
         sharedEdgeSegments:
           pipeline.sharedEdgeSegmentsWithNecessaryCrampedPortPoints!,
         srj: pipeline.srjWithPointPairs!,
-        bgaEscapeBoard: {
+        // The completed-board shortcut skips per-pair clearance repair.
+        bgaEscapeBoard: pipeline.maxTraceClearance > 0 ? undefined : {
           inputSrj: pipeline.originalSrj,
           pointPairs:
             pipeline.netToPointPairsSolver?.pointPairsBeforeViaAttachments,

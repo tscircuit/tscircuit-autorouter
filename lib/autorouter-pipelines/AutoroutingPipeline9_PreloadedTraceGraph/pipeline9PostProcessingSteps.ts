@@ -53,14 +53,14 @@ function getCleanupTraces(
 
 /**
  * Input of the exact reroute stage for the routes of the stage before it.
- * The stage only runs on a board with fixed traces; otherwise it gets just
+ * The stage runs for fixed copper or per-trace rules. Otherwise it gets just
  * the routes, which it passes on unchanged.
  */
 function getPipeline9ExactRerouteParams(
   pipeline: AutoroutingPipelineSolver9_PreloadedTraceGraph,
   hdRoutes: HighDensityRoute[],
 ): Pipeline9ExactRerouteSolverParams {
-  if (!pipeline.hasImmutableCopper) {
+  if (!pipeline.hasImmutableCopper && !pipeline.maxTraceClearance) {
     return {
       isEnabled: false,
       hdRoutes: canonicalizePipeline9HdRoutes(hdRoutes),
@@ -80,18 +80,33 @@ function getPipeline9ExactRerouteParams(
     includeBoardClearance: true,
     drcOptions: { traceClearance, viaClearance: viaHoleClearance },
   })
+  const clearanceByConnection = new Map<string, number>()
+  for (const connection of pipeline.srjWithPointPairs!.connections) {
+    if (connection.minTraceClearance !== undefined) {
+      clearanceByConnection.set(connection.name, connection.minTraceClearance)
+    }
+  }
+  const fixedHdRoutes = preloadedTraces.flatMap((trace, index) => {
+    const routes = convertPreloadedTraceToHdRoutes(
+      trace,
+      index,
+      pipeline.srj.layerCount,
+      pipeline.viaDiameter,
+      pipeline.connMap,
+    )
+    if (trace.minTraceClearance !== undefined) {
+      for (const route of routes) {
+        clearanceByConnection.set(route.connectionName, trace.minTraceClearance)
+      }
+    }
+    return routes
+  })
   return {
     isEnabled: true,
     hdRoutes: canonicalizePipeline9HdRoutes(hdRoutes),
-    fixedHdRoutes: preloadedTraces.flatMap((trace, index) =>
-      convertPreloadedTraceToHdRoutes(
-        trace,
-        index,
-        pipeline.srj.layerCount,
-        pipeline.viaDiameter,
-        pipeline.connMap,
-      ),
-    ),
+    fixedHdRoutes,
+    clearanceByConnection,
+    maxTraceClearance: pipeline.maxTraceClearance,
     obstacles: pipeline.srj.obstacles,
     connMap: pipeline.connMap,
     layerCount: pipeline.srj.layerCount,

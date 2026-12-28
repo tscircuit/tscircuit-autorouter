@@ -1,3 +1,4 @@
+import { getMaxTraceClearance } from "lib/utils/getMaxTraceClearance"
 import {
   createFixedObstacleViolationEvaluator,
   type FixedObstacleViolation,
@@ -37,11 +38,12 @@ export const createPipeline9FixedCopperDrcEvaluator = ({
     representedPadObstacleIndexes,
   })
   const wireObstacleIndexes = new Set<number>()
+  const maxTraceClearance = getMaxTraceClearance(inputSrj)
   for (const obstacleIndex of fixedObstacleIndexes) {
     const obstacle = inputSrj.obstacles[obstacleIndex]!
     // Identified vias retain their existing via-specific evaluation.
     // Anonymous copper includes the earlier data wires from Core.
-    if (!obstacle.circuitJsonMetadata?.pcb_via_id) {
+    if (maxTraceClearance > 0 || !obstacle.circuitJsonMetadata?.pcb_via_id) {
       wireObstacleIndexes.add(obstacleIndex)
     }
   }
@@ -59,6 +61,7 @@ export const createPipeline9FixedCopperDrcEvaluator = ({
     inputSrj.defaultObstacleMargin ?? 0,
     inputSrj.minTraceToPadEdgeClearance ?? 0,
   )
+  const searchClearance = Math.max(maxTraceClearance, wireClearance)
   const clearance = Math.max(
     viaClearance ??
       getViaToPadClearance(inputSrj) ??
@@ -114,7 +117,7 @@ export const createPipeline9FixedCopperDrcEvaluator = ({
     evaluateObstacles ??= createFixedObstacleViolationEvaluator({
       srj: fixedCopperSrj,
       routes,
-      traceClearance: wireClearance,
+      traceClearance: searchClearance,
       viaClearance: clearance,
     })
     const nextChecksByTraceId = new Map<PcbTraceId, CachedTraceCheck>()
@@ -129,13 +132,24 @@ export const createPipeline9FixedCopperDrcEvaluator = ({
           (point) => point.route_type === "via",
         )
       }
-      const geometry = JSON.stringify([trace.connection_name, copperGeometry])
+      const geometry = JSON.stringify([
+        trace.connection_name, trace.minTraceClearance, copperGeometry,
+      ])
       let check = checksByTraceId.get(trace.pcb_trace_id)
       if (check?.geometry !== geometry) {
         check = { geometry, violations: evaluateObstacles(traceRoutes) }
       }
       nextChecksByTraceId.set(trace.pcb_trace_id, check)
       for (const violation of check.violations) {
+        if (violation.kind === "wire") {
+          const obstacle = inputSrj.obstacles[violation.obstacleIndex]!
+          const minimum = Math.max(
+            wireClearance,
+            trace.minTraceClearance ?? 0,
+            obstacle.minTraceClearance ?? 0,
+          )
+          if (searchClearance - violation.severity + 1e-8 >= minimum) continue
+        }
         violations.push({
           ...violation,
           routeIndex: routes.indexOf(traceRoutes[violation.routeIndex]!),
@@ -159,6 +173,10 @@ export const createPipeline9FixedCopperDrcEvaluator = ({
           inputSrj.obstacles[violation.obstacleIndex]!.obstacleId ??
           `fixed_copper_obstacle_${violation.obstacleIndex}`
         if (violation.kind === "wire") {
+          const requested = Math.max(
+            trace.minTraceClearance ?? 0,
+            inputSrj.obstacles[violation.obstacleIndex]!.minTraceClearance ?? 0,
+          )
           return {
             type: "pcb_trace_error",
             error_type: "pcb_trace_error",
@@ -167,8 +185,9 @@ export const createPipeline9FixedCopperDrcEvaluator = ({
             pcb_trace_id: trace.pcb_trace_id,
             pcb_obstacle_id: pcbObstacleId,
             center: violation.center,
-            actual_clearance: wireClearance - violation.severity,
-            minimum_clearance: wireClearance,
+            ...(requested > 0 && { min_trace_clearance: requested }),
+            actual_clearance: searchClearance - violation.severity,
+            minimum_clearance: Math.max(wireClearance, requested),
             message: "Trace is too close to fixed copper on its layer",
           }
         }

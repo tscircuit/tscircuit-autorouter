@@ -1,4 +1,6 @@
+import { getMaxTraceClearance } from "lib/utils/getMaxTraceClearance"
 import { addViaInPadVias } from "./addViaInPadVias"
+import { createPipeline9AutoroutingDrcEvaluator } from "./createPipeline9AutoroutingDrcEvaluator"
 import { hasImmutableCopper } from "./hasImmutableCopper"
 import { ViaInPadTerminalSolver } from "./ViaInPadTerminalSolver"
 import type { SolverRuntimeExecutor } from "@tscircuit/solver-utils"
@@ -191,6 +193,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
    * exactly around them; boards without such copper skip those stages.
    */
   readonly hasImmutableCopper: boolean
+  readonly maxTraceClearance: number
   cacheProvider: CacheProvider | null = null
   /** Each instance owns its stage definitions so networked routing can replace a stage. */
   pipelineDef = [
@@ -257,6 +260,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
       createSrjWithBoardValidObstacleLayers(srj)
     this.originalSrj = srjWithBoardValidObstacleLayers
     this.hasImmutableCopper = hasImmutableCopper(srj)
+    this.maxTraceClearance = getMaxTraceClearance(srj)
     this.opts = { ...opts }
     const mutableOpts = this.opts
     this.effort = mutableOpts.effort ?? 1
@@ -451,6 +455,27 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   _step() {
     const pipelineStepDef = this.pipelineDef[this.currentPipelineStepIndex]
     if (!pipelineStepDef) {
+      if (this.maxTraceClearance > 0) {
+        // Width expansion, length matching and via insertion can all change
+        // the edge gap after the last repair. Check the actual output once.
+        const evaluate = createPipeline9AutoroutingDrcEvaluator({
+          inputSrj: { ...this.originalSrj, traces: [] },
+          srjWithPointPairs: this.srjWithPointPairs!,
+          drcOptions: {
+            traceClearance: this.originalSrj.minTraceToPadEdgeClearance ??
+              this.originalSrj.defaultObstacleMargin,
+            includeTraceContinuity: false,
+          },
+        })
+        const violation = evaluate(this.getFinalTraces()).errors.find(
+          (error) => error.min_trace_clearance !== undefined,
+        )
+        if (violation) {
+          this.failed = true
+          this.error = `Could not satisfy minimum trace clearance of ${violation.minimum_clearance}mm. ${violation.message}`
+          return
+        }
+      }
       this.solved = true
       return
     }
@@ -705,21 +730,21 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     if (!this.solved) {
       throw new Error("Cannot get output before solving is complete")
     }
+    return { ...this.originalSrj, traces: this.getFinalTraces() }
+  }
+
+  private getFinalTraces(): SimplifiedPcbTraces {
     if (!this.powerTraceExpansionSolver) {
       throw new Error(
         "Pipeline9 invariant violated: solved pipeline is missing the unconditional power-trace expansion solver",
       )
     }
-    const traces = addViaInPadVias(
+    return addViaInPadVias(
       [
         ...this.getPowerTraceExpansionFixedTraces(),
         ...this.powerTraceExpansionSolver.getOutput(),
       ],
       this.viaInPadTerminalSolver!.viaInPadTerminals,
     )
-    return {
-      ...this.originalSrj,
-      traces,
-    }
   }
 }
