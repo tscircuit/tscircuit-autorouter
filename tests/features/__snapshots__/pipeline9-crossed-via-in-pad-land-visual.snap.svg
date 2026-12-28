@@ -1,0 +1,57 @@
+<svg width="640" height="640" viewBox="0 0 640 640" xmlns="http://www.w3.org/2000/svg"><rect width="100%" height="100%" fill="white"/><g><polyline data-points="0,-2 0,0.5" data-type="line" data-label="" points="320,495 320,145" fill="none" stroke="red" stroke-linejoin="round" stroke-width="14"/></g><g><polyline data-points="-0.599,-1.499 -0.599,-1.499" data-type="line" data-label="gnd through_obstacle" points="236.14,424.86 236.14,424.86" fill="none" stroke="rgba(255,0,0,0.65)" stroke-linejoin="round" stroke-width="14" stroke-dasharray="0.1 0.1"/></g><g><polyline data-points="-0.6,0 -0.6,-1.4995805274293879 -0.5998802277290881,-1.4997002997002997 -0.5997002997002996,-1.4997002997002997 -0.599,-1.499" data-type="line" data-label="" points="236,215 236,424.94127384011426 236.01676811792765,424.958041958042 236.04195804195805,424.958041958042 236.14,424.86" fill="none" stroke="red" stroke-linejoin="round" stroke-width="14"/></g><g><polyline data-points="-0.599,-1.499 0.22056769643172047,-1.499 0.7009457879195815,-1.018621908512139 0.9246219085121391,-1.018621908512139 0.926,-1.02" data-type="line" data-label="" points="236.14,424.86 350.8794775004409,424.86 418.13241030874144,357.60706719169946 449.4470671916995,357.60706719169946 449.64,357.8" fill="none" stroke="rgba(0,0,255,0.5)" stroke-linejoin="round" stroke-width="14" stroke-dasharray="0.2 0.2"/></g><g><polyline data-points="0.926,-1.02 0.926,-0.32600000000000007 0.6,0" data-type="line" data-label="" points="449.64,357.8 449.64,260.64 404,215" fill="none" stroke="red" stroke-linejoin="round" stroke-width="14"/></g><g><polyline data-points="-0.6,0 -0.6,-1.5" data-type="line" data-label="" points="236,215 236,425" fill="none" stroke="red" stroke-linejoin="round" stroke-width="14"/></g><g><rect data-type="rect" data-label="top
+gnd" data-x="-0.6" data-y="0" x="215" y="194" width="42" height="42" fill="rgba(255,0,0,0.5)" stroke="black" stroke-width="0.007142857142857143"/></g><g><rect data-type="rect" data-label="top
+gnd" data-x="0.6" data-y="0" x="383" y="194" width="42" height="42" fill="rgba(255,0,0,0.5)" stroke="black" stroke-width="0.007142857142857143"/></g><g><rect data-type="rect" data-label="top
+gnd" data-x="-0.6000000000000001" data-y="-1.5" x="208" y="397" width="56" height="56" fill="rgba(255,0,0,0.5)" stroke="black" stroke-width="0.007142857142857143"/></g><g><rect data-type="rect" data-label="top" data-x="0" data-y="-0.75" x="306" y="75" width="28" height="490" fill="rgba(255,0,0,0.5)" stroke="black" stroke-width="0.007142857142857143"/></g><g><rect data-type="rect" data-label="top
+inner1
+inner2
+bottom" data-x="0" data-y="0.9" x="40" y="75" width="560" height="28" fill="rgba(255,0,0,0.9375)" stroke="black" stroke-width="0.007142857142857143"/></g><g><rect data-type="rect" data-label="inner1
+inner2
+bottom" data-x="-0.95" data-y="-0.19999999999999996" x="40" y="103" width="294" height="280" fill="rgba(255,0,0,0.875)" stroke="black" stroke-width="0.007142857142857143"/></g><g><rect data-type="rect" data-label="inner1
+inner2
+bottom" data-x="0" data-y="-2.15" x="40" y="467" width="560" height="98" fill="rgba(255,0,0,0.875)" stroke="black" stroke-width="0.007142857142857143"/></g><g><rect data-type="rect" data-label="inner1
+inner2
+bottom" data-x="-1.45" data-y="-1.5" x="40" y="383" width="154" height="84" fill="rgba(255,0,0,0.875)" stroke="black" stroke-width="0.007142857142857143"/></g><g><rect data-type="rect" data-label="inner1
+inner2" data-x="-0.09999999999999999" data-y="-1.5" x="278" y="383" width="56" height="84" fill="rgba(255,0,0,0.75)" stroke="black" stroke-width="0.007142857142857143"/></g><circle data-type="circle" data-label="" data-x="0.926" data-y="-1.02" cx="449.64" cy="357.8" r="24.5" fill="blue" stroke="none" stroke-width="0.007142857142857143"/><g id="crosshair" style="display: none"><line id="crosshair-h" y1="0" y2="640" stroke="#666" stroke-width="0.5"/><line id="crosshair-v" x1="0" x2="640" stroke="#666" stroke-width="0.5"/><text id="coordinates" font-family="monospace" font-size="12" fill="#666"></text></g><script><![CDATA[
+              document.currentScript.parentElement.addEventListener('mousemove', (e) => {
+                const svg = e.currentTarget;
+                const rect = svg.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const y = e.clientY - rect.top;
+                const crosshair = svg.getElementById('crosshair');
+                const h = svg.getElementById('crosshair-h');
+                const v = svg.getElementById('crosshair-v');
+                const coords = svg.getElementById('coordinates');
+
+                crosshair.style.display = 'block';
+                h.setAttribute('x1', '0');
+                h.setAttribute('x2', '640');
+                h.setAttribute('y1', y);
+                h.setAttribute('y2', y);
+                v.setAttribute('x1', x);
+                v.setAttribute('x2', x);
+                v.setAttribute('y1', '0');
+                v.setAttribute('y2', '640');
+
+                // Calculate real coordinates using inverse transformation
+                const matrix = {"a":140,"c":0,"e":320,"b":0,"d":-140,"f":215};
+                // Manually invert and apply the affine transform
+                // Since we only use translate and scale, we can directly compute:
+                // x' = (x - tx) / sx
+                // y' = (y - ty) / sy
+                const sx = matrix.a;
+                const sy = matrix.d;
+                const tx = matrix.e;
+                const ty = matrix.f;
+                const realPoint = {
+                  x: (x - tx) / sx,
+                  y: (y - ty) / sy // Flip y back since we used negative scale
+                }
+
+                coords.textContent = `(${realPoint.x.toFixed(2)}, ${realPoint.y.toFixed(2)})`;
+                coords.setAttribute('x', (x + 5).toString());
+                coords.setAttribute('y', (y - 5).toString());
+              });
+              document.currentScript.parentElement.addEventListener('mouseleave', () => {
+                document.currentScript.parentElement.getElementById('crosshair').style.display = 'none';
+              });
+            ]]></script><g data-testid="relaxed-drc-summary"><rect x="12" y="12" width="300" height="44" rx="6" fill="white" stroke="#b91c1c"/><text x="24" y="40" font-family="Arial, sans-serif" font-size="20" font-weight="600" fill="#b91c1c">Relaxed DRC errors: 3</text></g></svg>
