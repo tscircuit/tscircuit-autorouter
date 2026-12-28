@@ -5,7 +5,7 @@ import {
   createBlockedHopBoard,
 } from "../fixtures/createBlockedHopBoard"
 
-test.failing("a route that changes layers inside a pad it passes through gets a drilled via there", (): void => {
+test("a route that changes layers inside a pad it passes through gets a drilled via there", (): void => {
   const turns: Turn[] = [
     ({ x, y }) => ({ x, y }),
     ({ x, y }) => ({ x: -y, y: x }),

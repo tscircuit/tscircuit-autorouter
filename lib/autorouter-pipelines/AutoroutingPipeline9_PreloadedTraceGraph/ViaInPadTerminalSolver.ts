@@ -1,4 +1,7 @@
-import { pointToSegmentDistance } from "@tscircuit/math-utils"
+import {
+  pointToBoxDistance,
+  pointToSegmentDistance,
+} from "@tscircuit/math-utils"
 import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
 import type { GraphicsObject } from "graphics-debug"
 import { BaseSolver } from "lib/solvers/BaseSolver"
@@ -24,6 +27,10 @@ export interface ViaInPadTerminal {
 }
 
 type BoardPoint = { x: number; y: number }
+type ViaRoutePoint = Extract<
+  SimplifiedPcbTrace["route"][number],
+  { route_type: "via" }
+>
 
 /** The board's via size and clearances that every offered land obeys, mm. */
 type ViaInPadRules = {
@@ -110,6 +117,43 @@ function hasSpanningObstacleAt({
   )
 }
 
+/** True when `via` is too close to `point` for a second drill there. */
+function isDrillCrowdedByVia({
+  via,
+  point,
+  rules,
+}: {
+  via: ViaRoutePoint
+  point: BoardPoint
+  rules: ViaInPadRules
+}): boolean {
+  const viaHoleDiameter = via.via_hole_diameter ?? rules.viaHoleDiameter
+  const minCenterSpacing =
+    rules.minViaCenterSpacing + (viaHoleDiameter - rules.viaHoleDiameter) / 2
+  return (
+    Math.hypot(via.x - point.x, via.y - point.y) <
+    minCenterSpacing - VIA_IN_PAD_EPSILON
+  )
+}
+
+/** True when a plated hole is too close to `point` for a second drill there.
+ * An obstacle does not state the size of its hole, so its copper bounds it. */
+function isDrillCrowdedByObstacle({
+  obstacle,
+  point,
+  rules,
+}: {
+  obstacle: Obstacle
+  point: BoardPoint
+  rules: ViaInPadRules
+}): boolean {
+  return (
+    obstacle.layers.length > 1 &&
+    pointToBoxDistance(point, obstacle) <
+      rules.minViaCenterSpacing - rules.viaHoleDiameter / 2 - VIA_IN_PAD_EPSILON
+  )
+}
+
 /** Round same-net copper on every layer where a via is drilled into a pad. */
 function getViaLandObstacle({
   center,
@@ -141,10 +185,11 @@ function getViaLandObstacle({
  * same-net copper centred on the pad, which the pipeline treats exactly like
  * a plated hole. A pad is offered
  * only when a through via at its centre clears all other-net copper on every
- * layer, so accepting the offer can never create a short. A via that an
- * earlier routing phase drilled into a pad stays a land, so it is not moved.
- * addViaInPadVias drills the offered pads that a route actually entered from
- * another layer.
+ * layer, so accepting the offer can never create a short, and only when it
+ * keeps the hole-to-hole distance from every existing hole. A via that an
+ * earlier routing phase drilled into a pad stays a land where it is, with its
+ * own size, so it is not moved. addViaInPadVias drills the offered pads that a
+ * route changes layers in.
  */
 export class ViaInPadTerminalSolver extends BaseSolver {
   readonly srj: SimpleRouteJson
@@ -219,8 +264,19 @@ export class ViaInPadTerminalSolver extends BaseSolver {
           viaToPadClearance: rules.viaToPadClearance,
         })
         if (!canHoldVia) continue
-        // A pad that already carries a hole (a thermal via, say) spans layers.
-        if (hasSpanningObstacleAt({ obstacles: srj.obstacles, point })) continue
+        // Routes change layers in the hole that is already there.
+        const isDrillCrowded =
+          srj.obstacles.some((obstacle) =>
+            isDrillCrowdedByObstacle({ obstacle, point, rules }),
+          ) ||
+          (srj.traces ?? []).some((trace) =>
+            trace.route.some(
+              (routePoint) =>
+                routePoint.route_type === "via" &&
+                isDrillCrowdedByVia({ via: routePoint, point, rules }),
+            ),
+          )
+        if (isDrillCrowded) continue
         const padNetId = connMap.getNetConnectedToId(pad.connectedTo[0]!)
         const blockedByTrace = (srj.traces ?? []).some(
           (trace) =>
@@ -262,9 +318,10 @@ export class ViaInPadTerminalSolver extends BaseSolver {
   }
 
   /**
-   * A via that an earlier phase drilled into a pad makes that pad a land on
-   * every layer for good. Without it this phase sees a bare via inside a pad
-   * of a net it does not route, and moves it.
+   * A via that an earlier phase drilled into a pad, so close to its centre
+   * that no second one fits, stays a land on every layer for good. Without it
+   * this phase sees a bare via inside a pad of a net it does not route, and
+   * moves it.
    */
   private keepDrilledPads({
     rules,
@@ -293,10 +350,11 @@ export class ViaInPadTerminalSolver extends BaseSolver {
           (obstacle) =>
             Boolean(obstacle.componentId) &&
             obstacle.layers.length === 1 &&
-            Math.hypot(
-              obstacle.center.x - routePoint.x,
-              obstacle.center.y - routePoint.y,
-            ) < VIA_IN_PAD_EPSILON &&
+            isDrillCrowdedByVia({
+              via: routePoint,
+              point: obstacle.center,
+              rules,
+            }) &&
             obstacle.connectedTo.length > 0 &&
             connMap.getNetConnectedToId(obstacle.connectedTo[0]!) ===
               traceNetId,

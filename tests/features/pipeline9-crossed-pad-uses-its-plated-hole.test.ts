@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { AutoroutingPipelineSolver9_PreloadedTraceGraph } from "lib/autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/AutoroutingPipelineSolver9_PreloadedTraceGraph"
 import { createBlockedHopBoard } from "../fixtures/createBlockedHopBoard"
 
-test.failing("a route changes layers in the plated hole of a pad, also when the hole is off centre", (): void => {
+test("a route changes layers in the plated hole of a pad, also when the hole is off centre", (): void => {
   const padCenter = { x: -0.6, y: -1.5 }
   for (const [offsetX, offsetY] of [
     [0, 0],

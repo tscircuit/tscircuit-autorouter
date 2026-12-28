@@ -3,7 +3,7 @@ import { addViaInPadVias } from "lib/autorouter-pipelines/AutoroutingPipeline9_P
 import type { ViaInPadTerminal } from "lib/autorouter-pipelines/AutoroutingPipeline9_PreloadedTraceGraph/ViaInPadTerminalSolver"
 import type { SimplifiedPcbTrace } from "lib/types"
 
-test.failing("a layer change in the corner of an offered land is led to the drill at its centre", (): void => {
+test("a layer change in the corner of an offered land is led to the drill at its centre", (): void => {
   const land: ViaInPadTerminal = {
     x: 5,
     y: 3,
