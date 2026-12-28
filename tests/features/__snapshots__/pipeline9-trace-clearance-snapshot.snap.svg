@@ -1,0 +1,48 @@
+<svg width="1000" height="550" viewBox="0 0 1000 550" xmlns="http://www.w3.org/2000/svg"><rect width="100%" height="100%" fill="white"/><g><polyline data-points="-1,0 1,0" data-type="line" data-label="" points="409.44123314065513,207.53371868978803 590.5587668593449,207.53371868978803" fill="none" stroke="#ff00001a" stroke-linejoin="round" stroke-width="108.67052023121386"/></g><g><polyline data-points="-1,0 1,0" data-type="line" data-label="" points="409.44123314065513,207.53371868978803 590.5587668593449,207.53371868978803" fill="none" stroke="red" stroke-linejoin="round" stroke-width="18.11175337186898"/></g><g><polyline data-points="-5,0.4 5,0.4" data-type="line" data-label="" points="47.20616570327559,171.31021194605006 952.7938342967244,171.31021194605006" fill="none" stroke="red" stroke-linejoin="round" stroke-width="18.11175337186898"/></g><circle data-type="circle" data-label="" data-x="-1" data-y="0" cx="409.44123314065513" cy="207.53371868978803" r="54.33526011560693" fill="#ff00001a" stroke="none" stroke-width="0.011042553191489363"/><circle data-type="circle" data-label="" data-x="1" data-y="0" cx="590.5587668593449" cy="207.53371868978803" r="54.33526011560693" fill="#ff00001a" stroke="none" stroke-width="0.011042553191489363"/><text data-type="text" data-label="HV clearance  ·  0.500 mm required" data-x="0" data-y="1.7" x="500" y="53.58381502890174" fill="black" font-size="27.167630057803464" font-family="sans-serif" text-anchor="middle" dominant-baseline="central">HV clearance  ·  0.500 mm required</text><text data-type="text" data-label="Measured edge gap  ·  0.200 mm" data-x="0" data-y="-3.2" x="500" y="497.3217726396917" fill="#b42318" font-size="25.356454720616572" font-family="sans-serif" text-anchor="middle" dominant-baseline="central">Measured edge gap  ·  0.200 mm</text><text data-type="text" data-label="HV (fixed)" data-x="0" data-y="-0.38" x="500" y="241.9460500963391" fill="black" font-size="19.922928709055874" font-family="sans-serif" text-anchor="middle" dominant-baseline="central">HV (fixed)</text><text data-type="text" data-label="Signal" data-x="-4.2" data-y="0.8" x="119.65317919075147" y="135.08670520231212" fill="black" font-size="19.922928709055874" font-family="sans-serif" text-anchor="middle" dominant-baseline="central">Signal</text><g><circle data-type="point" data-label="Signal
+Signal
+top" data-x="-5" data-y="0.4" cx="47.20616570327559" cy="171.31021194605006" r="3" fill="hsl(0, 100%, 50%)"/></g><g><circle data-type="point" data-label="Signal
+Signal
+top" data-x="5" data-y="0.4" cx="952.7938342967244" cy="171.31021194605006" r="3" fill="hsl(0, 100%, 50%)"/></g><g id="crosshair" style="display: none"><line id="crosshair-h" y1="0" y2="550" stroke="#666" stroke-width="0.5"/><line id="crosshair-v" x1="0" x2="1000" stroke="#666" stroke-width="0.5"/><text id="coordinates" font-family="monospace" font-size="12" fill="#666"></text></g><script><![CDATA[
+              document.currentScript.parentElement.addEventListener('mousemove', (e) => {
+                const svg = e.currentTarget;
+                const rect = svg.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const y = e.clientY - rect.top;
+                const crosshair = svg.getElementById('crosshair');
+                const h = svg.getElementById('crosshair-h');
+                const v = svg.getElementById('crosshair-v');
+                const coords = svg.getElementById('coordinates');
+                
+                crosshair.style.display = 'block';
+                h.setAttribute('x1', '0');
+                h.setAttribute('x2', '1000');
+                h.setAttribute('y1', y);
+                h.setAttribute('y2', y);
+                v.setAttribute('x1', x);
+                v.setAttribute('x2', x);
+                v.setAttribute('y1', '0');
+                v.setAttribute('y2', '550');
+
+                // Calculate real coordinates using inverse transformation
+                const matrix = {"a":90.55876685934489,"c":0,"e":500,"b":0,"d":-90.55876685934489,"f":207.53371868978803};
+                // Manually invert and apply the affine transform
+                // Since we only use translate and scale, we can directly compute:
+                // x' = (x - tx) / sx
+                // y' = (y - ty) / sy
+                const sx = matrix.a;
+                const sy = matrix.d;
+                const tx = matrix.e; 
+                const ty = matrix.f;
+                const realPoint = {
+                  x: (x - tx) / sx,
+                  y: (y - ty) / sy // Flip y back since we used negative scale
+                }
+                
+                coords.textContent = `(${realPoint.x.toFixed(2)}, ${realPoint.y.toFixed(2)})`;
+                coords.setAttribute('x', (x + 5).toString());
+                coords.setAttribute('y', (y - 5).toString());
+              });
+              document.currentScript.parentElement.addEventListener('mouseleave', () => {
+                document.currentScript.parentElement.getElementById('crosshair').style.display = 'none';
+              });
+            ]]></script></svg>
