@@ -9,6 +9,7 @@ import type { GraphicsObject } from "graphics-debug"
 import type { TopologyGeneratorSolverOutput } from "lib/solvers/TopologyPlanningSolver/TopologyGenerator"
 import type { CapacityMeshNode, Obstacle, SimpleRouteJson } from "lib/types"
 import { createRectFromCapacityNode } from "lib/utils/createRectFromCapacityNode"
+import { RELAXED_DRC_OPTIONS } from "lib/utils/drcPresets"
 import { getViaDimensions } from "lib/utils/getViaDimensions"
 import { getViaToPadClearance } from "lib/utils/getViaToPadClearance"
 import { mapLayerNameToZ } from "lib/utils/mapLayerNameToZ"
@@ -18,6 +19,8 @@ import type { BgaGap, MissingBgaSlot } from "./bga-grid"
 import { getObstacleTargetConnectionName } from "./getObstacleTargetConnectionName"
 
 const BGA_MULTILAYER_REGION_VIA_DIAMETER_FACTOR = 1.2
+const MAX_BGA_BALL_ASPECT_RATIO = 1.5
+const TRACE_CHANNEL_TOLERANCE = 1e-6
 
 export type InitialBgaTopologySolverInput = {
   srj: SimpleRouteJson
@@ -90,6 +93,72 @@ function getStableGapNodeToken({
     width,
     height,
   ].join("_")
+}
+
+function getObstacleZLayers(obstacle: Obstacle, layerCount: number): number[] {
+  return (
+    obstacle.__zLayers ??
+    obstacle.layers.map((layerName) => mapLayerNameToZ(layerName, layerCount))
+  )
+}
+
+function isBallLikePad(obstacle: Obstacle): boolean {
+  const minDimension = Math.min(obstacle.width, obstacle.height)
+  const maxDimension = Math.max(obstacle.width, obstacle.height)
+  return (
+    minDimension > 0 && maxDimension / minDimension <= MAX_BGA_BALL_ASPECT_RATIO
+  )
+}
+
+function getAxisGapFreeLayers({
+  srj,
+  bgaGrid,
+  bgaGap,
+  freeLayers,
+  hasTwoDimensionalGaps,
+}: {
+  srj: SimpleRouteJson
+  bgaGrid: BgaGrid
+  bgaGap: BgaGap
+  freeLayers: number[]
+  hasTwoDimensionalGaps: boolean
+}): number[] {
+  if (!hasTwoDimensionalGaps || !bgaGap.isBetweenTwoPads) {
+    return freeLayers
+  }
+
+  const adjacentObstacles = bgaGrid.getAxisGapObstacles(bgaGap)
+  if (!adjacentObstacles) return freeLayers
+  const [firstObstacle, secondObstacle] = adjacentObstacles
+  if (!isBallLikePad(firstObstacle) || !isBallLikePad(secondObstacle)) {
+    return freeLayers
+  }
+
+  const clearChannelWidth =
+    bgaGap.orientation === "horizontal"
+      ? Math.abs(secondObstacle.center.x - firstObstacle.center.x) -
+        (firstObstacle.width + secondObstacle.width) / 2
+      : Math.abs(secondObstacle.center.y - firstObstacle.center.y) -
+        (firstObstacle.height + secondObstacle.height) / 2
+  const padClearance =
+    srj.minTraceToPadEdgeClearance ??
+    srj.defaultObstacleMargin ??
+    RELAXED_DRC_OPTIONS.traceClearance
+  const minimumChannelWidth = srj.minTraceWidth + 2 * padClearance
+
+  if (clearChannelWidth + TRACE_CHANNEL_TOLERANCE >= minimumChannelWidth) {
+    return freeLayers
+  }
+
+  const firstPadLayers = new Set(
+    getObstacleZLayers(firstObstacle, srj.layerCount),
+  )
+  const pinchedLayers = new Set(
+    getObstacleZLayers(secondObstacle, srj.layerCount).filter((layer) =>
+      firstPadLayers.has(layer),
+    ),
+  )
+  return freeLayers.filter((layer) => !pinchedLayers.has(layer))
 }
 
 function createMeshNodesFromBgaGap(input: {
@@ -383,12 +452,19 @@ export class InitialBgaTopologySolver extends BaseSolver {
           this.inputProblem.offerEveryClearBgaGapViaCenter === true)
       )
     }
+    const hasTwoDimensionalGaps = diagonalGaps.length > 0
     this.meshNodes = [
       ...axisGaps.flatMap((bgaGap) =>
         createMeshNodesFromBgaGap({
           componentId,
           bgaGap,
-          freeLayers,
+          freeLayers: getAxisGapFreeLayers({
+            srj,
+            bgaGrid,
+            bgaGap,
+            freeLayers,
+            hasTwoDimensionalGaps,
+          }),
           multiLayerThreshold,
           hasClearViaCenter: false,
         }),

@@ -220,6 +220,17 @@ export class BgaGrid {
     }
   }
 
+  getAxisGapObstacles(bgaGap: BgaGap): [Obstacle, Obstacle] | null {
+    if (bgaGap.orientation === "diagonal") return null
+    const firstSlot = this.slots.get(this.getSlotKey(bgaGap.row, bgaGap.col))
+    const secondSlot =
+      bgaGap.orientation === "horizontal"
+        ? this.slots.get(this.getSlotKey(bgaGap.row, bgaGap.col + 1))
+        : this.slots.get(this.getSlotKey(bgaGap.row + 1, bgaGap.col))
+    if (!firstSlot?.obstacle || !secondSlot?.obstacle) return null
+    return [firstSlot.obstacle, secondSlot.obstacle]
+  }
+
   getHorizontalGap(row: number, col: number): BgaGap {
     const leftPadCenter = this.getSlotCenter(row, col)
     const rightPadCenter = this.getSlotCenter(row, col + 1)
