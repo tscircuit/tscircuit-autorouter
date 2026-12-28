@@ -231,6 +231,16 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
       x: Math.round(opts.A.x / (this.cellStep / 2)) * (this.cellStep / 2),
       y: Math.round(opts.A.y / (this.cellStep / 2)) * (this.cellStep / 2),
     }
+    // Preserve the exact boundary coordinate when snapping only changes
+    // its floating-point representation, not the other axis' grid alignment.
+    if (
+      (initialNodePosition.x < this.bounds.minX || initialNodePosition.x > this.bounds.maxX) &&
+      Math.abs(initialNodePosition.x - opts.A.x) <= 1e-9
+    ) initialNodePosition.x = opts.A.x
+    if (
+      (initialNodePosition.y < this.bounds.minY || initialNodePosition.y > this.bounds.maxY) &&
+      Math.abs(initialNodePosition.y - opts.A.y) <= 1e-9
+    ) initialNodePosition.y = opts.A.y
     this.initialNodeGridOffset = {
       x:
         initialNodePosition.x -
@@ -509,6 +519,13 @@ export class SingleHighDensityRouteSolver extends BaseSolver {
   }
 
   isNodeTooCloseToEdge(node: Pick<Node, "x" | "y">, isVia?: boolean): boolean {
+    // Terminals may waive the inset, never the rectangle boundary.
+    if (
+      node.x < this.bounds.minX ||
+      node.x > this.bounds.maxX ||
+      node.y < this.bounds.minY ||
+      node.y > this.bounds.maxY
+    ) return true
     const margin = isVia
       ? this.viaDiameter / 2 + this.obstacleMargin / 2
       : this.obstacleMargin / 2
