@@ -85,6 +85,25 @@ test("issue 3130: Pipeline9 rejects clearance-violating routes with connection a
     ],
   }
 
+  // Exercise the same narrow gap in both legacy modes. A clean board alone
+  // would also pass if clearance rejection were enabled unconditionally.
+  for (const options of [{}, { rejectClearanceViolations: false }]) {
+    const permissiveSolver = new AutoroutingPipelineSolver9_PreloadedTraceGraph(
+      structuredClone(srj),
+      options,
+    )
+    permissiveSolver.solve()
+    expect(permissiveSolver.solved).toBe(true)
+    expect(permissiveSolver.failed).toBe(false)
+    expect(permissiveSolver.unroutedConnectionNames).toEqual([])
+    expect(permissiveSolver.clearanceViolations).toEqual([])
+    const traces = permissiveSolver.getOutputSimplifiedPcbTraces()
+    expect(traces.map((trace): string => trace.connection_name).sort()).toEqual([
+      "conn_A",
+      "conn_B",
+    ])
+  }
+
   const solver = new AutoroutingPipelineSolver9_PreloadedTraceGraph(srj, {
     rejectClearanceViolations: true,
   })
