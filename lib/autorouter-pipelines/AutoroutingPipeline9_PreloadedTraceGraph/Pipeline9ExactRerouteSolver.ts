@@ -4,7 +4,7 @@ import {
 } from "@tscircuit/math-utils"
 import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
 import { BaseSolver } from "lib/solvers/BaseSolver"
-import type { Obstacle } from "lib/types"
+import type { Obstacle, SimplifiedPcbTraces } from "lib/types"
 import type { HighDensityRoute } from "lib/types/high-density-types"
 import { mapLayerNameToZ } from "lib/utils/mapLayerNameToZ"
 import {
@@ -30,6 +30,11 @@ type RoutePoint = HighDensityRoute["route"][number]
 type Pipeline9ExactRerouteProblem = {
   /** The routes the solver may change. */
   hdRoutes: HighDensityRoute[]
+  /** Only preloaded wires participating in a local clearance violation. */
+  movablePreloads?: {
+    routes: HighDensityRoute[]
+    getReplacements: (routes: HighDensityRoute[]) => SimplifiedPcbTraces
+  }
   /** Copper that stays as it is, such as preloaded traces. */
   fixedHdRoutes: HighDensityRoute[]
   obstacles: Obstacle[]
@@ -164,7 +169,9 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
 
   constructor(readonly params: Pipeline9ExactRerouteSolverParams) {
     super()
-    this.routes = params.hdRoutes
+    this.routes = params.isEnabled && params.movablePreloads
+      ? [...params.hdRoutes, ...params.movablePreloads.routes]
+      : params.hdRoutes
     this.errorCenters = params.isEnabled
       ? params.getDrcErrorCenters(this.routes)
       : []
@@ -190,7 +197,16 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
   }
 
   getOutput(): HighDensityRoute[] {
-    return this.routes
+    return this.params.isEnabled && this.params.movablePreloads
+      ? this.routes.slice(0, this.params.hdRoutes.length)
+      : this.routes
+  }
+
+  getPreloadedReplacements(): SimplifiedPcbTraces {
+    if (!this.params.isEnabled || !this.params.movablePreloads) return []
+    return this.params.movablePreloads.getReplacements(
+      this.routes.slice(this.params.hdRoutes.length),
+    )
   }
 
   override _step(): void {

@@ -1,5 +1,6 @@
 import { addViaInPadVias } from "./addViaInPadVias"
 import { createPipeline9AutoroutingDrcEvaluator } from "./createPipeline9AutoroutingDrcEvaluator"
+import { withPreloadedTraceClearances } from "./withPreloadedTraceClearances"
 import { hasImmutableCopper } from "./hasImmutableCopper"
 import { ViaInPadTerminalSolver } from "./ViaInPadTerminalSolver"
 import type { SolverRuntimeExecutor } from "@tscircuit/solver-utils"
@@ -255,9 +256,9 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     public readonly opts: CapacityMeshSolverOptions = {},
   ) {
     super()
-    const srjWithBoardValidObstacleLayers =
-      createSrjWithBoardValidObstacleLayers(srj)
-    this.originalSrj = srjWithBoardValidObstacleLayers
+    this.originalSrj = withPreloadedTraceClearances(
+      createSrjWithBoardValidObstacleLayers(srj),
+    )
     this.hasImmutableCopper = hasImmutableCopper(srj)
     this.hasTraceClearance = [srj.connections, srj.traces, srj.obstacles].some(
       (items) => items?.some((item) => (item.minTraceClearance ?? 0) > 0),
@@ -272,7 +273,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     this.minNodeArea = mutableOpts.minNodeArea ?? 0.1 ** 2
     this.visualizationTraceColorMode =
       mutableOpts.visualizationTraceColorMode ?? "layer"
-    this.setSimpleRouteJson(srjWithBoardValidObstacleLayers)
+    this.setSimpleRouteJson(this.originalSrj)
 
     if (mutableOpts.capacityDepth === undefined) {
       const boundsWidth = this.srj.bounds.maxX - this.srj.bounds.minX
@@ -668,17 +669,24 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   }
 
   getUpdatedPreloadedTraces(): SimplifiedPcbTraces {
-    return (
+    const traces =
       this.pipeline9JointDrcRepairSolver?.getUpdatedPreloadedTraces() ??
       getPreloadedTraceUpdatesAfterHighDensity(this).updatedPreloadedTraces
-    )
+    const changes = this.exactRerouteSolver?.getPreloadedReplacements()
+    if (!changes?.length) return traces
+    const byId = new Map(changes.map((t) => [t.pcb_trace_id, t]))
+    return traces.map((t) => byId.get(t.pcb_trace_id) ?? t)
   }
 
   getMutatedPreloadedTraces(): SimplifiedPcbTraces {
-    return (
+    const traces =
       this.pipeline9JointDrcRepairSolver?.getMutatedPreloadedTraces() ??
       getPreloadedTraceUpdatesAfterHighDensity(this).mutatedPreloadedTraces
-    )
+    const changes = this.exactRerouteSolver?.getPreloadedReplacements()
+    if (!changes?.length) return traces
+    const byId = new Map(traces.map((t) => [t.pcb_trace_id, t]))
+    for (const trace of changes) byId.set(trace.pcb_trace_id, trace)
+    return [...byId.values()]
   }
 
   getNewTracesBeforePowerExpansion(): SimplifiedPcbTraces {
