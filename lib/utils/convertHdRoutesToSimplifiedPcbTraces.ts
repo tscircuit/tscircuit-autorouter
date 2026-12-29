@@ -84,7 +84,11 @@ export const createHdRoutesToSimplifiedPcbTracesConverter = ({
   const useNetIndex =
     connMap.areIdsConnected === ConnectivityMap.prototype.areIdsConnected
   const obstacleIndicesById = new Map<string, number[]>()
-  for (let index = 0; useNetIndex && index < multilayerObstacles.length; index++) {
+  for (
+    let index = 0;
+    useNetIndex && index < multilayerObstacles.length;
+    index++
+  ) {
     for (const id of multilayerObstacles[index]!.connectedTo) {
       const net = connMap.getNetConnectedToId(id)
       for (const key of net && net !== id ? [id, net] : [id]) {
@@ -123,16 +127,22 @@ export const createHdRoutesToSimplifiedPcbTracesConverter = ({
     const candidates = new Set<number>()
     for (const id of [route.connectionName, route.rootConnectionName]) {
       if (id === undefined) continue
-      for (const index of obstacleIndicesById.get(id) ?? []) candidates.add(index)
+      for (const index of obstacleIndicesById.get(id) ?? []) {
+        candidates.add(index)
+      }
       const net = connMap.getNetConnectedToId(id)
       if (net === undefined) continue
-      for (const index of obstacleIndicesById.get(net) ?? []) candidates.add(index)
+      for (const index of obstacleIndicesById.get(net) ?? []) {
+        candidates.add(index)
+      }
     }
     // The first matching via supplies the terminal metadata. Preserve input order.
     const connected = [...candidates]
       .sort((a, b) => a - b)
       .map((index) => multilayerObstacles[index]!)
-      .filter((obstacle) => isObstacleConnectedToRoute(obstacle, route, connMap))
+      .filter((obstacle) =>
+        isObstacleConnectedToRoute(obstacle, route, connMap),
+      )
     byRootConnectionName.set(route.rootConnectionName, connected)
     return connected
   }

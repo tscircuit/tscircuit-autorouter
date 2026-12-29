@@ -9,12 +9,17 @@ test("replacing a connection removes all its old segments and vias and keeps sha
     connectionName,
     traceThickness: 0.1,
     viaDiameter: 0.3,
-    route: [{ x: -2, y, z: 0 }, { x: 2, y, z: 0 }],
+    route: [
+      { x: -2, y, z: 0 },
+      { x: 2, y, z: 0 },
+    ],
     vias: [{ x: 3, y }],
   })
   const other = route("b", 0.2)
   const index = new HighDensityRouteSpatialIndex([
-    other, route("a", 0.1), route("a", 2),
+    other,
+    route("a", 0.1),
+    route("a", 2),
   ])
   index.removeRoute("missing")
   index.removeRoute("a")

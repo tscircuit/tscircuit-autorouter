@@ -467,21 +467,27 @@ export const addApproximatingRectsToSrj = (
     }
   }
 
+  // Index after merging coincident rectangles so all aliases are visible.
+  // Source order decides which overlapping obstacle repairs a terminal.
+  const sources = [...originalObstaclesBySource]
+  const sourcesById = new Map<string, number[]>()
+  for (const [index, [, obstacle]] of sources.entries()) {
+    for (const id of obstacle.connectedTo) {
+      const indices = sourcesById.get(id)
+      if (indices) indices.push(index)
+      else sourcesById.set(id, [index])
+    }
+  }
   const repairedConnections = srj.connections.map((connection) => ({
     ...connection,
     pointsToConnect: connection.pointsToConnect.map((point) => {
       const pointIds = getPointConnectionIds(point)
       if (pointIds.length === 0) return point
 
-      for (const [sourceKey, originalObstacle] of originalObstaclesBySource) {
-        if (
-          !pointIds.some((pointId) =>
-            originalObstacle.connectedTo.includes(pointId),
-          )
-        ) {
-          continue
-        }
-
+      const indices = pointIds.flatMap((id) => sourcesById.get(id) ?? [])
+      if (pointIds.length > 1) indices.sort((a, b) => a - b)
+      for (const index of indices) {
+        const [sourceKey, originalObstacle] = sources[index]!
         if (!isPointInsideObstacle(point, originalObstacle)) continue
 
         const approximatedObstacles =

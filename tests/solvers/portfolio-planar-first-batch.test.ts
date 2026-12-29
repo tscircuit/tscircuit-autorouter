@@ -21,7 +21,10 @@ test("planar first batch matches the full portfolio, including a rejected winner
       const create = (): PortfolioSingleIntraNodeSolver => {
         let calls = 0
         return new PortfolioSingleIntraNodeSolver({
-          nodeWithPortPoints: { ...node, portPoints: node.portPoints.slice(0, count) },
+          nodeWithPortPoints: {
+            ...node,
+            portPoints: node.portPoints.slice(0, count),
+          },
           cacheProvider: null,
           priorityDagSearch: true,
           captureSearchDebug: false,
@@ -37,7 +40,9 @@ test("planar first batch matches the full portfolio, including a rejected winner
       expect(deferred.solved).toBe(true)
       expect(deferred.iterations).toBe(eager.iterations)
       expect(deferred.solvedRoutes).toEqual(eager.solvedRoutes)
-      expect(deferred.stats.candidateRejections).toBe(eager.stats.candidateRejections)
+      expect(deferred.stats.candidateRejections).toBe(
+        eager.stats.candidateRejections,
+      )
       expect(deferred.supervisedSolvers!.length).toBe(
         rejectFirst ? eager.supervisedSolvers!.length : 1,
       )

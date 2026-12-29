@@ -10,6 +10,8 @@ import type {
   SimplifiedPcbTrace,
 } from "lib/types"
 import { createDrcConnectivityMap } from "lib/utils/createDrcConnectivityMap"
+import { getConnectivityMapFromSimpleRouteJson } from "lib/utils/getConnectivityMapFromSimpleRouteJson"
+import { getSrjWithImportedPadPortIds } from "lib/utils/getSrjWithImportedPadPortIds"
 import { RELAXED_DRC_OPTIONS } from "lib/utils/drcPresets"
 import { annotateTraceEndpointPorts } from "lib/utils/autorouting-drc/annotateTraceEndpointPorts"
 import { checkBoardTraceClearance } from "lib/utils/autorouting-drc/checkBoardTraceClearance"
@@ -57,12 +59,26 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
   clearanceTolerance?: number
   connectivityMaps?: CircuitJsonConnectivityMaps
 }): Pipeline9AutoroutingDrcEvaluator => {
+  // The evaluator only varies the routed traces. Prepare the same declared
+  // connectivity as convertToCircuitJson once, including imported pad IDs.
+  const original = getSrjWithImportedPadPortIds(inputSrj)
+  const paired = getSrjWithImportedPadPortIds(srjWithPointPairs)
   const conversionOptions = {
     minTraceWidth: inputSrj.minTraceWidth,
     minViaDiameter: inputSrj.minViaDiameter,
     originalSrj: inputSrj,
     includeOriginalConnections: true,
-    connectivityMaps,
+    connectivityMaps: connectivityMaps ?? {
+      source: getConnectivityMapFromSimpleRouteJson(
+        original === paired
+          ? original
+          : {
+              ...original,
+              connections: [...paired.connections, ...original.connections],
+            },
+      ),
+      route: getConnectivityMapFromSimpleRouteJson(paired),
+    },
   }
   const board = includeBoardClearance
     ? createPcbBoardElement({

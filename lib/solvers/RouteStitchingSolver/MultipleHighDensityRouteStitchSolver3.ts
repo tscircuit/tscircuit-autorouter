@@ -227,22 +227,26 @@ export class MultipleHighDensityRouteStitchSolver3 extends BaseSolver {
 
     this.unsolvedRoutes = []
 
-    const uniqueNets = Array.from(
-      new Set(Object.values(routeIslandConnectivityMap.idToNetMap)),
-    )
-
-    for (const netName of uniqueNets) {
-      const netMembers =
-        routeIslandConnectivityMap.getIdsConnectedToNet(netName)
-
-      const hdRoutes = canonicalHdRoutes.filter((r, i) =>
-        netMembers.includes(`route_island_${i}`),
-      )
-      if (hdRoutes.length === 0) continue
-
-      const connection = params.connections.find(
-        (c) => c.name === hdRoutes[0].connectionName,
-      )!
+    // A route belongs to exactly one island after all endpoints are linked.
+    // Bucket in canonical order to preserve endpoint and path tie breaking.
+    const { idToNetMap } = routeIslandConnectivityMap
+    const routesByNet = new Map<string, HighDensityIntraNodeRoute[]>()
+    for (const [index, route] of canonicalHdRoutes.entries()) {
+      const net = idToNetMap[`route_island_${index}`]!
+      const group = routesByNet.get(net)
+      if (group) group.push(route)
+      else routesByNet.set(net, [route])
+    }
+    const firstConnectionByName = new Map<string, SimpleRouteConnection>()
+    for (const connection of params.connections) {
+      if (!firstConnectionByName.has(connection.name)) {
+        firstConnectionByName.set(connection.name, connection)
+      }
+    }
+    for (const netName of new Set(Object.values(idToNetMap))) {
+      const hdRoutes = routesByNet.get(netName)
+      if (!hdRoutes) continue
+      const connection = firstConnectionByName.get(hdRoutes[0]!.connectionName)!
 
       const possibleEndpoints1 = hdRoutes.flatMap((r) => [
         r.route[0],
@@ -371,9 +375,7 @@ export class MultipleHighDensityRouteStitchSolver3 extends BaseSolver {
     this.unsolvedRoutes = Array.from(
       unsolvedRoutesByConnection.entries(),
     ).flatMap(([connectionName, unsolvedRoutes]) => {
-      const connection = params.connections.find(
-        (c) => c.name === connectionName,
-      )
+      const connection = firstConnectionByName.get(connectionName)
       const hasDegenerateRoute = unsolvedRoutes.some((unsolvedRoute) =>
         unsolvedRoute.hdRoutes.some((hdRoute) => hdRoute.route.length < 2),
       )

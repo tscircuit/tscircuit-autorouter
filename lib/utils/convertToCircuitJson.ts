@@ -1,4 +1,5 @@
 import { pointToBoxDistance } from "@tscircuit/math-utils"
+import Flatbush from "flatbush"
 import type {
   AnyCircuitElement,
   PcbBoard,
@@ -446,6 +447,29 @@ function createSourceTraces(
     obstacles,
   })
 
+  const firstRouteByName = new Map<string, (typeof hdRoutes)[number]>()
+  for (const route of hdRoutes) {
+    const name =
+      "connection_name" in route ? route.connection_name : route.connectionName
+    if (!firstRouteByName.has(name)) firstRouteByName.set(name, route)
+  }
+  // Insertion order determines the order of connected_source_net_ids.
+  const padIndex =
+    hdRoutes.length > 0 && obstacles.length > 0
+      ? new Flatbush(obstacles.length)
+      : undefined
+  if (padIndex) {
+    for (const { center, width, height } of obstacles) {
+      padIndex.add(
+        center.x - width / 2,
+        center.y - height / 2,
+        center.x + width / 2,
+        center.y + height / 2,
+      )
+    }
+    padIndex.finish()
+  }
+
   // Process each connection to create a source_trace
   connections.forEach((connection) => {
     // Extract port IDs from the connection points
@@ -476,18 +500,15 @@ function createSourceTraces(
 
     // Physical terminals fix the net; unbound routes can attach by geometry.
     const obstaclesContainingEndpoints: Obstacle[] = []
-    const hdRoute = hdRoutes.find((route): boolean => {
-      const connectionName =
-        "connection_name" in route
-          ? route.connection_name
-          : route.connectionName
-      return connectionName === connection.name
-    })
-    if (hdRoute) {
+    const hdRoute = firstRouteByName.get(connection.name)
+    if (hdRoute && padIndex) {
       const endpoints = getRouteEndpoints(hdRoute, srj)
 
       for (const endpoint of endpoints) {
-        for (const obstacle of obstacles) {
+        const { x, y } = endpoint
+        const indices = padIndex.search(x, y, x, y).sort((a, b) => a - b)
+        for (const index of indices) {
+          const obstacle = obstacles[index]!
           if (
             endpoint.layers.some((layer) => obstacle.layers.includes(layer)) &&
             pointToBoxDistance(endpoint, obstacle) <= 0 &&

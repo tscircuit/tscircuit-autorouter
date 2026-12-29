@@ -430,9 +430,11 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
       )
       if (this.constructorParams.priorityDagSearch) {
         // Each A01 ordering gets a separate rip budget. A03 explores one
-        // ordering, so give it twice as much time to settle. Scale back up
-        // for large nets and higher effort without exceeding native limits.
-        const minimum = solver instanceof HighDensitySolverA01 ? 64 : 128
+        // ordering, so give it twice as much time to settle. Increase the
+        // allowance as grow/shrink retries a difficult node on a larger grid.
+        const scale = this.constructorParams.priorityCoordinateScale ?? 1
+        const minimum =
+          (solver instanceof HighDensitySolverA01 ? 64 : 128) * scale
         solver.MAX_RIPS = Math.min(
           solver.MAX_RIPS,
           Math.ceil(
@@ -867,7 +869,8 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
         // The six variations all search the same conflict graph with different
         // costs. Keep the full allowance for the broad ordering family.
         priorityWorkLimit:
-          hyperParameters.PRIORITY_DAG_FAMILY_SIZE === ORDERING_SHUFFLE_SEEDS.length
+          hyperParameters.PRIORITY_DAG_FAMILY_SIZE ===
+          ORDERING_SHUFFLE_SEEDS.length
             ? Math.ceil(50_000 * Math.max(1, this.effort))
             : undefined,
         precomputedIntraNodeRouteParams: this.precomputedIntraNodeRouteParams,

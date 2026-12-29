@@ -102,7 +102,7 @@
     "recharts": "^2.15.1",
     "tailwind-merge": "^3.2.0",
     "terser": "^5.43.1",
-    "tiny-hypergraph": "https://codeload.github.com/tscircuit/tiny-hypergraph/tar.gz/8bcba55a55ca5af2623125a7c005c48879e83808",
+    "tiny-hypergraph": "https://codeload.github.com/tscircuit/tiny-hypergraph/tar.gz/680520132ce6dba95ee4d2b4239e4325c0afc5c0",
     "tiny-hypergraph-poly": "git+https://github.com/tscircuit/tiny-hypergraph.git#7b93b4c",
     "transformation-matrix": "^3.1.0",
     "tsup": "^8.3.6",

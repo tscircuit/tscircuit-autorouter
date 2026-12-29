@@ -234,6 +234,45 @@ export class MultiHeadPolyLineIntraNodeSolver3 extends MultiHeadPolyLineIntraNod
     return initialCandidate
   }
 
+  private hasFixedEndpointConflict(lines: PolyLine[]): boolean {
+    // Forces only move intermediate points. On the same layer the distance
+    // between fixed endpoints bounds the gap between their incident segments.
+    const clearance =
+      this.traceWidth +
+      Math.min(
+        this.obstacleMargin,
+        this.hyperParameters.MINIMUM_FINAL_ACCEPTANCE_GAP ?? this.obstacleMargin,
+      )
+    const endpoints = lines.map(({ start, mPoints, end }) => [
+      { point: start, layer: start.z2 },
+      { point: end, layer: (mPoints.at(-1) ?? start).z2 },
+    ])
+    for (let i = 0; i < lines.length; i++) {
+      for (let j = i + 1; j < lines.length; j++) {
+        if (
+          this.connMap?.areIdsConnected(
+            lines[i]!.connectionName,
+            lines[j]!.connectionName,
+          )
+        ) {
+          continue
+        }
+        for (const a of endpoints[i]!) {
+          for (const b of endpoints[j]!) {
+            if (
+              a.layer === b.layer &&
+              this.availableZ.includes(a.layer) &&
+              distance(a.point, b.point) < clearance - 1e-6
+            ) {
+              return true
+            }
+          }
+        }
+      }
+    }
+    return false
+  }
+
   setupInitialPolyLines(): void {
     this.candidates = []
     const maxCandidatesToGenerate = Math.min(
@@ -258,7 +297,19 @@ export class MultiHeadPolyLineIntraNodeSolver3 extends MultiHeadPolyLineIntraNod
       candidatePolylineHashes.add(newCandidatePolylineHash)
       this.candidates.push(newCandidate)
     }
-    this.candidates.sort((a, b) => a.f - b.f) // Sort in case we add more initial candidates later
+    // Preserve the full queue and tie order whenever a seed could succeed.
+    if (
+      canRejectBeforeScoring &&
+      this.candidates.length > 0 &&
+      this.candidates.every(({ polyLines }) =>
+        this.hasFixedEndpointConflict(polyLines),
+      )
+    ) {
+      this.failed = true
+      this.error = "Fixed endpoints prevent clearance for every polyline seed"
+      return
+    }
+    this.candidates.sort((a, b) => a.f - b.f)
   }
 }
 
