@@ -98,10 +98,8 @@ test("issue 3130: Pipeline9 rejects clearance-violating routes with connection a
     expect(permissiveSolver.unroutedConnectionNames).toEqual([])
     expect(permissiveSolver.clearanceViolations).toEqual([])
     const traces = permissiveSolver.getOutputSimplifiedPcbTraces()
-    expect(traces.map((trace): string => trace.connection_name).sort()).toEqual([
-      "conn_A",
-      "conn_B",
-    ])
+    const names = traces.map((trace): string => trace.connection_name)
+    expect(names.sort()).toEqual(["conn_A", "conn_B"])
   }
 
   const solver = new AutoroutingPipelineSolver9_PreloadedTraceGraph(srj, {
