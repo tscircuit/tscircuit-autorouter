@@ -428,21 +428,6 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
         solver.MAX_ITERATIONS,
         this.getGridSearchIterationBudget(),
       )
-      if (this.constructorParams.priorityDagSearch) {
-        // Each A01 ordering gets a separate rip budget. A03 explores one
-        // ordering, so give it twice as much time to settle. Increase the
-        // allowance as grow/shrink retries a difficult node on a larger grid.
-        const scale = this.constructorParams.priorityCoordinateScale ?? 1
-        const minimum =
-          (solver instanceof HighDensitySolverA01 ? 64 : 128) * scale
-        solver.MAX_RIPS = Math.min(
-          solver.MAX_RIPS,
-          Math.ceil(
-            Math.max(minimum, 6 * this.getNodeSegmentCount()) *
-              Math.max(1, this.effort),
-          ),
-        )
-      }
     }
   }
 
@@ -621,22 +606,6 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
     ) {
       this.negotiatedSearchStarted = true
       this.stats.negotiatedSearchStartedAtIteration = this.iterations
-    }
-
-    const active = this.activeSubSolver
-    if (
-      this.constructorParams.priorityDagSearch &&
-      active instanceof HighDensitySolverA13 &&
-      !active.solved &&
-      !active.failed &&
-      active.bestConflictCount > Math.max(2, active.connections.length / 4) &&
-      active.broadNegotiations >= Math.ceil(8 * Math.max(1, this.effort))
-    ) {
-      // A broad negotiation already reroutes every connection after eight
-      // stagnant rounds. Keep the full allowance near convergence, including
-      // when only a single conflicting pair remains.
-      active.failed = true
-      active.error = "A13 exhausted its broad negotiation budget"
     }
 
     if (!this.solved && !this.failed && this.shouldExpandPortfolio()) {
@@ -840,39 +809,18 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
       }) as any
     }
     if (hyperParameters.MULTI_HEAD_POLYLINE_SOLVER) {
-      const solver = new MultiHeadPolyLineIntraNodeSolver3({
+      return new MultiHeadPolyLineIntraNodeSolver3({
         nodeWithPortPoints: this.nodeWithPortPoints,
         connMap: this.connMap,
         hyperParameters: hyperParameters,
         viaDiameter: this.constructorParams.viaDiameter,
-      })
-      if (this.constructorParams.priorityDagSearch) {
-        // Forces compare every pair of polyline segments. Bound the work
-        // per candidate as the number of lines grows.
-        const lines = solver.uniqueConnections
-        const pairs = (lines * (lines - 1)) / 2
-        const comparisons = pairs * solver.SEGMENTS_PER_POLYLINE ** 2
-        if (comparisons > 0) {
-          solver.MAX_ITERATIONS = Math.min(
-            solver.MAX_ITERATIONS,
-            Math.ceil((1_000_000 * Math.max(1, this.effort)) / comparisons),
-          )
-        }
-      }
-      return solver as any
+      }) as any
     }
     if (hyperParameters.PRIORITY_DAG_FAMILY_SIZE) {
       return new PriorityDagIntraNodeSolver({
         ...this.constructorParams,
         hyperParameters,
         priorityFamilySize: hyperParameters.PRIORITY_DAG_FAMILY_SIZE,
-        // The six variations all search the same conflict graph with different
-        // costs. Keep the full allowance for the broad ordering family.
-        priorityWorkLimit:
-          hyperParameters.PRIORITY_DAG_FAMILY_SIZE ===
-          ORDERING_SHUFFLE_SEEDS.length
-            ? Math.ceil(50_000 * Math.max(1, this.effort))
-            : undefined,
         precomputedIntraNodeRouteParams: this.precomputedIntraNodeRouteParams,
       })
     }
