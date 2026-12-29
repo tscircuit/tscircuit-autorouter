@@ -23,6 +23,7 @@ import {
 } from "./routePipeline9ExactPath"
 
 type Point = { x: number; y: number }
+type ErrorCenter = Point & { minTraceClearance?: number }
 type RoutePoint = HighDensityRoute["route"][number]
 
 /** Everything an enabled stage needs to reroute exactly. */
@@ -40,12 +41,12 @@ type Pipeline9ExactRerouteProblem = {
   boardEdgeClearance: number
   traceClearance: number
   clearanceByConnection?: ReadonlyMap<string, number>
-  maxTraceClearance?: number
+  repairImmovableCopper?: boolean
   viaToPadClearance: number
   /** Smallest centre distance (mm) of two separate vias of one net. */
   sameNetViaSpacing: number
   /** One entry per design-rule error; undefined where it has no location. */
-  getDrcErrorCenters: (hdRoutes: HighDensityRoute[]) => (Point | undefined)[]
+  getDrcErrorCenters: (hdRoutes: HighDensityRoute[]) => (ErrorCenter | undefined)[]
 }
 
 export type Pipeline9ExactRerouteSolverParams =
@@ -157,7 +158,7 @@ function interpolateRoutePoint({
  */
 export class Pipeline9ExactRerouteSolver extends BaseSolver {
   routes: HighDensityRoute[]
-  errorCenters: (Point | undefined)[]
+  errorCenters: (ErrorCenter | undefined)[]
   private attempts: RerouteAttempt[] = []
   private readonly triedErrorKeys = new Set<string>()
 
@@ -218,19 +219,24 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
 
   private queueAttemptsForNextError(): boolean {
     if (!this.params.isEnabled) return false
-    // Local rules can require rerouting either of two movable traces.
-    const extraReach = this.params.maxTraceClearance ?? 0
-    const junctionViaPoints = getPipeline9JunctionViaPoints(this.routes)
+    // Ordinary errors keep their original eligibility. A local rule only
+    // opens an extra search window at the violation that carries it.
+    const repairImmovable = this.params.repairImmovableCopper !== false
+    const junctionViaPoints = repairImmovable
+      ? getPipeline9JunctionViaPoints(this.routes)
+      : []
     const errorCenter = this.errorCenters.find(
-      (center): center is Point =>
+      (center): center is ErrorCenter =>
         center !== undefined &&
         !this.triedErrorKeys.has(
           `${center.x.toFixed(3)},${center.y.toFixed(3)}`,
         ) &&
-        (extraReach > 0 ||
-          this.isNearImmovableCopper(center, junctionViaPoints)),
+        (center.minTraceClearance !== undefined ||
+          (repairImmovable &&
+            this.isNearImmovableCopper(center, junctionViaPoints))),
     )
     if (!errorCenter) return false
+    const extraReach = errorCenter.minTraceClearance ?? 0
     this.triedErrorKeys.add(
       `${errorCenter.x.toFixed(3)},${errorCenter.y.toFixed(3)}`,
     )
@@ -421,11 +427,11 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
   > {
     const route = routes[routeIndex]!
     const { connMap, layerCount, allowBlindAndBuriedVias } = this.problem
-    const obstacleReach =
-      OBSTACLE_REACH_MM + (this.problem.maxTraceClearance ?? 0)
+    const ownClearance =
+      this.problem.clearanceByConnection?.get(route.connectionName) ?? 0
     const nearWindow = getPipeline9GrownBounds({
       bounds: window,
-      margin: obstacleReach,
+      margin: OBSTACLE_REACH_MM + ownClearance,
     })
     const wires: Pipeline9ExactPathProblem["wires"] = []
     const vias: Pipeline9ExactPathProblem["vias"] = []
@@ -449,18 +455,25 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
       const minTraceClearance = this.problem.clearanceByConnection?.get(
         otherRoute.connectionName,
       )
+      const searchBounds =
+        minTraceClearance !== undefined && minTraceClearance > ownClearance
+          ? getPipeline9GrownBounds({
+              bounds: window,
+              margin: OBSTACLE_REACH_MM + minTraceClearance,
+            })
+          : nearWindow
       const copper = getPipeline9RouteCopperGeometry(otherRoute, {
         layerCount,
         allowBlindAndBuriedVias,
       })
       for (const via of copper.viaSpans) {
-        if (isPointInsideBounds(via.center, nearWindow)) {
+        if (isPointInsideBounds(via.center, searchBounds)) {
           vias.push({ ...via, isSameNet, minTraceClearance })
         }
       }
       if (isSameNet) continue
       for (const wire of copper.wireSegments) {
-        const clip = clipSegmentToBounds(wire, nearWindow)
+        const clip = clipSegmentToBounds(wire, searchBounds)
         if (clip) wires.push({ ...wire, minTraceClearance })
       }
     }
@@ -473,7 +486,9 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
           getPipeline9GrownBounds({
             bounds: window,
             margin:
-              obstacleReach + Math.hypot(obstacle.width, obstacle.height) / 2,
+              OBSTACLE_REACH_MM +
+              Math.max(ownClearance, obstacle.minTraceClearance ?? 0) +
+              Math.hypot(obstacle.width, obstacle.height) / 2,
           }),
         ),
       )

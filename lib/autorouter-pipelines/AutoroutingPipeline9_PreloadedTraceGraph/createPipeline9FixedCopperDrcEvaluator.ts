@@ -1,4 +1,6 @@
-import { getMaxTraceClearance } from "lib/utils/getMaxTraceClearance"
+import { TraceClearanceIndex } from "lib/utils/autorouting-drc/TraceClearanceIndex"
+import { getPipeline9RouteBounds } from "./getPipeline9RouteBounds"
+import { mapZToLayerName } from "lib/utils/mapZToLayerName"
 import {
   createFixedObstacleViolationEvaluator,
   type FixedObstacleViolation,
@@ -24,26 +26,47 @@ export const createPipeline9FixedCopperDrcEvaluator = ({
   inputSrj,
   srjWithPointPairs,
   representedPadObstacleIndexes,
+  includeTraceRules = true,
   traceClearance,
   viaClearance,
 }: {
   inputSrj: SimpleRouteJson
   srjWithPointPairs: SimpleRouteJson
   representedPadObstacleIndexes: ReadonlySet<number>
+  includeTraceRules?: boolean
   traceClearance?: number
   viaClearance?: number
-}): ((traces: SimplifiedPcbTrace[]) => DrcError[]) => {
+}): ((
+  traces: SimplifiedPcbTrace[],
+  onlyTraceClearance?: boolean,
+) => DrcError[]) => {
   const fixedObstacleIndexes = getFixedCopperObstacleIndexes({
     inputSrj,
     representedPadObstacleIndexes,
   })
+  const wireClearance = Math.max(
+    traceClearance ?? RELAXED_DRC_OPTIONS.traceClearance,
+    inputSrj.defaultObstacleMargin ?? 0,
+    inputSrj.minTraceToPadEdgeClearance ?? 0,
+  )
   const wireObstacleIndexes = new Set<number>()
-  const maxTraceClearance = getMaxTraceClearance(inputSrj)
+  let regions: TraceClearanceIndex | undefined
   for (const obstacleIndex of fixedObstacleIndexes) {
     const obstacle = inputSrj.obstacles[obstacleIndex]!
     // Identified vias retain their existing via-specific evaluation.
     // Anonymous copper includes the earlier data wires from Core.
-    if (maxTraceClearance > 0 || !obstacle.circuitJsonMetadata?.pcb_via_id) {
+    if (includeTraceRules && obstacle.minTraceClearance) {
+      regions ??= new TraceClearanceIndex()
+      // The circumscribed circle also covers rotated obstacles.
+      const { x, y } = obstacle.center
+      regions.add(
+        { minX: x, maxX: x, minY: y, maxY: y },
+        obstacle.layers,
+        Math.max(wireClearance, obstacle.minTraceClearance),
+        Math.hypot(obstacle.width, obstacle.height) / 2,
+      )
+    }
+    if (!obstacle.circuitJsonMetadata?.pcb_via_id) {
       wireObstacleIndexes.add(obstacleIndex)
     }
   }
@@ -56,12 +79,6 @@ export const createPipeline9FixedCopperDrcEvaluator = ({
     connections: [...srjWithPointPairs.connections, ...inputSrj.connections],
   }
   const connMap = getConnectivityMapFromSimpleRouteJson(inputSrj)
-  const wireClearance = Math.max(
-    traceClearance ?? RELAXED_DRC_OPTIONS.traceClearance,
-    inputSrj.defaultObstacleMargin ?? 0,
-    inputSrj.minTraceToPadEdgeClearance ?? 0,
-  )
-  const searchClearance = Math.max(maxTraceClearance, wireClearance)
   const clearance = Math.max(
     viaClearance ??
       getViaToPadClearance(inputSrj) ??
@@ -71,11 +88,17 @@ export const createPipeline9FixedCopperDrcEvaluator = ({
   )
   let checksByTraceId = new Map<PcbTraceId, CachedTraceCheck>()
   const errorsByViaGeometry = new Map<ViaGeometryKey, DrcError[]>()
-  const checkWireSegments = wireObstacleIndexes.size > 0
-  let evaluateObstacles:
-    | ReturnType<typeof createFixedObstacleViolationEvaluator>
-    | undefined
-  return (traces): DrcError[] => {
+  const evaluators = new Map<
+    number,
+    ReturnType<typeof createFixedObstacleViolationEvaluator>
+  >()
+  return (traces, onlyTraceClearance = false): DrcError[] => {
+    const checkWireSegments =
+      wireObstacleIndexes.size > 0 ||
+      regions !== undefined ||
+      (includeTraceRules &&
+        traces.some((trace) => (trace.minTraceClearance ?? 0) > 0))
+    if (onlyTraceClearance && !checkWireSegments) return []
     let viaGeometryKey: ViaGeometryKey | undefined
     if (!checkWireSegments) {
       viaGeometryKey = JSON.stringify(
@@ -114,18 +137,33 @@ export const createPipeline9FixedCopperDrcEvaluator = ({
           }
         }),
     )
-    evaluateObstacles ??= createFixedObstacleViolationEvaluator({
-      srj: fixedCopperSrj,
-      routes,
-      traceClearance: searchClearance,
-      viaClearance: clearance,
-    })
     const nextChecksByTraceId = new Map<PcbTraceId, CachedTraceCheck>()
-    const violations: FixedObstacleViolation[] = []
+    const violations: Array<
+      FixedObstacleViolation & { requested: number; actual: number }
+    > = []
     for (const [traceIndex, trace] of traces.entries()) {
       const traceRoutes = routes.filter(
         (route) => route.preloadedTraceIndex === traceIndex,
       )
+      let local = includeTraceRules ? (trace.minTraceClearance ?? 0) : 0
+      if (regions) {
+        for (const route of traceRoutes) {
+          if (route.vias.length) continue
+          const bounds = getPipeline9RouteBounds({
+            route,
+            margin: route.traceThickness / 2,
+          })
+          local = Math.max(
+            local,
+            regions.getClearance(
+              bounds,
+              mapZToLayerName(route.route[0]!.z, inputSrj.layerCount),
+            ),
+          )
+        }
+      }
+      if (onlyTraceClearance && !local) continue
+      const searchClearance = Math.max(wireClearance, local)
       let copperGeometry = trace.route
       if (!checkWireSegments) {
         copperGeometry = trace.route.filter(
@@ -139,21 +177,48 @@ export const createPipeline9FixedCopperDrcEvaluator = ({
       ])
       let check = checksByTraceId.get(trace.pcb_trace_id)
       if (check?.geometry !== geometry) {
+        // repair04 takes a single spacing. Reuse one evaluator per local
+        // spacing without changing the distance for other routes.
+        let evaluateObstacles = evaluators.get(searchClearance)
+        if (!evaluateObstacles) {
+          evaluateObstacles = createFixedObstacleViolationEvaluator({
+            srj: fixedCopperSrj,
+            routes,
+            traceClearance: searchClearance,
+            viaClearance: clearance,
+          })
+          evaluators.set(searchClearance, evaluateObstacles)
+        }
         check = { geometry, violations: evaluateObstacles(traceRoutes) }
       }
       nextChecksByTraceId.set(trace.pcb_trace_id, check)
       for (const violation of check.violations) {
-        if (violation.kind === "wire") {
-          const obstacle = inputSrj.obstacles[violation.obstacleIndex]!
-          const minimum = Math.max(
-            wireClearance,
-            trace.minTraceClearance ?? 0,
-            obstacle.minTraceClearance ?? 0,
-          )
-          if (searchClearance - violation.severity + 1e-8 >= minimum) continue
+        const isWire = violation.kind === "wire"
+        const obstacle = inputSrj.obstacles[violation.obstacleIndex]!
+        const requested =
+          isWire && includeTraceRules
+            ? Math.max(
+                trace.minTraceClearance ?? 0,
+                obstacle.minTraceClearance ?? 0,
+              )
+            : 0
+        if (onlyTraceClearance && !requested) continue
+        if (
+          isWire &&
+          !requested &&
+          !wireObstacleIndexes.has(violation.obstacleIndex)
+        ) {
+          continue
+        }
+        const actual =
+          (isWire ? searchClearance : clearance) - violation.severity
+        if (isWire && actual + 1e-8 >= Math.max(wireClearance, requested)) {
+          continue
         }
         violations.push({
           ...violation,
+          requested,
+          actual,
           routeIndex: routes.indexOf(traceRoutes[violation.routeIndex]!),
         })
       }
@@ -165,20 +230,14 @@ export const createPipeline9FixedCopperDrcEvaluator = ({
         a.obstacleIndex - b.obstacleIndex || a.routeIndex - b.routeIndex,
     )
     const errors = violations
-      .filter(({ obstacleIndex, kind }) => {
-        if (kind === "wire") return wireObstacleIndexes.has(obstacleIndex)
-        return fixedObstacleIndexes.has(obstacleIndex)
-      })
+      .filter(({ obstacleIndex }) => fixedObstacleIndexes.has(obstacleIndex))
       .map((violation): DrcError => {
         const trace = traces[routes[violation.routeIndex]!.preloadedTraceIndex]!
         const pcbObstacleId =
           inputSrj.obstacles[violation.obstacleIndex]!.obstacleId ??
           `fixed_copper_obstacle_${violation.obstacleIndex}`
         if (violation.kind === "wire") {
-          const requested = Math.max(
-            trace.minTraceClearance ?? 0,
-            inputSrj.obstacles[violation.obstacleIndex]!.minTraceClearance ?? 0,
-          )
+          const { requested } = violation
           return {
             type: "pcb_trace_error",
             error_type: "pcb_trace_error",
@@ -188,7 +247,7 @@ export const createPipeline9FixedCopperDrcEvaluator = ({
             pcb_obstacle_id: pcbObstacleId,
             center: violation.center,
             ...(requested > 0 && { min_trace_clearance: requested }),
-            actual_clearance: searchClearance - violation.severity,
+            actual_clearance: violation.actual,
             minimum_clearance: Math.max(wireClearance, requested),
             message: "Trace is too close to fixed copper on its layer",
           }
@@ -202,7 +261,7 @@ export const createPipeline9FixedCopperDrcEvaluator = ({
           pcb_trace_id: trace.pcb_trace_id,
           pcb_obstacle_id: pcbObstacleId,
           center: violation.center,
-          actual_clearance: clearance - violation.severity,
+          actual_clearance: violation.actual,
           minimum_clearance: clearance,
           message: "Via is too close to fixed copper on a drilled layer",
         }

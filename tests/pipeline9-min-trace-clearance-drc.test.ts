@@ -62,6 +62,10 @@ test("local clearance covers foreign pads, vias and wires only on shared layers"
     },
   ]
   const errors = evaluate([...others, { ...hv, minTraceClearance: 0.5 }]).errors
+  const local = evaluate([...others, { ...hv, minTraceClearance: 0.5 }], {
+    onlyTraceClearance: true,
+  })
+  expect(local.errors).toEqual(errors)
   expect(errors.map((error) => error.type).sort()).toEqual([
     "pcb_pad_trace_clearance_error",
     "pcb_trace_error",

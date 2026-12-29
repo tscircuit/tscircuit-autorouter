@@ -185,18 +185,20 @@ export class NetToPointPairsSolver extends BaseSolver {
         pathWidth = Math.max(pathWidth ?? 0, hop.nominalTraceWidth)
       }
     }
-    const rules: Pick<PathHop, "minTraceClearance" | "source_trace_id">[] = [
-      ...(pathEdge?.hops ?? []),
-    ]
-    for (const point of connection.pointsToConnect) {
-      const rule = point.pointId && this.clearanceByTerminal.get(point.pointId)
-      if (rule) rules.push(rule)
-    }
-    for (const rule of rules) {
-      if (rule.minTraceClearance === undefined) continue
-      if (rule.minTraceClearance >= (connection.minTraceClearance ?? 0)) {
-        connection.minTraceClearance = rule.minTraceClearance
-        connection.source_trace_id = rule.source_trace_id
+    if (pathEdge || this.clearanceByTerminal.size > 0) {
+      const rules: Pick<PathHop, "minTraceClearance" | "source_trace_id">[] = [
+        ...(pathEdge?.hops ?? []),
+      ]
+      for (const point of connection.pointsToConnect) {
+        const rule = point.pointId && this.clearanceByTerminal.get(point.pointId)
+        if (rule) rules.push(rule)
+      }
+      for (const rule of rules) {
+        if (rule.minTraceClearance === undefined) continue
+        if (rule.minTraceClearance >= (connection.minTraceClearance ?? 0)) {
+          connection.minTraceClearance = rule.minTraceClearance
+          connection.source_trace_id = rule.source_trace_id
+        }
       }
     }
     if (pathWidth !== undefined) {

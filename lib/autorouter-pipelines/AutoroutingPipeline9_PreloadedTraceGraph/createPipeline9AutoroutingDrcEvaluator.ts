@@ -22,6 +22,10 @@ import { getViaToPadClearance } from "lib/utils/getViaToPadClearance"
 import { createPipeline9FixedCopperDrcEvaluator } from "./createPipeline9FixedCopperDrcEvaluator"
 
 type DrcError = Record<string, unknown>
+type EvaluationOptions = {
+  includeTraceContinuity?: boolean
+  onlyTraceClearance?: boolean
+}
 
 export type Pipeline9AutoroutingDrcResult = {
   circuitJson: AnyCircuitElement[]
@@ -32,7 +36,7 @@ export type Pipeline9AutoroutingDrcResult = {
 
 export type Pipeline9AutoroutingDrcEvaluator = ((
   routedTraces: SimplifiedPcbTrace[],
-  options?: { includeTraceContinuity?: boolean },
+  options?: EvaluationOptions,
 ) => Pipeline9AutoroutingDrcResult) & {
   readonly evaluateFixedCopper: (traces: SimplifiedPcbTrace[]) => DrcError[]
 }
@@ -42,6 +46,7 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
   inputSrj,
   srjWithPointPairs,
   drcOptions = {},
+  includeTraceRules = true,
   includeBoardClearance = false,
   includeBoardClearanceMeasurements = false,
   includeMissingConnectionPorts = false,
@@ -51,6 +56,7 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
   inputSrj: SimpleRouteJson
   srjWithPointPairs: SimpleRouteJson
   drcOptions?: GetDrcErrorsOptions
+  includeTraceRules?: boolean
   includeBoardClearance?: boolean
   includeBoardClearanceMeasurements?: boolean
   includeMissingConnectionPorts?: boolean
@@ -71,7 +77,7 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
       })
     : undefined
   const representedPadObstacleIndexes = new Set<number>()
-  const padClearances = new Map<string, number>()
+  const padClearances = includeTraceRules ? new Map<string, number>() : undefined
   const staticCircuitJson = convertToCircuitJson(srjWithPointPairs, [], {
     ...conversionOptions,
     representedPadObstacleIndexes,
@@ -98,12 +104,13 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
     inputSrj,
     srjWithPointPairs,
     representedPadObstacleIndexes,
+    includeTraceRules,
     traceClearance: drcOptions.traceClearance,
     viaClearance: drcOptions.viaToPadClearance,
   })
   const evaluate = (
     routedTraces: SimplifiedPcbTrace[],
-    options: { includeTraceContinuity?: boolean } = {},
+    options: EvaluationOptions = {},
   ): Pipeline9AutoroutingDrcResult => {
     const traces = combinePreloadedAndRoutedTraces(
       inputSrj.traces ?? [],
@@ -117,20 +124,35 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
     if (board) circuitJson.push(board)
     const connMap = createDrcConnectivityMap(circuitJson)
     annotateTraceEndpointPorts(circuitJson)
-    const clearances = new Map(padClearances)
-    for (const trace of traces) {
-      if (
-        trace.minTraceClearance !== undefined &&
-        trace.minTraceClearance > 0
-      ) {
-        clearances.set(trace.pcb_trace_id, trace.minTraceClearance)
+    let clearances = padClearances?.size ? new Map(padClearances) : undefined
+    if (includeTraceRules) {
+      for (const trace of traces) {
+        if (trace.minTraceClearance && trace.minTraceClearance > 0) {
+          clearances ??= new Map<string, number>()
+          clearances.set(trace.pcb_trace_id, trace.minTraceClearance)
+        }
       }
     }
     const obstacleErrors = evaluateTraceObstacles(
       circuitJson,
       connMap,
-      clearances.size ? clearances : undefined,
+      clearances,
+      options.onlyTraceClearance,
     )
+    if (options.onlyTraceClearance) {
+      const errors = [
+        ...obstacleErrors.traceErrors,
+        ...obstacleErrors.viaErrors,
+        ...obstacleErrors.padErrors,
+        ...evaluateFixedCopper(traces, true),
+      ]
+      return {
+        circuitJson,
+        errors,
+        errorsWithCenters: errors,
+        locationAwareErrors: errors.filter((error) => Boolean(error.center)),
+      }
+    }
     const errors = [
       ...obstacleErrors.traceErrors,
       ...evaluateFixedCopper(traces),

@@ -39,7 +39,9 @@ function getCleanupTraces(
 ): SimplifiedPcbTraces {
   return assignUniquePcbTraceIdsToNewTraces(
     convertHdRoutesToSimplifiedPcbTraces({
-      connections: pipeline.netToPointPairsSolver!.newConnections,
+      connections:
+        pipeline.preloadedTraceGraphSolver?.completedBoardPlan?.branchPairs ??
+        pipeline.netToPointPairsSolver!.newConnections,
       originalConnections: pipeline.originalSrj.connections,
       hdRoutes: canonicalizePipeline9HdRoutes(routes),
       layerCount: pipeline.srj.layerCount,
@@ -60,7 +62,7 @@ function getPipeline9ExactRerouteParams(
   pipeline: AutoroutingPipelineSolver9_PreloadedTraceGraph,
   hdRoutes: HighDensityRoute[],
 ): Pipeline9ExactRerouteSolverParams {
-  if (!pipeline.hasImmutableCopper && !pipeline.maxTraceClearance) {
+  if (!pipeline.hasImmutableCopper && !pipeline.hasTraceClearance) {
     return {
       isEnabled: false,
       hdRoutes: canonicalizePipeline9HdRoutes(hdRoutes),
@@ -78,10 +80,28 @@ function getPipeline9ExactRerouteParams(
     inputSrj: { ...pipeline.originalSrj, traces: preloadedTraces },
     srjWithPointPairs: pipeline.srjWithPointPairs!,
     includeBoardClearance: true,
+    includeTraceRules: pipeline.hasTraceClearance,
     drcOptions: { traceClearance, viaClearance: viaHoleClearance },
   })
+  const repairImmovableCopper =
+    pipeline.hasImmutableCopper &&
+    !pipeline.highDensityRouteSolver?.completedBoardRoutes
+  if (
+    !repairImmovableCopper &&
+    evaluateDrc(getCleanupTraces(hdRoutes, pipeline), {
+      onlyTraceClearance: true,
+    }).errors.length === 0
+  ) {
+    return {
+      isEnabled: false,
+      hdRoutes: canonicalizePipeline9HdRoutes(hdRoutes),
+    }
+  }
   const clearanceByConnection = new Map<string, number>()
-  for (const connection of pipeline.srjWithPointPairs!.connections) {
+  const pairs =
+    pipeline.preloadedTraceGraphSolver?.completedBoardPlan?.branchPairs ??
+    pipeline.srjWithPointPairs!.connections
+  for (const connection of pairs) {
     if (connection.minTraceClearance !== undefined) {
       clearanceByConnection.set(connection.name, connection.minTraceClearance)
     }
@@ -106,7 +126,7 @@ function getPipeline9ExactRerouteParams(
     hdRoutes: canonicalizePipeline9HdRoutes(hdRoutes),
     fixedHdRoutes,
     clearanceByConnection,
-    maxTraceClearance: pipeline.maxTraceClearance,
+    repairImmovableCopper,
     obstacles: pipeline.srj.obstacles,
     connMap: pipeline.connMap,
     layerCount: pipeline.srj.layerCount,
@@ -119,7 +139,13 @@ function getPipeline9ExactRerouteParams(
     sameNetViaSpacing: pipeline.viaHoleDiameter + viaHoleClearance,
     getDrcErrorCenters: (routes) =>
       evaluateDrc(getCleanupTraces(routes, pipeline)).errorsWithCenters.map(
-        (error) => getRepairCenter(error, pipeline.srj),
+        (error) => {
+          const center = getRepairCenter(error, pipeline.srj)
+          if (!center || typeof error.min_trace_clearance !== "number") {
+            return center
+          }
+          return { ...center, minTraceClearance: error.min_trace_clearance }
+        },
       ),
   }
 }
@@ -191,7 +217,8 @@ export const pipeline9PostProcessingSteps = [
     getConstructorParams: (pipeline) => [
       getPipeline9ExactRerouteParams(
         pipeline,
-        pipeline.pipeline9JointDrcRepairSolver!.getOutput(),
+        pipeline.highDensityRouteSolver?.completedBoardRoutes ??
+          pipeline.pipeline9JointDrcRepairSolver!.getOutput(),
       ),
     ],
   }),
@@ -221,6 +248,7 @@ export const pipeline9PostProcessingSteps = [
         inputSrj,
         srjWithPointPairs: pipeline.srjWithPointPairs!,
         includeBoardClearance: true,
+        includeTraceRules: pipeline.hasTraceClearance,
         drcOptions: {
           traceClearance:
             pipeline.originalSrj.minTraceToPadEdgeClearance ??

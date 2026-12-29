@@ -1,4 +1,3 @@
-import { getMaxTraceClearance } from "lib/utils/getMaxTraceClearance"
 import { addViaInPadVias } from "./addViaInPadVias"
 import { createPipeline9AutoroutingDrcEvaluator } from "./createPipeline9AutoroutingDrcEvaluator"
 import { hasImmutableCopper } from "./hasImmutableCopper"
@@ -193,7 +192,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
    * exactly around them; boards without such copper skip those stages.
    */
   readonly hasImmutableCopper: boolean
-  readonly maxTraceClearance: number
+  readonly hasTraceClearance: boolean
   cacheProvider: CacheProvider | null = null
   /** Each instance owns its stage definitions so networked routing can replace a stage. */
   pipelineDef = [
@@ -260,7 +259,9 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
       createSrjWithBoardValidObstacleLayers(srj)
     this.originalSrj = srjWithBoardValidObstacleLayers
     this.hasImmutableCopper = hasImmutableCopper(srj)
-    this.maxTraceClearance = getMaxTraceClearance(srj)
+    this.hasTraceClearance = [srj.connections, srj.traces, srj.obstacles].some(
+      (items) => items?.some((item) => (item.minTraceClearance ?? 0) > 0),
+    )
     this.opts = { ...opts }
     const mutableOpts = this.opts
     this.effort = mutableOpts.effort ?? 1
@@ -455,7 +456,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   _step() {
     const pipelineStepDef = this.pipelineDef[this.currentPipelineStepIndex]
     if (!pipelineStepDef) {
-      if (this.maxTraceClearance > 0) {
+      if (this.hasTraceClearance) {
         // Width expansion, length matching and via insertion can all change
         // the edge gap after the last repair. Check the actual output once.
         const evaluate = createPipeline9AutoroutingDrcEvaluator({
@@ -468,9 +469,9 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
             includeTraceContinuity: false,
           },
         })
-        const violation = evaluate(this.getFinalTraces()).errors.find(
-          (error) => error.min_trace_clearance !== undefined,
-        )
+        const [violation] = evaluate(this.getFinalTraces(), {
+          onlyTraceClearance: true,
+        }).errors
         if (violation) {
           this.failed = true
           this.error = `Could not satisfy minimum trace clearance of ${violation.minimum_clearance}mm. ${violation.message}`
@@ -497,13 +498,19 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
           return
         }
         if (
-          pipelineStepDef.solverName === "highDensityRouteSolver" &&
-          this.highDensityRouteSolver?.completedBoardRoutes
+          this.highDensityRouteSolver?.completedBoardRoutes &&
+          (pipelineStepDef.solverName === "highDensityRouteSolver" ||
+            pipelineStepDef.solverName === "exactRerouteSolver")
         ) {
-          // A validated board plan contains continuous paths. Only node
-          // fragments require stitching and geometric repair.
+          // Complete plans already satisfy the board rules. Keep the shortcut
+          // and repair only local clearance violations before expansion.
+          const next =
+            this.hasTraceClearance &&
+            pipelineStepDef.solverName === "highDensityRouteSolver"
+              ? "exactRerouteSolver"
+              : "powerTraceExpansionSolver"
           this.currentPipelineStepIndex = this.pipelineDef.findIndex(
-            (step) => step.solverName === "powerTraceExpansionSolver",
+            (step) => step.solverName === next,
           )
           return
         }
@@ -635,7 +642,9 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   _getOutputHdRoutes(): HighDensityRoute[] {
     const completedBoardRoutes =
       this.highDensityRouteSolver?.completedBoardRoutes
-    if (completedBoardRoutes) return completedBoardRoutes
+    if (completedBoardRoutes) {
+      return this.exactRerouteSolver?.getOutput() ?? completedBoardRoutes
+    }
     const hasLengthMatchPairs =
       (this.originalSrj.differentialPairs?.length ?? 0) > 0 ||
       (this.originalSrj.buses ?? []).some(
