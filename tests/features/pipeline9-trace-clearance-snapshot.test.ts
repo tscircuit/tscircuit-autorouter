@@ -57,37 +57,22 @@ test("Pipeline 9 routes a signal beside a fixed high-voltage trace", async () =>
   expect(gap).toBeCloseTo(0.2, 6)
   expect(gap).toBeLessThan(hv.minTraceClearance)
 
-  const graphics = convertSrjToGraphicsObject(output)
-  // Show the edge clearance around the fixed wire, including its round ends.
-  const radius = width / 2 + hv.minTraceClearance
-  const fill = "#ff00001a"
+  const { lines } = convertSrjToGraphicsObject(output)
   const svg = getSvgFromGraphicsObject(
     {
-      ...graphics,
-      circles: ends.map((center) => ({ center, radius, fill, stroke: "none" })),
-      lines: [
-        { points: ends, strokeWidth: 2 * radius, strokeColor: fill },
-        ...graphics.lines,
-      ],
+      lines,
       texts: [
         {
           x: 0,
-          y: 1.7,
-          text: `HV clearance  ·  ${hv.minTraceClearance.toFixed(3)} mm required`,
-          fontSize: 0.3,
+          y: 1.6,
+          text: `${gap.toFixed(3)} mm gap (${hv.minTraceClearance} mm required)`,
+          fontSize: 0.32,
         },
-        {
-          x: 0,
-          y: -3.2,
-          text: `Measured edge gap  ·  ${gap.toFixed(3)} mm`,
-          fontSize: 0.28,
-          color: gap < hv.minTraceClearance ? "#b42318" : "#027a48",
-        },
-        { x: 0, y: -0.38, text: "HV (fixed)", fontSize: 0.22 },
-        { x: -4.2, y: 0.8, text: "Signal", fontSize: 0.22 },
+        { x: -4.2, y: 0.8, text: "Signal", fontSize: 0.25 },
+        { x: 0, y: -0.4, text: "Fixed HV", fontSize: 0.25 },
       ],
     },
-    { backgroundColor: "white", svgWidth: 1000, svgHeight: 550 },
+    { backgroundColor: "white", svgWidth: 1000, svgHeight: 440 },
   )
   await expect(svg).toMatchSvgSnapshot(import.meta.path)
 })
