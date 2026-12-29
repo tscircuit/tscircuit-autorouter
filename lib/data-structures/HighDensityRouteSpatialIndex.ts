@@ -102,6 +102,7 @@ export class HighDensityRouteSpatialIndex {
   private viaBuckets: Map<BucketCoordinate, StoredVia[]> // New: Store vias
   private CELL_SIZE: number
   private maximumCopperRadius = 0
+  private bucketsByConnection?: Map<string, Set<BucketCoordinate>>
 
   constructor(routes: HighDensityRoute[], cellSize: number = 1.0) {
     // console.time("HighDensityRouteSpatialIndex Constructor");
@@ -336,29 +337,42 @@ export class HighDensityRouteSpatialIndex {
    * @param connectionName The connection name of the route to remove.
    */
   removeRoute(connectionName: string): void {
-    // Remove segments belonging to this route
-    for (const [bucketKey, segments] of this.segmentBuckets) {
-      const filtered = segments.filter(
-        (seg) => seg.parentRoute.connectionName !== connectionName,
-      )
-      if (filtered.length === 0) {
-        this.segmentBuckets.delete(bucketKey)
-      } else if (filtered.length !== segments.length) {
-        this.segmentBuckets.set(bucketKey, filtered)
+    // Most indexes are read-only. Build the reverse index on the first
+    // replacement, and only visit the cells occupied by this connection.
+    if (!this.bucketsByConnection) {
+      const reverse = new Map<string, Set<BucketCoordinate>>()
+      for (const buckets of [this.segmentBuckets, this.viaBuckets]) {
+        for (const [key, entries] of buckets) {
+          for (const { parentRoute } of entries) {
+            const keys = reverse.get(parentRoute.connectionName)
+            if (keys) keys.add(key)
+            else reverse.set(parentRoute.connectionName, new Set([key]))
+          }
+        }
+      }
+      this.bucketsByConnection = reverse
+    }
+    const keys = this.bucketsByConnection.get(connectionName)
+    if (!keys) return
+    for (const key of keys) {
+      const segments = this.segmentBuckets.get(key)
+      if (segments) {
+        const remaining = segments.filter(
+          (segment) => segment.parentRoute.connectionName !== connectionName,
+        )
+        if (remaining.length === 0) this.segmentBuckets.delete(key)
+        else this.segmentBuckets.set(key, remaining)
+      }
+      const vias = this.viaBuckets.get(key)
+      if (vias) {
+        const remaining = vias.filter(
+          (via) => via.parentRoute.connectionName !== connectionName,
+        )
+        if (remaining.length === 0) this.viaBuckets.delete(key)
+        else this.viaBuckets.set(key, remaining)
       }
     }
-
-    // Remove vias belonging to this route
-    for (const [bucketKey, vias] of this.viaBuckets) {
-      const filtered = vias.filter(
-        (via) => via.parentRoute.connectionName !== connectionName,
-      )
-      if (filtered.length === 0) {
-        this.viaBuckets.delete(bucketKey)
-      } else if (filtered.length !== vias.length) {
-        this.viaBuckets.set(bucketKey, filtered)
-      }
-    }
+    this.bucketsByConnection.delete(connectionName)
   }
 
   /**
@@ -376,6 +390,11 @@ export class HighDensityRouteSpatialIndex {
       route.viaDiameter / 2,
     )
 
+    let keys = this.bucketsByConnection?.get(route.connectionName)
+    if (this.bucketsByConnection && !keys) {
+      keys = new Set<BucketCoordinate>()
+      this.bucketsByConnection.set(route.connectionName, keys)
+    }
     const epsilon = 1e-9
 
     // --- Index Segments ---
@@ -411,6 +430,7 @@ export class HighDensityRouteSpatialIndex {
               this.segmentBuckets.set(bucketKey, bucketList)
             }
             bucketList.push(segmentInfo)
+            keys?.add(bucketKey)
           }
         }
       }
@@ -439,6 +459,7 @@ export class HighDensityRouteSpatialIndex {
           this.viaBuckets.set(bucketKey, bucketList)
         }
         bucketList.push(storedVia)
+        keys?.add(bucketKey)
       }
     }
   }

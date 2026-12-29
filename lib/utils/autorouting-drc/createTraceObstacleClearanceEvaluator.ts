@@ -22,7 +22,7 @@ import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
 import RBush from "rbush"
 import { formatMm } from "format-si-unit"
 import {
-  getDrcReadableElementName as getReadableNameForElement,
+  getDrcReadableElementName,
   getDrcReadableTraceName,
 } from "./drcReadableNames"
 
@@ -624,6 +624,17 @@ export const createTraceObstacleClearanceEvaluator = (
   )
 
   return (circuitJson, connMap): TraceClearanceErrorGroups => {
+    // One trace can occur in many contact pairs. Resolve its display name
+    // once per evaluation, since the next candidate has different copper.
+    const names = new Map<string, string>()
+    const getName = (id: string): string => {
+      const cached = names.get(id)
+      if (cached !== undefined) return cached
+      const name = getDrcReadableElementName(circuitJson, id)
+      names.set(id, name)
+      return name
+    }
+
     const board = circuitJson.find((element) => element.type === "pcb_board")
     const traceClearance =
       options.traceClearance ??
@@ -794,14 +805,11 @@ export const createTraceObstacleClearanceEvaluator = (
             : clearance.gap > 0
         )
           continue
-        const traceName = getReadableNameForElement(
-          circuitJson,
-          trace.pcb_trace_id,
-        )
+        const traceName = getName(trace.pcb_trace_id)
         const otherName =
           "trace" in item
-            ? getReadableNameForElement(circuitJson, otherId)
-            : `${item.element.type} "${getReadableNameForElement(circuitJson, otherId)}"`
+            ? getName(otherId)
+            : `${item.element.type} "${getName(otherId)}"`
         const hole = !("trace" in item) && item.element.type === "pcb_hole"
         overlaps.set(pairId, {
           type: "pcb_trace_error",
@@ -878,7 +886,7 @@ export const createTraceObstacleClearanceEvaluator = (
           pcb_trace_id: segment.trace.pcb_trace_id,
           minimum_clearance: traceClearance,
           actual_clearance: gap,
-          message: `${isVia ? "Via" : "Pad"} ${getReadableNameForElement(circuitJson, obstacle.id)} and trace ${getReadableNameForElement(circuitJson, segment.trace.pcb_trace_id)} are too close (clearance: ${formatMm(gap)}, minimum: ${formatMm(traceClearance)})`,
+          message: `${isVia ? "Via" : "Pad"} ${getName(obstacle.id)} and trace ${getName(segment.trace.pcb_trace_id)} are too close (clearance: ${formatMm(gap)}, minimum: ${formatMm(traceClearance)})`,
           center,
         },
       })
@@ -947,7 +955,7 @@ export const createTraceObstacleClearanceEvaluator = (
               : [],
             pcb_port_ids: [],
             center,
-            message: `Trace ${getDrcReadableTraceName(circuitJson, segment.trace.pcb_trace_id)} is too close to non-plated hole ${getReadableNameForElement(circuitJson, obstacle.id)} (gap: ${gap.toFixed(6)}mm, required: ${holeClearance}mm)`,
+            message: `Trace ${getDrcReadableTraceName(circuitJson, segment.trace.pcb_trace_id)} is too close to non-plated hole ${getName(obstacle.id)} (gap: ${gap.toFixed(6)}mm, required: ${holeClearance}mm)`,
           },
         })
       }

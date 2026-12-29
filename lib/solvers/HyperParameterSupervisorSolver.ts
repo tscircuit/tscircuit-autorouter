@@ -157,6 +157,7 @@ export class HyperParameterSupervisorSolver<
     }
 
     for (let i = 0; i < this.MIN_SUBSTEPS; i++) {
+      if (supervisedSolver.solver.solved || supervisedSolver.solver.failed) break
       supervisedSolver.solver.step()
     }
     this.activeSubSolver = supervisedSolver.solver

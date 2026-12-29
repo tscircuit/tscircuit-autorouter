@@ -1,5 +1,5 @@
 import { isExistingMultilayerObstacle } from "lib/utils/isExistingMultilayerObstacle"
-import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
+import { ConnectivityMap } from "circuit-json-to-connectivity-map"
 import { isObstacleConnectedToRoute } from "lib/solvers/TraceWidthSolver/isObstacleConnectedToRoute"
 import type {
   Obstacle,
@@ -78,6 +78,22 @@ export const createHdRoutesToSimplifiedPcbTracesConverter = ({
       isExistingMultilayerObstacle(obstacle) ||
       Boolean(obstacle.circuitJsonMetadata?.pcb_via_id),
   )
+  // A connection can name either a terminal or its net. Keep both keys, then
+  // check the original connectivity predicate only on the candidate obstacles.
+  // A custom connectivity predicate need not be equivalent to net membership.
+  const useNetIndex =
+    connMap.areIdsConnected === ConnectivityMap.prototype.areIdsConnected
+  const obstacleIndicesById = new Map<string, number[]>()
+  for (let index = 0; useNetIndex && index < multilayerObstacles.length; index++) {
+    for (const id of multilayerObstacles[index]!.connectedTo) {
+      const net = connMap.getNetConnectedToId(id)
+      for (const key of net && net !== id ? [id, net] : [id]) {
+        const indices = obstacleIndicesById.get(key)
+        if (!indices) obstacleIndicesById.set(key, [index])
+        else if (indices.at(-1) !== index) indices.push(index)
+      }
+    }
+  }
   const connectedObstaclesByConnectionName = new Map<
     string,
     Map<string | undefined, ReadonlyArray<Obstacle>>
@@ -96,9 +112,27 @@ export const createHdRoutesToSimplifiedPcbTracesConverter = ({
     const cached = byRootConnectionName.get(route.rootConnectionName)
     if (cached) return cached
 
-    const connected = multilayerObstacles.filter((obstacle) =>
-      isObstacleConnectedToRoute(obstacle, route, connMap),
-    )
+    if (!useNetIndex) {
+      const connected = multilayerObstacles.filter((obstacle) =>
+        isObstacleConnectedToRoute(obstacle, route, connMap),
+      )
+      byRootConnectionName.set(route.rootConnectionName, connected)
+      return connected
+    }
+
+    const candidates = new Set<number>()
+    for (const id of [route.connectionName, route.rootConnectionName]) {
+      if (id === undefined) continue
+      for (const index of obstacleIndicesById.get(id) ?? []) candidates.add(index)
+      const net = connMap.getNetConnectedToId(id)
+      if (net === undefined) continue
+      for (const index of obstacleIndicesById.get(net) ?? []) candidates.add(index)
+    }
+    // The first matching via supplies the terminal metadata. Preserve input order.
+    const connected = [...candidates]
+      .sort((a, b) => a - b)
+      .map((index) => multilayerObstacles[index]!)
+      .filter((obstacle) => isObstacleConnectedToRoute(obstacle, route, connMap))
     byRootConnectionName.set(route.rootConnectionName, connected)
     return connected
   }

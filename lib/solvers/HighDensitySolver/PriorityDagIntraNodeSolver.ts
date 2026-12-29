@@ -21,6 +21,7 @@ type Witness = {
 type State = PriorityDagState<Witness>
 type Params = ConstructorParameters<typeof IntraNodeRouteSolver>[0] & {
   priorityFamilySize: number
+  priorityWorkLimit?: number
   priorityDiagnostics?: Record<string, number>
   viaHoleDiameter?: number
   minViaHoleEdgeToViaHoleEdgeClearance?: number
@@ -88,7 +89,10 @@ export class PriorityDagIntraNodeSolver extends IntraNodeRouteSolver {
       throw new Error("Unsafe priority family work allocation")
     // Reserve one observation slot below the removed native family's summed
     // floor(MAX)+1 allowances. New setup is charged BEFORE supervisor selection.
-    this.MAX_ITERATIONS = allocation - 1
+    this.MAX_ITERATIONS =
+      params.priorityWorkLimit === undefined
+        ? allocation - 1
+        : Math.min(allocation - 1, params.priorityWorkLimit)
     this.viaHoleDiameter = params.viaHoleDiameter ?? this.viaDiameter
     this.minimumHoleGap = params.minViaHoleEdgeToViaHoleEdgeClearance ?? 0.1
     if (

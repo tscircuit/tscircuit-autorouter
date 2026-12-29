@@ -40,6 +40,14 @@ import { repairDisconnectedSameRootPortPoints } from "./repairDisconnectedSameRo
 // derived exploration budget or exhausts all of its candidates.
 const ORDERING_SHUFFLE_SEEDS = Array.from({ length: 6 }, (_, seed) => seed)
 
+const NO_VIAS = { CELL_SIZE_FACTOR: 2, VIA_PENALTY_FACTOR_2: 10 }
+const FIRST_ROUTE_COSTS = {
+  FUTURE_CONNECTION_PROX_TRACE_PENALTY_FACTOR: 2,
+  FUTURE_CONNECTION_PROX_VIA_PENALTY_FACTOR: 1,
+  FUTURE_CONNECTION_PROXIMITY_VD: 10,
+  MISALIGNED_DIST_PENALTY_FACTOR: 5,
+}
+
 type IntraNodePortfolioSolver =
   | IntraNodeRouteSolver
   | TwoCrossingRoutesHighDensitySolver
@@ -226,7 +234,7 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
     ]
   }
 
-  getHyperParameterDefs() {
+  private isPriorityEligible(): boolean {
     let priorityEligible = false
     if (this.constructorParams.priorityDagSearch) {
       this.precomputedIntraNodeRouteParams ??= precomputeIntraNodeRouteParams(
@@ -259,6 +267,14 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
             (diagnostics.priorityIneligiblePreflightWork ?? 0) + preflightWork
       }
     }
+    return priorityEligible
+  }
+
+  getHyperParameterDefs(): Array<{
+    name: string
+    possibleValues: Array<Record<string, number | boolean>>
+  }> {
+    const priorityEligible = this.isPriorityEligible()
     return [
       {
         name: "singleLayerNoDifferentRootIntersections",
@@ -271,12 +287,7 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
       {
         name: "majorCombinations",
         possibleValues: [
-          {
-            FUTURE_CONNECTION_PROX_TRACE_PENALTY_FACTOR: 2,
-            FUTURE_CONNECTION_PROX_VIA_PENALTY_FACTOR: 1,
-            FUTURE_CONNECTION_PROXIMITY_VD: 10,
-            MISALIGNED_DIST_PENALTY_FACTOR: 5,
-          },
+          { ...FIRST_ROUTE_COSTS },
           {
             FUTURE_CONNECTION_PROX_TRACE_PENALTY_FACTOR: 1,
             FUTURE_CONNECTION_PROX_VIA_PENALTY_FACTOR: 0.5,
@@ -321,12 +332,7 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
       },
       {
         name: "noVias",
-        possibleValues: [
-          {
-            CELL_SIZE_FACTOR: 2,
-            VIA_PENALTY_FACTOR_2: 10,
-          },
-        ],
+        possibleValues: [{ ...NO_VIAS }],
       },
       {
         name: "orderings50",
@@ -422,6 +428,19 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
         solver.MAX_ITERATIONS,
         this.getGridSearchIterationBudget(),
       )
+      if (this.constructorParams.priorityDagSearch) {
+        // Each A01 ordering gets a separate rip budget. A03 explores one
+        // ordering, so give it twice as much time to settle. Scale back up
+        // for large nets and higher effort without exceeding native limits.
+        const minimum = solver instanceof HighDensitySolverA01 ? 64 : 128
+        solver.MAX_RIPS = Math.min(
+          solver.MAX_RIPS,
+          Math.ceil(
+            Math.max(minimum, 6 * this.getNodeSegmentCount()) *
+              Math.max(1, this.effort),
+          ),
+        )
+      }
     }
   }
 
@@ -537,8 +556,53 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
     return this.totalCandidateWork >= expansionWorkBudget
   }
 
+  private startPlanarRoutes(): void {
+    // With transition and single-layer special cases excluded, the first
+    // native grid candidate wins the initial tie at zero. Priority families
+    // already paid setup work, so the first native candidate there is noVias.
+    const priority = this.isPriorityEligible()
+    this.supervisedSolvers = []
+    this.addSupervisedCandidate(
+      priority
+        ? { ...NO_VIAS }
+        : {
+            CELL_SIZE_FACTOR: 0.5,
+            SHUFFLE_SEED: ORDERING_SHUFFLE_SEEDS[0],
+            ...FIRST_ROUTE_COSTS,
+          },
+    )
+    super._step()
+    if (this.solved) return
+
+    // Keep the completed batch and its score, even when validation rejected it.
+    const first = this.supervisedSolvers[0]!
+    this.initializeSolvers()
+    const index = this.supervisedSolvers.findIndex(
+      ({ solver }) => solver instanceof CachedIntraNodeRouteSolver,
+    )
+    if (index < 0) throw new Error("Missing first planar route candidate")
+    this.supervisedSolvers[index] = first
+    this.refreshDynamicIterationLimit()
+  }
+
   override _step() {
-    if (!this.supervisedSolvers) this.initializeSolvers()
+    if (!this.supervisedSolvers) {
+      const ports = this.nodeWithPortPoints.portPoints
+      if (
+        this.constructorParams.priorityDagSearch &&
+        !PriorityDagIntraNodeSolver.detailedWorkDiagnostics &&
+        !this.constructorParams.captureSearchDebug &&
+        ports.length >= 2 &&
+        ports.every((point) => point.z === ports[0]!.z) &&
+        !SingleLayerNoDifferentRootIntersectionsIntraNodeSolver.isApplicable(
+          this.nodeWithPortPoints,
+        )
+      ) {
+        this.startPlanarRoutes()
+        return
+      }
+      this.initializeSolvers()
+    }
 
     if (
       !this.adaptiveSearchExpanded &&
@@ -555,6 +619,22 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
     ) {
       this.negotiatedSearchStarted = true
       this.stats.negotiatedSearchStartedAtIteration = this.iterations
+    }
+
+    const active = this.activeSubSolver
+    if (
+      this.constructorParams.priorityDagSearch &&
+      active instanceof HighDensitySolverA13 &&
+      !active.solved &&
+      !active.failed &&
+      active.bestConflictCount > Math.max(2, active.connections.length / 4) &&
+      active.broadNegotiations >= Math.ceil(8 * Math.max(1, this.effort))
+    ) {
+      // A broad negotiation already reroutes every connection after eight
+      // stagnant rounds. Keep the full allowance near convergence, including
+      // when only a single conflicting pair remains.
+      active.failed = true
+      active.error = "A13 exhausted its broad negotiation budget"
     }
 
     if (!this.solved && !this.failed && this.shouldExpandPortfolio()) {
@@ -758,18 +838,38 @@ export class PortfolioSingleIntraNodeSolver extends HyperParameterSupervisorSolv
       }) as any
     }
     if (hyperParameters.MULTI_HEAD_POLYLINE_SOLVER) {
-      return new MultiHeadPolyLineIntraNodeSolver3({
+      const solver = new MultiHeadPolyLineIntraNodeSolver3({
         nodeWithPortPoints: this.nodeWithPortPoints,
         connMap: this.connMap,
         hyperParameters: hyperParameters,
         viaDiameter: this.constructorParams.viaDiameter,
-      }) as any
+      })
+      if (this.constructorParams.priorityDagSearch) {
+        // Forces compare every pair of polyline segments. Bound the work
+        // per candidate as the number of lines grows.
+        const lines = solver.uniqueConnections
+        const pairs = (lines * (lines - 1)) / 2
+        const comparisons = pairs * solver.SEGMENTS_PER_POLYLINE ** 2
+        if (comparisons > 0) {
+          solver.MAX_ITERATIONS = Math.min(
+            solver.MAX_ITERATIONS,
+            Math.ceil((1_000_000 * Math.max(1, this.effort)) / comparisons),
+          )
+        }
+      }
+      return solver as any
     }
     if (hyperParameters.PRIORITY_DAG_FAMILY_SIZE) {
       return new PriorityDagIntraNodeSolver({
         ...this.constructorParams,
         hyperParameters,
         priorityFamilySize: hyperParameters.PRIORITY_DAG_FAMILY_SIZE,
+        // The six variations all search the same conflict graph with different
+        // costs. Keep the full allowance for the broad ordering family.
+        priorityWorkLimit:
+          hyperParameters.PRIORITY_DAG_FAMILY_SIZE === ORDERING_SHUFFLE_SEEDS.length
+            ? Math.ceil(50_000 * Math.max(1, this.effort))
+            : undefined,
         precomputedIntraNodeRouteParams: this.precomputedIntraNodeRouteParams,
       })
     }
