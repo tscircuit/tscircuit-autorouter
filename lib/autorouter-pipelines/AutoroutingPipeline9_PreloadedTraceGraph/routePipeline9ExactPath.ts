@@ -10,7 +10,8 @@ export type Pipeline9ExactPathPoint = { x: number; y: number; z: number }
 
 /** A wire of another net; the path keeps the trace clearance from it. */
 export type Pipeline9ExactPathWire = {
-  minTraceClearance?: number
+  /** Additional distance for a wire passing this wire, in mm. */
+  extraClearance?: number
   start: Point
   end: Point
   z: number
@@ -22,7 +23,6 @@ export type Pipeline9ExactPathWire = {
  * of the path's own net only limits how close a new via may be drilled.
  */
 export type Pipeline9ExactPathVia = {
-  minTraceClearance?: number
   center: Point
   diameter: number
   minZ: number
@@ -186,18 +186,6 @@ export function isPipeline9ExactPathClear(
   return true
 }
 
-/** Use the same pairwise reaches for exact collisions and tight grid lanes. */
-function getCopperReach(
-  problem: Pipeline9ExactPathProblem,
-  other: { minTraceClearance?: number },
-): { traceReach: number; viaReach: number } {
-  const gap = Math.max(problem.traceClearance, other.minTraceClearance ?? 0)
-  return {
-    traceReach: problem.traceWidth / 2 + gap + CLEARANCE_MARGIN_MM,
-    viaReach: problem.viaDiameter / 2 + gap + CLEARANCE_MARGIN_MM,
-  }
-}
-
 /**
  * Every obstacle of the problem with the distance the centre line of a trace,
  * or the centre of a via, must keep from it.
@@ -205,22 +193,24 @@ function getCopperReach(
 export function createPipeline9ExactPathKeepouts(
   problem: Pipeline9ExactPathProblem,
 ): Pipeline9ExactPathKeepouts {
+  const traceReach =
+    problem.traceWidth / 2 + problem.traceClearance + CLEARANCE_MARGIN_MM
+  const viaReach =
+    problem.viaDiameter / 2 + problem.traceClearance + CLEARANCE_MARGIN_MM
   const traceKeepoutsByZ = Array.from(
     { length: problem.layerCount },
     () => new Pipeline9ExactPathKeepoutIndex(),
   )
   const viaKeepouts = new Pipeline9ExactPathKeepoutIndex()
   for (const wire of problem.wires) {
-    const { traceReach, viaReach } = getCopperReach(problem, wire)
     const shape = { start: wire.start, end: wire.end, allowsCoincidence: false }
     traceKeepoutsByZ[wire.z]!.add({
       ...shape,
-      distance: wire.width / 2 + traceReach,
+      distance: wire.width / 2 + traceReach + (wire.extraClearance ?? 0),
     })
     viaKeepouts.add({ ...shape, distance: wire.width / 2 + viaReach })
   }
   for (const via of problem.vias) {
-    const { traceReach, viaReach } = getCopperReach(problem, via)
     const shape = { start: via.center, end: via.center }
     viaKeepouts.add({
       ...shape,
@@ -247,7 +237,6 @@ export function createPipeline9ExactPathKeepouts(
         CLEARANCE_MARGIN_MM,
     })
     if (pad.isSameNet) continue
-    const { traceReach } = getCopperReach(problem, pad.obstacle)
     for (const z of pad.zLayers) {
       traceKeepoutsByZ[z]!.add({ obstacle: pad.obstacle, distance: traceReach })
     }
@@ -279,6 +268,10 @@ function getGridLines(
 ): number[] {
   const min = axis === "x" ? problem.bounds.minX : problem.bounds.minY
   const max = axis === "x" ? problem.bounds.maxX : problem.bounds.maxY
+  const traceReach =
+    problem.traceWidth / 2 + problem.traceClearance + CLEARANCE_MARGIN_MM
+  const viaReach =
+    problem.viaDiameter / 2 + problem.traceClearance + CLEARANCE_MARGIN_MM
   const viaPadReach =
     problem.viaDiameter / 2 + problem.viaToPadClearance + CLEARANCE_MARGIN_MM
   const lines: number[] = []
@@ -287,7 +280,6 @@ function getGridLines(
     getPadHalfSize(pad.obstacle, axis),
   )
   for (const [padIndex, pad] of problem.pads.entries()) {
-    const { traceReach } = getCopperReach(problem, pad.obstacle)
     const halfSize = padHalfSizes[padIndex]!
     const center = pad.obstacle.center[axis]
     lines.push(
@@ -307,7 +299,6 @@ function getGridLines(
     }
   }
   for (const via of problem.vias) {
-    const { traceReach, viaReach } = getCopperReach(problem, via)
     const center = via.center[axis]
     const traceLineReach = via.diameter / 2 + traceReach
     const viaLineReach = via.diameter / 2 + viaReach
@@ -319,10 +310,9 @@ function getGridLines(
     )
   }
   for (const wire of problem.wires) {
-    const { traceReach, viaReach } = getCopperReach(problem, wire)
     if (Math.abs(wire.start[axis] - wire.end[axis]) > 1e-6) continue
     const center = wire.start[axis]
-    const traceLineReach = wire.width / 2 + traceReach
+    const traceLineReach = wire.width / 2 + traceReach + (wire.extraClearance ?? 0)
     const viaLineReach = wire.width / 2 + viaReach
     lines.push(
       center - traceLineReach,

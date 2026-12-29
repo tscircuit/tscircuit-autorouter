@@ -757,7 +757,6 @@ function getPadFragmentId(
 export function createPcbPadElements(
   srj: SimpleRouteJson,
   representedPadObstacleIndexes?: Set<number>,
-  padClearances?: Map<string, number>,
 ): AnyCircuitElement[] {
   const pads: AnyCircuitElement[] = []
   const addedSmtPadIds = new Map<string, Set<string>>()
@@ -892,12 +891,6 @@ export function createPcbPadElements(
         addedPlatedHoleIds,
       )
       if (id === undefined) continue
-      if (
-        obstacle.minTraceClearance !== undefined &&
-        obstacle.minTraceClearance > 0
-      ) {
-        padClearances?.set(id, obstacle.minTraceClearance)
-      }
 
       if (
         typeof rotationDegrees === "number" &&
@@ -971,12 +964,6 @@ export function createPcbPadElements(
     )
     if (id === undefined) continue
 
-    if (
-      obstacle.minTraceClearance !== undefined &&
-      obstacle.minTraceClearance > 0
-    ) {
-      padClearances?.set(id, obstacle.minTraceClearance)
-    }
     // Imported SRJ can contain oval pads beyond the router's rectangle type.
     if (
       obstacle.shape === "circle" ||
@@ -1165,8 +1152,6 @@ export type ConvertToCircuitJsonOptions = {
   connectivityMaps?: CircuitJsonConnectivityMaps
   /** Collect obstacles represented by pads, including deduplicated fragments. */
   representedPadObstacleIndexes?: Set<number>
-  /** Per-pad clearances keyed by the actual generated pad fragment ID. */
-  padClearances?: Map<string, number>
 }
 
 export function createPcbBoardElement(srj: SimpleRouteJson): PcbBoard {
@@ -1249,7 +1234,6 @@ export function convertToCircuitJson(
     ...createPcbPadElements(
       originalSrj ?? srjWithPointPairs,
       options.representedPadObstacleIndexes,
-      options.padClearances,
     ),
   )
 

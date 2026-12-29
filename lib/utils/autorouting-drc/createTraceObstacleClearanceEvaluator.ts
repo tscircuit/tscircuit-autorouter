@@ -20,7 +20,6 @@ import {
 import { all_layers, type AnyCircuitElement, type PcbTrace } from "circuit-json"
 import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
 import RBush from "rbush"
-import { TraceClearanceIndex } from "./TraceClearanceIndex"
 import { formatMm } from "format-si-unit"
 import {
   getDrcReadableElementName as getReadableNameForElement,
@@ -74,13 +73,11 @@ export type TraceClearanceErrorGroups = {
 type ObstacleClearanceEvaluator = (
   circuitJson: AnyCircuitElement[],
   connMap: ConnectivityMap,
-  clearanceByCopperId?: ReadonlyMap<string, number>,
-  onlyTraceClearance?: boolean,
+  traceRules?: { byTraceId: ReadonlyMap<string, number>; only: boolean },
 ) => TraceClearanceErrorGroups
 
 const TRACE_CLEARANCE = 0.1
 const DRC_EPSILON = 5e-3
-// Explicit minimums allow only floating-point roundoff, in mm.
 const MIN_TRACE_CLEARANCE_EPSILON = 1e-6
 
 export const compileTraceClearanceObstacle = (
@@ -628,15 +625,7 @@ export const createTraceObstacleClearanceEvaluator = (
     obstacles.filter((obstacle) => obstacle.element.type === "pcb_hole"),
   )
 
-  return (
-    circuitJson,
-    connMap,
-    clearanceByCopperId,
-    onlyTraceClearance = false,
-  ): TraceClearanceErrorGroups => {
-    if (onlyTraceClearance && !clearanceByCopperId) {
-      return { traceErrors: [], viaErrors: [], padErrors: [], holeErrors: [] }
-    }
+  return (circuitJson, connMap, traceRules): TraceClearanceErrorGroups => {
     const board = circuitJson.find((element) => element.type === "pcb_board")
     const traceClearance =
       options.traceClearance ??
@@ -679,17 +668,16 @@ export const createTraceObstacleClearanceEvaluator = (
           start.layer !== end.layer
         )
           continue
-        const width = Math.max(
-          start.route_type === "wire" ? (start.width ?? 0.1) : 0,
-          end.route_type === "wire" ? (end.width ?? 0.1) : 0,
-        )
         segments.push({
           start,
           end,
           trace,
           traceOrder,
           portIds,
-          width,
+          width: Math.max(
+            start.route_type === "wire" ? (start.width ?? 0.1) : 0,
+            end.route_type === "wire" ? (end.width ?? 0.1) : 0,
+          ),
           typedWidth:
             start.route_type === "wire" && end.route_type === "wire"
               ? (start.width ?? end.width ?? 0.1)
@@ -703,7 +691,7 @@ export const createTraceObstacleClearanceEvaluator = (
         })
       }
     }
-    const vias = circuitJson
+    const vias = traceRules?.only ? [] : circuitJson
       .filter(
         (element): element is Extract<PadOrVia, { type: "pcb_via" }> =>
           element.type === "pcb_via",
@@ -711,48 +699,14 @@ export const createTraceObstacleClearanceEvaluator = (
       .map((via, index) =>
         compileTraceClearanceObstacle(via, obstacles.length + index),
       )
-    const regions = clearanceByCopperId ? new TraceClearanceIndex() : undefined
-    if (regions && clearanceByCopperId) {
-      for (const segment of segments) {
-        const gap = clearanceByCopperId.get(segment.trace.pcb_trace_id)
-        if (!gap) continue
-        regions.add(
-          segment,
-          [segment.layer],
-          Math.max(gap, traceClearance),
-          segment.width / 2,
-        )
-      }
-      for (const item of [...vias, ...obstacles]) {
-        const id =
-          item.element.type === "pcb_via" ? item.element.pcb_trace_id : item.id
-        const gap = id && clearanceByCopperId.get(id)
-        if (gap) regions.add(item, item.layers, Math.max(gap, traceClearance))
-      }
-    }
-    const localClearances =
-      regions &&
-      segments.map((segment) =>
-        regions.getClearance(segment, segment.layer, segment.width / 2),
-      )
-    const typedSegments = segments.filter((segment) => {
-      if (localClearances?.[segment.order]) {
-        // Include the copper up to a layer transition near a local rule.
-        segment.typedWidth = segment.width
-      } else if (onlyTraceClearance) return false
-      return segment.typedWidth !== undefined
-    })
-    // In a rule-only pass, both sides of a possible violation intersect
-    // the reserved area, so distant segments can stay out of the index.
-    const checkedSegments = onlyTraceClearance ? typedSegments : segments
     const dynamicIndex = new RBush<TraceSegment | IndexedObstacle>()
-    dynamicIndex.load([...checkedSegments, ...vias])
-    const typedSegmentIndex = new RBush<TraceSegment>()
-    typedSegmentIndex.load(typedSegments)
-    const maxTypedRadius = typedSegments.reduce(
-      (maximum, segment) => Math.max(maximum, segment.typedWidth! / 2),
-      0,
-    )
+    dynamicIndex.load([...segments, ...vias])
+    // Only constrained wires need a wider query. The index stores
+    // centerlines, so include the other wire's radius in the search.
+    const maxWireRadius = traceRules?.byTraceId.size
+      ? segments.reduce((r, segment) => Math.max(r, segment.width / 2), 0)
+      : 0
+    const indexes = traceRules?.only ? [dynamicIndex] : [dynamicIndex, staticIndex]
     const overlaps = new Map<string, DrcError>()
     const getCandidates = (
       segment: TraceSegment,
@@ -791,18 +745,15 @@ export const createTraceObstacleClearanceEvaluator = (
               (right.order + ("trace" in right ? 0 : segments.length)),
         )
     }
-    for (const segment of checkedSegments) {
+    for (const segment of segments) {
       const { start, end, trace, width, portIds } = segment
       if (start.x === end.x && start.y === end.y) continue
-      const local = localClearances?.[segment.order]
-      // The dynamic index stores wire centerlines, not their outer edges.
-      const margin = local
-        ? Math.max(traceClearance, local) + maxTypedRadius
+      const own = traceRules?.byTraceId.get(trace.pcb_trace_id) ?? 0
+      if (traceRules?.only && !own) continue
+      const margin = own
+        ? Math.max(traceClearance, own) + maxWireRadius
         : traceClearance
-      for (const item of getCandidates(segment, margin + width / 2, [
-        dynamicIndex,
-        staticIndex,
-      ])) {
+      for (const item of getCandidates(segment, margin + width / 2, indexes)) {
         const otherId = "trace" in item ? item.trace.pcb_trace_id : item.id
         if (
           !("trace" in item ? [item.layer] : item.layers).includes(
@@ -817,19 +768,21 @@ export const createTraceObstacleClearanceEvaluator = (
               ? (item.element.pcb_trace_id as string)
               : otherId
         if (connMap.areIdsConnected(trace.pcb_trace_id, connectedId)) continue
+        // A coincident wire point at a via has no wire length on that layer.
+        // Keep the board check, but apply no additional spacing to the via.
+        const wirePair =
+          traceRules && "trace" in item &&
+          (item.start.x !== item.end.x || item.start.y !== item.end.y)
+        if (traceRules?.only && !wirePair) continue
+        // Evaluate a constrained pair from the side with the larger search.
+        if (wirePair && (traceRules.byTraceId.get(otherId) ?? 0) > own) continue
+        const requested = wirePair ? own : 0
         const pairId = `${trace.pcb_trace_id}_${otherId}`
         if (
           overlaps.has(pairId) ||
           ("trace" in item && overlaps.has(`${otherId}_${trace.pcb_trace_id}`))
         )
           continue
-        const requested = Math.max(
-          clearanceByCopperId?.get(trace.pcb_trace_id) ?? 0,
-          clearanceByCopperId?.get(connectedId) ?? 0,
-        )
-        const hole = !("trace" in item) && item.element.type === "pcb_hole"
-        if (onlyTraceClearance && (!requested || hole)) continue
-        const minimum = Math.max(traceClearance, requested)
         const clearance =
           "trace" in item
             ? {
@@ -845,8 +798,10 @@ export const createTraceObstacleClearanceEvaluator = (
                 center: getTracePairCenter(segment, item),
               }
             : getTraceObstacleClearance(start, end, width, item)
-        const tolerance =
-          requested > 0 ? MIN_TRACE_CLEARANCE_EPSILON : clearanceTolerance
+        const minimum = Math.max(traceClearance, requested)
+        const tolerance = requested
+          ? MIN_TRACE_CLEARANCE_EPSILON
+          : clearanceTolerance
         if (
           "trace" in item
             ? clearance.gap > minimum - tolerance
@@ -861,6 +816,7 @@ export const createTraceObstacleClearanceEvaluator = (
           "trace" in item
             ? getReadableNameForElement(circuitJson, otherId)
             : `${item.element.type} "${getReadableNameForElement(circuitJson, otherId)}"`
+        const hole = !("trace" in item) && item.element.type === "pcb_hole"
         overlaps.set(pairId, {
           type: "pcb_trace_error",
           error_type: "pcb_trace_error",
@@ -869,12 +825,11 @@ export const createTraceObstacleClearanceEvaluator = (
               ? `PCB trace ${traceName} overlaps with ${otherName} (accidental contact)`
               : `PCB trace ${traceName} is too close to ${otherName} (gap: ${clearance.gap.toFixed(3)}mm)`,
           pcb_trace_id: trace.pcb_trace_id,
-          ...(requested > 0 &&
-            !hole && {
-              min_trace_clearance: requested,
-              minimum_clearance: minimum,
-              actual_clearance: clearance.gap,
-            }),
+          ...(requested > 0 && {
+            min_trace_clearance: requested,
+            minimum_clearance: minimum,
+            actual_clearance: clearance.gap,
+          }),
           source_trace_id: hole ? (trace.source_trace_id ?? "") : "",
           pcb_trace_error_id: `overlap_${pairId}`,
           pcb_component_ids:
@@ -896,6 +851,23 @@ export const createTraceObstacleClearanceEvaluator = (
         })
       }
     }
+    if (traceRules?.only) {
+      return {
+        traceErrors: [...overlaps.values()],
+        viaErrors: [],
+        padErrors: [],
+        holeErrors: [],
+      }
+    }
+    const typedSegments = segments.filter(
+      (segment) => segment.typedWidth !== undefined,
+    )
+    const typedSegmentIndex = new RBush<TraceSegment>()
+    typedSegmentIndex.load(typedSegments)
+    const maxTypedRadius = typedSegments.reduce(
+      (maximum, segment) => Math.max(maximum, segment.typedWidth! / 2),
+      0,
+    )
     const typedErrors = new Map<string, { error: DrcError; gap: number }>()
     const overlappingTypedPairs = new Set<string>()
     const evaluateTypedPair = (
@@ -919,21 +891,9 @@ export const createTraceObstacleClearanceEvaluator = (
         overlappingTypedPairs.add(pairId)
         return
       }
-      const otherId =
-        obstacle.element.type === "pcb_via"
-          ? obstacle.element.pcb_trace_id
-          : obstacle.id
-      const requested = Math.max(
-        clearanceByCopperId?.get(segment.trace.pcb_trace_id) ?? 0,
-        otherId ? (clearanceByCopperId?.get(otherId) ?? 0) : 0,
-      )
-      if (onlyTraceClearance && !requested) return
-      const minimum = Math.max(traceClearance, requested)
-      const tolerance =
-        requested > 0 ? MIN_TRACE_CLEARANCE_EPSILON : clearanceTolerance
       if (
         overlappingTypedPairs.has(pairId) ||
-        gap + tolerance >= minimum ||
+        gap + clearanceTolerance >= traceClearance ||
         (typedErrors.get(pairId)?.gap ?? Infinity) <= gap
       )
         return
@@ -952,19 +912,15 @@ export const createTraceObstacleClearanceEvaluator = (
             `${isVia ? "via" : "pad"}_trace_clearance_${pairId}`,
           [isVia ? "pcb_via_id" : "pcb_pad_id"]: obstacle.id,
           pcb_trace_id: segment.trace.pcb_trace_id,
-          ...(requested > 0 && { min_trace_clearance: requested }),
-          minimum_clearance: minimum,
+          minimum_clearance: traceClearance,
           actual_clearance: gap,
-          message: `${isVia ? "Via" : "Pad"} ${getReadableNameForElement(circuitJson, obstacle.id)} and trace ${getReadableNameForElement(circuitJson, segment.trace.pcb_trace_id)} are too close (clearance: ${formatMm(gap)}, minimum: ${formatMm(minimum)})`,
+          message: `${isVia ? "Via" : "Pad"} ${getReadableNameForElement(circuitJson, obstacle.id)} and trace ${getReadableNameForElement(circuitJson, segment.trace.pcb_trace_id)} are too close (clearance: ${formatMm(gap)}, minimum: ${formatMm(traceClearance)})`,
           center,
         },
       })
     }
     for (const via of vias) {
-      const local = regions?.getClearance(via, via.layers) ?? 0
-      if (onlyTraceClearance && !local) continue
-      const margin =
-        Math.max(traceClearance, local) + maxTypedRadius + clearanceTolerance
+      const margin = traceClearance + maxTypedRadius + clearanceTolerance
       const nearbySegments = typedSegmentIndex
         .search({
           minX: via.minX - margin,
@@ -978,8 +934,7 @@ export const createTraceObstacleClearanceEvaluator = (
     for (const segment of typedSegments) {
       for (const obstacle of getCandidates(
         segment,
-        Math.max(traceClearance, localClearances?.[segment.order] ?? 0) +
-          segment.typedWidth! / 2,
+        traceClearance + segment.typedWidth! / 2,
         [padIndex],
       )) {
         if ("trace" in obstacle)
@@ -989,7 +944,7 @@ export const createTraceObstacleClearanceEvaluator = (
     }
     const holeErrors = new Map<string, { gap: number; error: DrcError }>()
     const overlappingHolePairs = new Set<string>()
-    for (const segment of onlyTraceClearance ? [] : segments) {
+    for (const segment of segments) {
       for (const obstacle of getCandidates(
         segment,
         holeClearance + segment.width / 2,

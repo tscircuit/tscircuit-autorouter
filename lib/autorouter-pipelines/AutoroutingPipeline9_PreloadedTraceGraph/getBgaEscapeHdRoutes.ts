@@ -85,8 +85,6 @@ export function isBoardPlanClear({
     inputSrj,
     srjWithPointPairs: { ...inputSrj, connections: pointPairs },
     includeBoardClearance: true,
-    // Completed plans still pass through local clearance repair.
-    includeTraceRules: false,
     // A manufacturing corridor can have less clearance to spare than the
     // display checker's rounding tolerance. Test the physical copper edges.
     clearanceTolerance: 1e-9,

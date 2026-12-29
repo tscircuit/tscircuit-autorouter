@@ -932,10 +932,7 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       (trace) => trace.isFixed === true,
     )
     const clearanceTolerance = hasFixedPreloadedTraces ? 1e-8 : undefined
-    // Keep global repair on the board rules. The exact stage handles
-    // individual trace clearances in windows around the affected copper.
     const evaluateInitialDrc = createPipeline9AutoroutingDrcEvaluator({
-      includeTraceRules: false,
       clearanceTolerance,
       includeBoardClearance: true,
       inputSrj: params.originalSrj,
@@ -1497,7 +1494,6 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       route: getConnectivityMapFromSimpleRouteJson(params.srjWithPointPairs),
     }
     const evaluateCandidateDrc = createPipeline9AutoroutingDrcEvaluator({
-      includeTraceRules: false,
       clearanceTolerance,
       includeBoardClearance: true,
       includeBoardClearanceMeasurements: true,

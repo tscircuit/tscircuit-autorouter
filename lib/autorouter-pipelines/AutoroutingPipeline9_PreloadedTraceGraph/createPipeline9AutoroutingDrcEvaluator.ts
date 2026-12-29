@@ -24,7 +24,8 @@ import { createPipeline9FixedCopperDrcEvaluator } from "./createPipeline9FixedCo
 type DrcError = Record<string, unknown>
 type EvaluationOptions = {
   includeTraceContinuity?: boolean
-  onlyTraceClearance?: boolean
+  /** Opt in during local repair, cleanup, and final wire validation. */
+  traceRules?: "include" | "only"
 }
 
 export type Pipeline9AutoroutingDrcResult = {
@@ -46,7 +47,6 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
   inputSrj,
   srjWithPointPairs,
   drcOptions = {},
-  includeTraceRules = true,
   includeBoardClearance = false,
   includeBoardClearanceMeasurements = false,
   includeMissingConnectionPorts = false,
@@ -56,7 +56,6 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
   inputSrj: SimpleRouteJson
   srjWithPointPairs: SimpleRouteJson
   drcOptions?: GetDrcErrorsOptions
-  includeTraceRules?: boolean
   includeBoardClearance?: boolean
   includeBoardClearanceMeasurements?: boolean
   includeMissingConnectionPorts?: boolean
@@ -77,11 +76,9 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
       })
     : undefined
   const representedPadObstacleIndexes = new Set<number>()
-  const padClearances = includeTraceRules ? new Map<string, number>() : undefined
   const staticCircuitJson = convertToCircuitJson(srjWithPointPairs, [], {
     ...conversionOptions,
     representedPadObstacleIndexes,
-    padClearances,
   })
   if (board) staticCircuitJson.push(board)
   const evaluateTraceObstacles = createTraceObstacleClearanceEvaluator(
@@ -104,7 +101,6 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
     inputSrj,
     srjWithPointPairs,
     representedPadObstacleIndexes,
-    includeTraceRules,
     traceClearance: drcOptions.traceClearance,
     viaClearance: drcOptions.viaToPadClearance,
   })
@@ -124,28 +120,20 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
     if (board) circuitJson.push(board)
     const connMap = createDrcConnectivityMap(circuitJson)
     annotateTraceEndpointPorts(circuitJson)
-    let clearances = padClearances?.size ? new Map(padClearances) : undefined
-    if (includeTraceRules) {
-      for (const trace of traces) {
-        if (trace.minTraceClearance && trace.minTraceClearance > 0) {
-          clearances ??= new Map<string, number>()
-          clearances.set(trace.pcb_trace_id, trace.minTraceClearance)
+    const traceRules = options.traceRules && {
+      byTraceId: new Map<string, number>(),
+      only: options.traceRules === "only",
+    }
+    if (traceRules) {
+      for (const { pcb_trace_id, minTraceClearance } of traces) {
+        if (minTraceClearance !== undefined && minTraceClearance > 0) {
+          traceRules.byTraceId.set(pcb_trace_id, minTraceClearance)
         }
       }
     }
-    const obstacleErrors = evaluateTraceObstacles(
-      circuitJson,
-      connMap,
-      clearances,
-      options.onlyTraceClearance,
-    )
-    if (options.onlyTraceClearance) {
-      const errors = [
-        ...obstacleErrors.traceErrors,
-        ...obstacleErrors.viaErrors,
-        ...obstacleErrors.padErrors,
-        ...evaluateFixedCopper(traces, true),
-      ]
+    const obstacleErrors = evaluateTraceObstacles(circuitJson, connMap, traceRules)
+    if (traceRules?.only) {
+      const errors = obstacleErrors.traceErrors
       return {
         circuitJson,
         errors,

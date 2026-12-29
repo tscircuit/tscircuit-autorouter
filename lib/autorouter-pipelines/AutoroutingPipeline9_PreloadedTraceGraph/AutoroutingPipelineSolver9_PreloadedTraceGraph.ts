@@ -260,7 +260,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
       createSrjWithBoardValidObstacleLayers(srj),
     )
     this.hasImmutableCopper = hasImmutableCopper(srj)
-    this.hasTraceClearance = [srj.connections, srj.traces, srj.obstacles].some(
+    this.hasTraceClearance = [srj.connections, srj.traces].some(
       (items) => items?.some((item) => (item.minTraceClearance ?? 0) > 0),
     )
     this.opts = { ...opts }
@@ -458,8 +458,8 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     const pipelineStepDef = this.pipelineDef[this.currentPipelineStepIndex]
     if (!pipelineStepDef) {
       if (this.hasTraceClearance) {
-        // Width expansion, length matching and via insertion can all change
-        // the edge gap after the last repair. Check the actual output once.
+        // Width expansion and length matching can change the wire gap
+        // after the last repair. Check the actual output once.
         const evaluate = createPipeline9AutoroutingDrcEvaluator({
           inputSrj: { ...this.originalSrj, traces: [] },
           srjWithPointPairs: this.srjWithPointPairs!,
@@ -467,11 +467,10 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
             traceClearance:
               this.originalSrj.minTraceToPadEdgeClearance ??
               this.originalSrj.defaultObstacleMargin,
-            includeTraceContinuity: false,
           },
         })
         const [violation] = evaluate(this.getFinalTraces(), {
-          onlyTraceClearance: true,
+          traceRules: "only",
         }).errors
         if (violation) {
           this.failed = true

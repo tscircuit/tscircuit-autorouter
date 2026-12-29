@@ -21,7 +21,19 @@ test("Pipeline 9 keeps the larger edge clearance on either side of fixed copper"
       minTraceWidth: 0.2,
       minTraceToPadEdgeClearance: 0.1,
       bounds: { minX: -7, minY: -4, maxX: 7, maxY: 4 },
-      obstacles: [],
+      // This pad is 0.3 mm from the endpoint. Only the 0.1 mm board rule
+      // applies here, even when the movable trace requests a 0.5 mm gap.
+      obstacles: [
+        {
+          type: "rect",
+          center: { x: -5, y: 0.5 },
+          width: 0.2,
+          height: 0.2,
+          layers: ["top"],
+          connectedTo: ["other"],
+          circuitJsonMetadata: { pcb_smtpad_id: "foreign" },
+        },
+      ],
       traces: [fixed],
       connections: [
         {

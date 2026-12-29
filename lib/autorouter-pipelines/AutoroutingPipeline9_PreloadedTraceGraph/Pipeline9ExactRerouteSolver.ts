@@ -443,11 +443,11 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
   > {
     const route = routes[routeIndex]!
     const { connMap, layerCount, allowBlindAndBuriedVias } = this.problem
-    const ownClearance =
-      this.problem.clearanceByConnection?.get(route.connectionName) ?? 0
+    const { clearanceByConnection, traceClearance } = this.problem
+    const ownClearance = clearanceByConnection?.get(route.connectionName) ?? 0
     const nearWindow = getPipeline9GrownBounds({
       bounds: window,
-      margin: OBSTACLE_REACH_MM + ownClearance,
+      margin: OBSTACLE_REACH_MM,
     })
     const wires: Pipeline9ExactPathProblem["wires"] = []
     const vias: Pipeline9ExactPathProblem["vias"] = []
@@ -468,29 +468,30 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
         { left: route, right: otherRoute },
         connMap,
       )
-      const minTraceClearance = this.problem.clearanceByConnection?.get(
-        otherRoute.connectionName,
-      )
-      const searchBounds =
-        minTraceClearance !== undefined && minTraceClearance > ownClearance
-          ? getPipeline9GrownBounds({
-              bounds: window,
-              margin: OBSTACLE_REACH_MM + minTraceClearance,
-            })
-          : nearWindow
       const copper = getPipeline9RouteCopperGeometry(otherRoute, {
         layerCount,
         allowBlindAndBuriedVias,
       })
       for (const via of copper.viaSpans) {
-        if (isPointInsideBounds(via.center, searchBounds)) {
-          vias.push({ ...via, isSameNet, minTraceClearance })
+        if (isPointInsideBounds(via.center, nearWindow)) {
+          vias.push({ ...via, isSameNet })
         }
       }
       if (isSameNet) continue
+      // The additional spacing belongs to this wire pair only. Vias and
+      // pads still use the board's own clearances.
+      const pairClearance = Math.max(
+        traceClearance,
+        ownClearance,
+        clearanceByConnection?.get(otherRoute.connectionName) ?? 0,
+      )
+      const extraClearance = pairClearance - traceClearance
+      const wireWindow = extraClearance
+        ? getPipeline9GrownBounds({ bounds: nearWindow, margin: extraClearance })
+        : nearWindow
       for (const wire of copper.wireSegments) {
-        const clip = clipSegmentToBounds(wire, searchBounds)
-        if (clip) wires.push({ ...wire, minTraceClearance })
+        if (!clipSegmentToBounds(wire, wireWindow)) continue
+        wires.push(extraClearance ? { ...wire, extraClearance } : wire)
       }
     }
     const routeName = route.rootConnectionName ?? route.connectionName
@@ -503,7 +504,6 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
             bounds: window,
             margin:
               OBSTACLE_REACH_MM +
-              Math.max(ownClearance, obstacle.minTraceClearance ?? 0) +
               Math.hypot(obstacle.width, obstacle.height) / 2,
           }),
         ),
@@ -544,10 +544,7 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
       zLayers: Array.from({ length: this.problem.layerCount }, (_, z) => z),
       traceWidth: section.traceWidth,
       viaDiameter: route.viaDiameter,
-      traceClearance: Math.max(
-        this.problem.traceClearance,
-        this.problem.clearanceByConnection?.get(route.connectionName) ?? 0,
-      ),
+      traceClearance: this.problem.traceClearance,
       viaToPadClearance: this.problem.viaToPadClearance,
       sameNetViaSpacing: this.problem.sameNetViaSpacing,
       ...this.getPathObstacles({ routes, routeIndex, cutSections, window }),

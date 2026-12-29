@@ -82,7 +82,6 @@ function getPipeline9ExactRerouteParams(
     inputSrj: { ...pipeline.originalSrj, traces: preloadedTraces },
     srjWithPointPairs: pipeline.srjWithPointPairs!,
     includeBoardClearance: true,
-    includeTraceRules: pipeline.hasTraceClearance,
     drcOptions: { traceClearance, viaClearance: viaHoleClearance },
   })
   const repairImmovableCopper =
@@ -90,7 +89,7 @@ function getPipeline9ExactRerouteParams(
     !pipeline.highDensityRouteSolver?.completedBoardRoutes
   const local = pipeline.hasTraceClearance
     ? evaluateDrc(getCleanupTraces(hdRoutes, pipeline), {
-        onlyTraceClearance: true,
+        traceRules: "only",
       })
     : undefined
   if (!repairImmovableCopper && !local?.errors.length) {
@@ -99,13 +98,17 @@ function getPipeline9ExactRerouteParams(
       hdRoutes: canonicalizePipeline9HdRoutes(hdRoutes),
     }
   }
-  const clearanceByConnection = new Map<string, number>()
-  const pairs =
-    pipeline.preloadedTraceGraphSolver?.completedBoardPlan?.branchPairs ??
-    pipeline.srjWithPointPairs!.connections
-  for (const connection of pairs) {
-    if (connection.minTraceClearance !== undefined) {
-      clearanceByConnection.set(connection.name, connection.minTraceClearance)
+  const clearanceByConnection = pipeline.hasTraceClearance
+    ? new Map<string, number>()
+    : undefined
+  if (clearanceByConnection) {
+    const pairs =
+      pipeline.preloadedTraceGraphSolver?.completedBoardPlan?.branchPairs ??
+      pipeline.srjWithPointPairs!.connections
+    for (const { name, minTraceClearance } of pairs) {
+      if (minTraceClearance !== undefined) {
+        clearanceByConnection.set(name, minTraceClearance)
+      }
     }
   }
   const conflicts =
@@ -128,10 +131,10 @@ function getPipeline9ExactRerouteParams(
         defaultViaDiameter: pipeline.viaDiameter,
         rootConnectionName: trace.connection_name,
       })
-      if (trace.minTraceClearance !== undefined) {
-        clearanceByConnection.set(route.connectionName, trace.minTraceClearance)
-      }
       movable.push({ trace, route })
+      if (trace.minTraceClearance !== undefined) {
+        clearanceByConnection?.set(route.connectionName, trace.minTraceClearance)
+      }
       return []
     }
     const routes = convertPreloadedTraceToHdRoutes(
@@ -143,7 +146,7 @@ function getPipeline9ExactRerouteParams(
     )
     if (trace.minTraceClearance !== undefined) {
       for (const route of routes) {
-        clearanceByConnection.set(route.connectionName, trace.minTraceClearance)
+        clearanceByConnection?.set(route.connectionName, trace.minTraceClearance)
       }
     }
     return routes
@@ -200,7 +203,9 @@ function getPipeline9ExactRerouteParams(
           ...movablePreloads.getReplacements(routes.slice(hdRoutes.length)),
         )
       }
-      return evaluateDrc(traces).errorsWithCenters.map(
+      return evaluateDrc(traces, {
+        traceRules: pipeline.hasTraceClearance ? "include" : undefined,
+      }).errorsWithCenters.map(
         (error) => {
           const center = getRepairCenter(error, pipeline.srj)
           if (!center || typeof error.min_trace_clearance !== "number") {
@@ -311,7 +316,6 @@ export const pipeline9PostProcessingSteps = [
         inputSrj,
         srjWithPointPairs: pipeline.srjWithPointPairs!,
         includeBoardClearance: true,
-        includeTraceRules: pipeline.hasTraceClearance,
         drcOptions: {
           traceClearance:
             pipeline.originalSrj.minTraceToPadEdgeClearance ??
@@ -369,8 +373,9 @@ export const pipeline9PostProcessingSteps = [
             }
           },
           isValid: (routes: HighDensityRoute[]): boolean =>
-            evaluateCleanupDrc(getCleanupTraces(routes, pipeline)).errors
-              .length === 0,
+            evaluateCleanupDrc(getCleanupTraces(routes, pipeline), {
+              traceRules: pipeline.hasTraceClearance ? "include" : undefined,
+            }).errors.length === 0,
           refineTraceWidths: (routes: HighDensityRoute[]): HighDensityRoute[] =>
             pipeline.traceWidthSolver!.refineWidths({
               hdRoutes: routes,
