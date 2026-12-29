@@ -36,6 +36,7 @@ type Pipeline9RegionalFallbackSolverParams = {
     | Record<string, number | null>
   obstacles: Obstacle[]
   boardObstacles?: Obstacle[]
+  viaKeepoutObstacles?: readonly Obstacle[]
   fixedHdRoutes?: HighDensityRoute[]
   preservePhysicalGeometry?: boolean
   immutableHdRoutes?: HighDensityRoute[]
@@ -241,6 +242,34 @@ export class Pipeline9RegionalFallbackSolver extends BaseSolver {
   private validateCandidateRoutes(routes: HighDensityRoute[]): boolean {
     if (!routes.every((route) => this.clearsCopperOutsideNode(route))) {
       return false
+    }
+    if (
+      this.params.viaKeepoutObstacles &&
+      this.params.viaKeepoutObstacles.length > 0
+    ) {
+      const keepouts = this.params.viaKeepoutObstacles
+      const violatesViaKeepout = routes.some((route) => {
+        const viaSpans = getPipeline9RouteCopperGeometry(route, {
+          layerCount: this.params.layerCount,
+          allowBlindAndBuriedVias: this.params.allowBlindAndBuriedVias,
+        }).viaSpans
+        return viaSpans.some((via) =>
+          keepouts.some((keepout) => {
+            const keepoutZs = getObstacleZLayers(
+              keepout,
+              this.params.layerCount,
+            )
+            if (!keepoutZs.some((z) => z >= via.minZ && z <= via.maxZ)) {
+              return false
+            }
+            return (
+              getPointToObstacleDistance(via.center, keepout) <=
+              via.diameter / 2 + 1e-6
+            )
+          }),
+        )
+      })
+      if (violatesViaKeepout) return false
     }
     for (const route of routes) {
       for (const fixedRoute of this.params.immutableHdRoutes ?? []) {

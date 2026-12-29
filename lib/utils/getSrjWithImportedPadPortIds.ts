@@ -19,7 +19,8 @@ export function getSrjWithImportedPadPortIds(
       !metadata?.source_component_name ||
       !metadata.source_port_name ||
       metadata.pcb_via_id ||
-      obstacle.isNonPlatedHole
+      obstacle.isNonPlatedHole ||
+      obstacle.isViaKeepout
     ) {
       continue
     }

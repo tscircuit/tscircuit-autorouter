@@ -391,7 +391,9 @@ const convertObstacleToOldFormat = (obstacle: Obstacle): Obstacle[] => {
     obstacle.connectedTo.length > 0 &&
     !obstacle.obstacleId?.startsWith("trace_obstacle_")
   const needsConservativeApproximation =
-    obstacle.isNonPlatedHole || useConservativeApproximation
+    obstacle.isNonPlatedHole ||
+    Boolean(obstacle.isViaKeepout) ||
+    useConservativeApproximation
   // Bound each complete slice of unconnected obstacles too. Centerline
   // squares can leave parts of a rotated keepout available for routing.
   const rects = needsConservativeApproximation
@@ -453,6 +455,7 @@ export const addApproximatingRectsToSrj = (
         converted.height.toFixed(6),
         converted.layers.join(","),
         converted.isNonPlatedHole ? "hole" : "",
+        converted.isViaKeepout ? "via_keepout" : "",
       ].join(":")
       const existingObstacle = obstaclesByRect.get(key)
 

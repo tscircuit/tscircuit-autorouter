@@ -146,6 +146,8 @@ export interface Obstacle {
   representsFutureVia?: boolean
   /** Non-plated hole geometry. Must have no electrical connections. */
   isNonPlatedHole?: boolean
+  /** Allows same-layer traces while forbidding vias whose drill span intersects `layers`. */
+  isViaKeepout?: boolean
   shape?: "circle"
   /**
    * Optional Circuit JSON provenance carried through SRJ.

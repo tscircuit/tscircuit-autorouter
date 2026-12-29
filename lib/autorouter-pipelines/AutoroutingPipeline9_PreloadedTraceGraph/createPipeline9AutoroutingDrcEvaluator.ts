@@ -1,11 +1,14 @@
+import { checkPcbCopperOverKeepout } from "@tscircuit/checks"
 import type { AnyCircuitElement } from "circuit-json"
 import {
   type CircuitJsonConnectivityMaps,
   convertToCircuitJson,
   createPcbBoardElement,
+  createPcbKeepoutElements,
 } from "lib/utils/convertToCircuitJson"
 import type {
   GetDrcErrorsOptions,
+  Obstacle,
   SimpleRouteJson,
   SimplifiedPcbTrace,
 } from "lib/types"
@@ -47,6 +50,7 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
   includeMissingConnectionPorts = false,
   clearanceTolerance,
   connectivityMaps,
+  viaKeepoutObstacles,
 }: {
   inputSrj: SimpleRouteJson
   srjWithPointPairs: SimpleRouteJson
@@ -56,6 +60,7 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
   includeMissingConnectionPorts?: boolean
   clearanceTolerance?: number
   connectivityMaps?: CircuitJsonConnectivityMaps
+  viaKeepoutObstacles?: readonly Obstacle[]
 }): Pipeline9AutoroutingDrcEvaluator => {
   const conversionOptions = {
     minTraceWidth: inputSrj.minTraceWidth,
@@ -75,6 +80,17 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
     ...conversionOptions,
     representedPadObstacleIndexes,
   })
+  const extraKeepoutElements =
+    viaKeepoutObstacles && viaKeepoutObstacles.length > 0
+      ? createPcbKeepoutElements({
+          ...inputSrj,
+          obstacles: [...viaKeepoutObstacles],
+        })
+      : []
+  const keepoutElements = [
+    ...staticCircuitJson.filter((element) => element.type === "pcb_keepout"),
+    ...extraKeepoutElements,
+  ]
   if (board) staticCircuitJson.push(board)
   const evaluateTraceObstacles = createTraceObstacleClearanceEvaluator(
     staticCircuitJson,
@@ -116,8 +132,16 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
     const connMap = createDrcConnectivityMap(circuitJson)
     annotateTraceEndpointPorts(circuitJson)
     const obstacleErrors = evaluateTraceObstacles(circuitJson, connMap)
+    const vias = circuitJson.filter((element) => element.type === "pcb_via")
+    const keepoutViaErrors: DrcError[] =
+      keepoutElements.length > 0 && vias.length > 0
+        ? checkPcbCopperOverKeepout([...keepoutElements, ...vias])
+            .filter((error) => error.type === "pcb_placement_error")
+            .map((error): DrcError => ({ ...error }))
+        : []
     const errors = [
       ...obstacleErrors.traceErrors,
+      ...keepoutViaErrors,
       ...evaluateFixedCopper(traces),
       ...checkBoardTraceClearance(circuitJson, {
         board,
@@ -148,6 +172,19 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
       ),
     )
     const errorsWithCenters = errors.map((error): DrcError => {
+      if (
+        error.type === "pcb_placement_error" &&
+        typeof error.pcb_placement_error_id === "string"
+      ) {
+        const matchedVia = vias.find((via) =>
+          (error.pcb_placement_error_id as string).includes(
+            `_${via.pcb_via_id}_`,
+          ),
+        )
+        if (matchedVia) {
+          return { ...error, center: { x: matchedVia.x, y: matchedVia.y } }
+        }
+      }
       if (error.type === "pcb_via_trace_clearance_error") {
         const via = viasById.get(error.pcb_via_id as string)
         if (via) return { ...error, center: { x: via.x, y: via.y } }

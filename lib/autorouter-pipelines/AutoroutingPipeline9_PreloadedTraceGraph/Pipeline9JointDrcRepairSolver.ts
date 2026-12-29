@@ -90,6 +90,7 @@ type Pipeline9JointDrcRepairSolverParams = {
   mutatedPreloadedTraceIds: ReadonlySet<string>
   connMap: ConnectivityMap
   obstacles: Obstacle[]
+  viaKeepoutObstacles?: readonly Obstacle[]
   layerCount: number
   defaultViaDiameter: number
   defaultViaHoleDiameter: number
@@ -938,6 +939,7 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       inputSrj: params.originalSrj,
       srjWithPointPairs: params.srjWithPointPairs,
       drcOptions: { traceClearance, viaClearance: viaHoleClearance },
+      viaKeepoutObstacles: params.viaKeepoutObstacles,
     })
     const baselineDrc = evaluateInitialDrc([])
     const baselineEvaluatedTraceIds = new Set(
@@ -1502,6 +1504,7 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       inputSrj: params.originalSrj,
       srjWithPointPairs: params.srjWithPointPairs,
       drcOptions: { traceClearance, viaClearance: viaHoleClearance },
+      viaKeepoutObstacles: params.viaKeepoutObstacles,
     })
     const referenceDrcEvaluator = (
       { routes, hdRoutes }: Parameters<DrcEvaluator>[0],

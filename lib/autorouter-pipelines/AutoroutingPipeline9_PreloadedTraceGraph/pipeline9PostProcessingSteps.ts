@@ -79,6 +79,7 @@ function getPipeline9ExactRerouteParams(
     srjWithPointPairs: pipeline.srjWithPointPairs!,
     includeBoardClearance: true,
     drcOptions: { traceClearance, viaClearance: viaHoleClearance },
+    viaKeepoutObstacles: pipeline.viaKeepoutObstacles,
   })
   return {
     isEnabled: true,
@@ -161,6 +162,7 @@ export const pipeline9PostProcessingSteps = [
           ),
           connMap: pipeline.connMap,
           obstacles: pipeline.srj.obstacles,
+          viaKeepoutObstacles: pipeline.viaKeepoutObstacles,
           layerCount: pipeline.srj.layerCount,
           defaultViaDiameter: pipeline.viaDiameter,
           defaultViaHoleDiameter: pipeline.viaHoleDiameter,
@@ -206,6 +208,7 @@ export const pipeline9PostProcessingSteps = [
         inputSrj,
         srjWithPointPairs: pipeline.srjWithPointPairs!,
         includeBoardClearance: true,
+        viaKeepoutObstacles: pipeline.viaKeepoutObstacles,
         drcOptions: {
           traceClearance:
             pipeline.originalSrj.minTraceToPadEdgeClearance ??

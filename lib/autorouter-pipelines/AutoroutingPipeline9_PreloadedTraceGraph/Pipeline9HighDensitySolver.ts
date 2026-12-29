@@ -51,6 +51,7 @@ export type Pipeline9HighDensitySolverParams = {
   connMap: ConnectivityMap
   colorMap?: Record<string, string>
   obstacles: Obstacle[]
+  viaKeepoutObstacles?: readonly Obstacle[]
   boardGeometry?: HighDensityBoardGeometry
   layerCount: number
   allowBlindAndBuriedVias?: boolean
@@ -293,6 +294,7 @@ export type Pipeline9RegularNodeSolverParams = {
     | Map<CapacityMeshNodeId, number | null>
     | Record<string, number | null>
   obstacles: Obstacle[]
+  viaKeepoutObstacles?: readonly Obstacle[]
   boardGeometry?: HighDensityBoardGeometry
   allowBlindAndBuriedVias?: boolean
   priorityDagSearch?: boolean
@@ -856,6 +858,7 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       nodePfById: this.nodePfById,
       obstacles: this.obstacles,
       boardObstacles: this.obstacles,
+      viaKeepoutObstacles: this.params.viaKeepoutObstacles,
       fixedHdRoutes: regionalCopperRoutes,
       preservePhysicalGeometry:
         hasImmutablePreload && regionalCopperRoutes.length > 0,

@@ -35,6 +35,7 @@ import type {
   CapacityMeshEdge,
   CapacityMeshNode,
   CapacityMeshNodeId,
+  Obstacle,
   SimpleRouteJson,
   SimplifiedPcbTraces,
 } from "lib/types"
@@ -170,7 +171,9 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   connMap!: ConnectivityMap
   srjWithEscapeViaLocations?: SimpleRouteJson
   srjWithPointPairs?: SimpleRouteJson
+  readonly inputSrj: SimpleRouteJson
   originalSrj: SimpleRouteJson
+  viaKeepoutObstacles: Obstacle[] = []
   private readonly excludedGaps = new ClearanceGapIndex()
   /** Single-layer nodes that immutable copper closes to every other net. */
   nodeIdsBlockedByFixedCopper: ReadonlySet<CapacityMeshNodeId> = new Set()
@@ -219,9 +222,23 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
         { traceColorMode: pipeline.visualizationTraceColorMode },
       ],
       onSolved: (pipeline) => {
-        pipeline.setSimpleRouteJson(
-          pipeline.preprocessSimpleRouteJsonSolver!.getOutputSimpleRouteJson(),
+        const preprocessedSrj =
+          pipeline.preprocessSimpleRouteJsonSolver!.getOutputSimpleRouteJson()
+        pipeline.viaKeepoutObstacles = preprocessedSrj.obstacles.filter(
+          (obstacle) => obstacle.isViaKeepout === true,
         )
+        pipeline.originalSrj = {
+          ...pipeline.originalSrj,
+          obstacles: pipeline.originalSrj.obstacles.filter(
+            (obstacle) => !obstacle.isViaKeepout,
+          ),
+        }
+        pipeline.setSimpleRouteJson({
+          ...preprocessedSrj,
+          obstacles: preprocessedSrj.obstacles.filter(
+            (obstacle) => !obstacle.isViaKeepout,
+          ),
+        })
       },
     }),
     ...pipeline9TopologySteps,
@@ -255,6 +272,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     super()
     const srjWithBoardValidObstacleLayers =
       createSrjWithBoardValidObstacleLayers(srj)
+    this.inputSrj = srjWithBoardValidObstacleLayers
     this.originalSrj = srjWithBoardValidObstacleLayers
     this.hasImmutableCopper = hasImmutableCopper(srj)
     this.opts = { ...opts }
@@ -718,7 +736,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
       this.viaInPadTerminalSolver!.viaInPadTerminals,
     )
     return {
-      ...this.originalSrj,
+      ...this.inputSrj,
       traces,
     }
   }

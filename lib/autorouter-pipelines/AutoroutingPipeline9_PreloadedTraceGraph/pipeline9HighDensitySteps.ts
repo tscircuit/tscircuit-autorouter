@@ -90,6 +90,7 @@ export const pipeline9HighDensitySteps = [
           connMap: pipeline.connMap,
           colorMap: pipeline.colorMap,
           obstacles: pipeline.srj.obstacles,
+          viaKeepoutObstacles: pipeline.viaKeepoutObstacles,
           layerCount: pipeline.srj.layerCount,
           allowBlindAndBuriedVias: pipeline.srj.allowBlindAndBuriedVias,
           viaDiameter: pipeline.viaDiameter,

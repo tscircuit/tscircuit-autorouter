@@ -14,6 +14,7 @@ import { getConnectivityMapFromSimpleRouteJson } from "lib/utils/getConnectivity
 import { getViaDimensions } from "lib/utils/getViaDimensions"
 import type { LayerName } from "lib/utils/mapZToLayerName"
 import { mapZToLayerName } from "lib/utils/mapZToLayerName"
+import { addApproximatingRectsToSrj } from "./addApproximatingRectsToSrj"
 import { getSrjWithImportedPadPortIds } from "./getSrjWithImportedPadPortIds"
 
 type RouteEndpoint = {
@@ -488,6 +489,7 @@ function createSourceTraces(
 
       for (const endpoint of endpoints) {
         for (const obstacle of obstacles) {
+          if (obstacle.isViaKeepout) continue
           if (
             endpoint.layers.some((layer) => obstacle.layers.includes(layer)) &&
             pointToBoxDistance(endpoint, obstacle) <= 0 &&
@@ -797,7 +799,7 @@ export function createPcbPadElements(
     }
     const connectedTo = obstacle.connectedTo
     const circuitJsonMetadata = getCircuitJsonMetadata(obstacle)
-    if (obstacle.isCopperPour) continue
+    if (obstacle.isCopperPour || obstacle.isViaKeepout) continue
     // A fixed via centered on a terminal is its existing plated connection,
     // including when its surface layer was absorbed into the SMT-pad obstacle.
     // Keep that bridge in continuity checks instead of requiring a new via.
@@ -1015,6 +1017,86 @@ export function createPcbPadElements(
   }
 
   return pads
+}
+
+export function createPcbKeepoutElements(
+  srj: SimpleRouteJson,
+): AnyCircuitElement[] {
+  const keepouts: AnyCircuitElement[] = []
+  const seenGeometries = new Set<string>()
+
+  for (const [obstacleIndex, obstacle] of srj.obstacles.entries()) {
+    if (!obstacle.isViaKeepout) continue
+    const layers = obstacle.layers.filter(isLayerName)
+    if (layers.length === 0) continue
+
+    const baseId = obstacle.obstacleId ?? `pcb_keepout_${obstacleIndex}`
+    if (
+      obstacle.shape === "circle" &&
+      Math.abs(obstacle.width - obstacle.height) < 1e-6
+    ) {
+      const radius = obstacle.width / 2
+      const geometryKey = JSON.stringify([
+        "circle",
+        obstacle.center.x,
+        obstacle.center.y,
+        radius,
+        [...layers].sort(),
+      ])
+      if (seenGeometries.has(geometryKey)) continue
+      seenGeometries.add(geometryKey)
+      keepouts.push({
+        type: "pcb_keepout",
+        pcb_keepout_id: baseId,
+        shape: "circle",
+        center: { x: obstacle.center.x, y: obstacle.center.y },
+        radius,
+        layers,
+        allow_traces: true,
+        allow_placements: true,
+      })
+      continue
+    }
+
+    const approximatedObstacles =
+      typeof obstacle.ccwRotationDegrees === "number" &&
+      Number.isFinite(obstacle.ccwRotationDegrees)
+        ? addApproximatingRectsToSrj({
+            ...srj,
+            connections: [],
+            obstacles: [obstacle],
+          }).obstacles
+        : [obstacle]
+
+    for (const [pieceIndex, piece] of approximatedObstacles.entries()) {
+      const geometryKey = JSON.stringify([
+        "rect",
+        piece.center.x,
+        piece.center.y,
+        piece.width,
+        piece.height,
+        [...layers].sort(),
+      ])
+      if (seenGeometries.has(geometryKey)) continue
+      seenGeometries.add(geometryKey)
+      keepouts.push({
+        type: "pcb_keepout",
+        pcb_keepout_id:
+          approximatedObstacles.length === 1
+            ? baseId
+            : `${baseId}_rect_${pieceIndex}`,
+        shape: "rect",
+        center: { x: piece.center.x, y: piece.center.y },
+        width: piece.width,
+        height: piece.height,
+        layers,
+        allow_traces: true,
+        allow_placements: true,
+      })
+    }
+  }
+
+  return keepouts
 }
 
 /**
@@ -1235,6 +1317,11 @@ export function convertToCircuitJson(
       originalSrj ?? srjWithPointPairs,
       options.representedPadObstacleIndexes,
     ),
+  )
+
+  // Add PCB keepouts represented by via-keepout SRJ obstacles
+  circuitJson.push(
+    ...createPcbKeepoutElements(originalSrj ?? srjWithPointPairs),
   )
 
   // Extract and add vias as independent pcb_via elements

@@ -3,6 +3,7 @@ import {
   checkEachPcbTraceNonOverlapping,
   checkHoleTraceClearance,
   checkPadTraceClearance,
+  checkPcbCopperOverKeepout,
   checkPcbTracesOutOfBoard,
   checkSameNetViaSpacing,
   checkTracesAreContiguous,
@@ -13,6 +14,7 @@ import type {
   AnyCircuitElement,
   PcbPadPadClearanceError,
   PcbPadTraceClearanceError,
+  PcbPlacementError,
   PcbTraceError,
   PcbViaClearanceError,
   PcbViaTraceClearanceError,
@@ -32,6 +34,7 @@ type ViaPadDrcError = PcbPadPadClearanceError & {
 
 type DrcError =
   | PcbTraceError
+  | PcbPlacementError
   | PcbViaTraceClearanceError
   | PcbPadTraceClearanceError
   | PcbViaClearanceError
@@ -121,8 +124,20 @@ export const getDrcErrors = (
     }),
   ]
 
+  const keepoutElements = circuitJson.filter(
+    (element) => element.type === "pcb_keepout",
+  )
+  const keepoutViaErrors =
+    keepoutElements.length > 0
+      ? checkPcbCopperOverKeepout([...keepoutElements, ...vias]).filter(
+          (error): error is PcbPlacementError =>
+            error.type === "pcb_placement_error",
+        )
+      : []
+
   const errors: DrcError[] = [
     ...traceErrors,
+    ...keepoutViaErrors,
     ...checkPcbTracesOutOfBoard(circuitJson),
     ...(options.includeTraceContinuity === false
       ? []
@@ -135,6 +150,18 @@ export const getDrcErrors = (
   ]
 
   const errorsWithCenters = errors.map((error) => {
+    if (error.type === "pcb_placement_error") {
+      const matchedVia = vias.find((via) =>
+        error.pcb_placement_error_id.includes(`_${via.pcb_via_id}_`),
+      )
+      if (matchedVia) {
+        return {
+          ...error,
+          center: { x: matchedVia.x, y: matchedVia.y },
+        }
+      }
+    }
+
     if (
       error.type === "pcb_via_trace_clearance_error" &&
       typeof error.pcb_via_id === "string"

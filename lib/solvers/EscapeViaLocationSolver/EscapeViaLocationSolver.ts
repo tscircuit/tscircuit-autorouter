@@ -71,6 +71,7 @@ export interface EscapeViaLocationSolverOptions {
   viaDiameter?: number
   minTraceWidth?: number
   obstacleMargin?: number
+  viaKeepoutObstacles?: Obstacle[]
 }
 
 interface PointPlacementPlan {
@@ -115,6 +116,7 @@ export class EscapeViaLocationSolver extends BaseSolver {
   nextEscapeViaIndex = 0
   private readonly initiallyConnectedMap: ConnectivityMap
   private readonly connMap: ConnectivityMap
+  private readonly viaKeepoutObstacles: Obstacle[]
 
   constructor(
     public readonly ogSrj: SimpleRouteJson,
@@ -142,6 +144,9 @@ export class EscapeViaLocationSolver extends BaseSolver {
     this.initiallyConnectedMap =
       getInitiallyConnectedMapFromSimpleRouteJson(ogSrj)
     this.connMap = opts.connMap ?? getConnectivityMapFromSimpleRouteJson(ogSrj)
+    this.viaKeepoutObstacles =
+      opts.viaKeepoutObstacles ??
+      ogSrj.obstacles.filter((obstacle) => obstacle.isViaKeepout === true)
   }
 
   private getConnectionNetIds(connection: SimpleRouteConnection): Set<string> {
@@ -234,6 +239,7 @@ export class EscapeViaLocationSolver extends BaseSolver {
       .filter(
         (obstacle) =>
           !obstacle.isCopperPour &&
+          !obstacle.isViaKeepout &&
           obstacle.layers.includes(sourceLayer) &&
           isPointInRect(point, obstacle),
       )
@@ -402,6 +408,7 @@ export class EscapeViaLocationSolver extends BaseSolver {
 
     for (const obstacle of this.ogSrj.obstacles) {
       if (obstacle === sourceObstacle) continue
+      if (obstacle.isViaKeepout) continue
       if (!obstacle.layers.includes(sourceLayer)) continue
 
       if (isPointInRect(candidate, obstacle)) {
@@ -579,6 +586,7 @@ export class EscapeViaLocationSolver extends BaseSolver {
 
     for (const obstacle of this.ogSrj.obstacles) {
       if (obstacle === sourceObstacle) continue
+      if (obstacle.isViaKeepout) continue
       if (!obstacle.layers.includes(sourceLayer)) continue
 
       for (const segment of obstacleToSegments(obstacle)) {
@@ -629,6 +637,7 @@ export class EscapeViaLocationSolver extends BaseSolver {
     let minClearance = Number.POSITIVE_INFINITY
 
     for (const obstacle of this.ogSrj.obstacles) {
+      if (obstacle.isViaKeepout) continue
       const obstacleZs = this.getObstacleZs(obstacle)
       if (!obstacleZs.some((z) => z >= spanMinZ && z <= spanMaxZ)) {
         continue
@@ -647,6 +656,35 @@ export class EscapeViaLocationSolver extends BaseSolver {
     }
 
     return minClearance
+  }
+
+  private isBlockedByViaKeepout(params: {
+    candidate: Point2D
+    sourceZ: number
+    targetZ: number
+  }): boolean {
+    const { candidate, sourceZ, targetZ } = params
+    const spanMinZ = this.ogSrj.allowBlindAndBuriedVias
+      ? Math.min(sourceZ, targetZ)
+      : 0
+    const spanMaxZ = this.ogSrj.allowBlindAndBuriedVias
+      ? Math.max(sourceZ, targetZ)
+      : this.ogSrj.layerCount - 1
+
+    for (const keepout of this.viaKeepoutObstacles) {
+      const keepoutZs = this.getObstacleZs(keepout)
+      if (!keepoutZs.some((z) => z >= spanMinZ && z <= spanMaxZ)) {
+        continue
+      }
+      if (
+        pointToBoxDistance(candidate, keepout) - this.viaRadius <=
+        GEOMETRIC_TOLERANCE
+      ) {
+        return true
+      }
+    }
+
+    return false
   }
 
   private getMinPlacedEscapeViaClearance(candidate: Point2D): number {
@@ -759,6 +797,15 @@ export class EscapeViaLocationSolver extends BaseSolver {
       for (const candidate of candidates) {
         if (!this.isInsideBoard(candidate)) continue
         if (!isPointInRect(candidate, copperPour)) continue
+        if (
+          this.isBlockedByViaKeepout({
+            candidate,
+            sourceZ,
+            targetZ,
+          })
+        ) {
+          continue
+        }
         if (
           !this.hasClearEscapePath({
             sourcePoint: point,
@@ -915,6 +962,7 @@ export class EscapeViaLocationSolver extends BaseSolver {
       if (
         obstacle.isCopperPour ||
         obstacle.isNonPlatedHole ||
+        obstacle.isViaKeepout ||
         obstacle.shape !== "circle" ||
         !pointMatches(point, obstacle.center) ||
         !pointLayers.some((layer) => obstacle.layers.includes(layer)) ||

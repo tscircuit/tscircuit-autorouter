@@ -26,6 +26,7 @@ export function supportsBgaEscapeRouting(
       (obstacle) =>
         !obstacle.isCopperPour &&
         !obstacle.isNonPlatedHole &&
+        !obstacle.isViaKeepout &&
         !obstacle.isFanoutSourceKeepout,
     ) &&
     hasSurfacePadConnections(srj)
