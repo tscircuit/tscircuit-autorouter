@@ -241,7 +241,8 @@ export class MultiHeadPolyLineIntraNodeSolver3 extends MultiHeadPolyLineIntraNod
       this.traceWidth +
       Math.min(
         this.obstacleMargin,
-        this.hyperParameters.MINIMUM_FINAL_ACCEPTANCE_GAP ?? this.obstacleMargin,
+        this.hyperParameters.MINIMUM_FINAL_ACCEPTANCE_GAP ??
+          this.obstacleMargin,
       )
     const endpoints = lines.map(({ start, mPoints, end }) => [
       { point: start, layer: start.z2 },
