@@ -30,13 +30,14 @@ test("only wires on other nets sharing a layer get the extra clearance", () => {
     y: number,
     layer = "top",
     net = name,
+    width = 0.2,
   ): SimplifiedPcbTrace => ({
     type: "pcb_trace",
     pcb_trace_id: name,
     connection_name: net,
     route: [
-      { route_type: "wire", x: -3, y, width: 0.2, layer },
-      { route_type: "wire", x: 3, y, width: 0.2, layer },
+      { route_type: "wire", x: -3, y, width, layer },
+      { route_type: "wire", x: 3, y, width, layer },
     ],
   })
   const hv = wire("hv", 0)
@@ -62,8 +63,9 @@ test("only wires on other nets sharing a layer get the extra clearance", () => {
   const others = [
     wire("sibling", 0.1, "top", "hv"),
     wire("bottom", 0.1, "bottom"),
-    wire("signal", -0.6),
-    wire("unrelated", -1),
+    // A wide trace with a weaker rule still needs the full 0.5 mm edge gap.
+    { ...wire("signal", -1.1, "top", "signal", 1.2), minTraceClearance: 0.2 },
+    wire("unrelated", -2.1),
     via,
   ]
   const traces = [...others, { ...hv, minTraceClearance: 0.5 }]

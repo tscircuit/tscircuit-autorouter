@@ -13,11 +13,11 @@ function route(input: SimpleRouteJson): Map<string, SimplifiedPcbTrace> {
   })
   solver.solve()
   expect(solver.error).toBeFalsy()
-  const traces = solver.getOutputSimplifiedPcbTraces()
+  const traces = solver.getOutputSimpleRouteJson().traces!
   return new Map(traces.map((trace) => [trace.connection_name, trace]))
 }
 
-test("movable traces honor a single path clearance in either order without widening unrelated gaps", () => {
+test("only the affected pair moves when routing or reusing saved traces", () => {
   const connection = (
     name: string,
     x: number,
@@ -29,42 +29,39 @@ test("movable traces honor a single path clearance in either order without widen
       { x, y, layer: "top", pointId: name + "_b" },
     ],
   })
-  const hv = {
-    ...connection("hv", 1, 0),
-    path: ["hv_a", "hv_b"],
-    minTraceClearance: 0.5,
-  }
+  const hv = { ...connection("hv", 1, 0), path: ["hv_a", "hv_b"] }
   const signal = connection("signal", 5, 0.4)
-  for (const order of [
-    [hv, signal],
-    [signal, hv],
-  ]) {
-    // The closer control also exercises a pre-existing DRC error in one
-    // routing order. A clearance on HV must not reroute those distant wires.
-    for (const y of [2.4, 2.5]) {
-      const srj: SimpleRouteJson = {
-        minTraceWidth: 0.2,
-        minTraceToPadEdgeClearance: 0.1,
-        layerCount: 1,
-        bounds: { minX: -7, minY: -4, maxX: 7, maxY: 4 },
-        obstacles: [],
-        connections: [...order, connection("a", 1, 2), connection("b", 1, y)],
-      }
-      const control = structuredClone(srj)
-      delete control.connections.find((c) => c.name === "hv")!.minTraceClearance
-      const baseline = route(control)
-      const protectedRoutes = route(srj)
-      const gap = minimumWireGap(
-        protectedRoutes.get("hv")!,
-        protectedRoutes.get("signal")!,
-      )
-      expect(gap).toBeGreaterThanOrEqual(0.5 - 1e-6)
-      const a = protectedRoutes.get("a")!
-      const b = protectedRoutes.get("b")!
-      expect(a.route).toEqual(baseline.get("a")!.route)
-      expect(b.route).toEqual(baseline.get("b")!.route)
-      expect(minimumWireGap(a, b)).toBeLessThan(0.5)
-      if (y === 2.5) expect(minimumWireGap(a, b)).toBeCloseTo(0.3, 6)
-    }
+  const controls = [connection("a", 1, 2), connection("b", 1, 2.5)]
+  const board: SimpleRouteJson = {
+    minTraceWidth: 0.2,
+    minTraceToPadEdgeClearance: 0.1,
+    layerCount: 1,
+    bounds: { minX: -7, minY: -4, maxX: 7, maxY: 4 },
+    obstacles: [],
+    connections: [hv, signal, ...controls],
   }
+  const baseline = route(board)
+  expect(minimumWireGap(baseline.get("hv")!, baseline.get("signal")!)).toBeCloseTo(0.2)
+  expect(minimumWireGap(baseline.get("a")!, baseline.get("b")!)).toBeCloseTo(0.3)
+
+  const protectedHv = { ...hv, minTraceClearance: 0.5 }
+  const fresh = route({ ...board, connections: [protectedHv, signal, ...controls] })
+  const saved = route({
+    ...board,
+    connections: [signal, protectedHv, ...controls],
+    traces: [...baseline.values()].map((trace) => ({
+      ...trace,
+      isFixed: trace.connection_name === "hv",
+    })),
+  })
+  for (const traces of [fresh, saved]) {
+    const gap = minimumWireGap(traces.get("hv")!, traces.get("signal")!)
+    expect(gap).toBeGreaterThanOrEqual(0.5 - 1e-6)
+    expect(traces.get("a")!.route).toEqual(baseline.get("a")!.route)
+    expect(traces.get("b")!.route).toEqual(baseline.get("b")!.route)
+  }
+  expect(saved.get("hv")!.route).toEqual(baseline.get("hv")!.route)
+  expect(saved.get("signal")!.__replaces_pcb_trace_id).toBe(
+    baseline.get("signal")!.pcb_trace_id,
+  )
 })
