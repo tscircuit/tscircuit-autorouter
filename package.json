@@ -114,7 +114,7 @@
     "vite": "^6.0.11",
     "vite-tsconfig-paths": "^5.1.4",
     "zdwiel-dataset": "git+https://github.com/dwiel/tscircuit-benchmark.git#be36518b5bf51755dae92c230061ab3cf4e3e063",
-    "high-density-repair01": "git+https://github.com/tscircuit/high-density-repair01.git#bf60f51a6afb008485136749f8365d56d2f99475",
+    "high-density-repair01": "git+https://github.com/tscircuit/high-density-repair01.git#4c7e74e7916e95cf8bb4c38ea19c5adda27016e5",
     "high-density-repair02": "https://codeload.github.com/tscircuit/high-density-repair02/tar.gz/cac656f51535aca0d9c7f09e5860b4e82a78f3cf",
     "high-density-repair03": "https://codeload.github.com/tscircuit/high-density-repair03/tar.gz/166b6153464b24735db47a35979d93dccb7ec888",
     "@tscircuit/bga-escape-routing-solver": "github:tscircuit/bga-escape-routing-solver#f543625d0bc4bcb15acd917bfbf6870f942aa626",
