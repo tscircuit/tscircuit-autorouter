@@ -70,28 +70,39 @@ test("only wires on other nets sharing a layer get the extra clearance", () => {
     wire("unrelated", -2.1),
     via,
   ]
-  const traces = [...others, { ...hv, minTraceClearance: 0.5 }]
-  const errors = evaluate(traces, { traceRules: "include" }).errors
-  const local = evaluate(traces, { traceRules: "only" })
-  expect(local.errors).toEqual(errors)
+  const protectedHv = { ...hv, minTraceClearance: 0.5 }
+  const traces = [...others, protectedHv]
+  const errors = evaluate(traces).errors
   expect(errors).toHaveLength(1)
   expect(errors[0]!.type).toBe("pcb_trace_error")
   expect(errors[0]!.pcb_trace_ids).toEqual(["hv", "signal"])
   expect(errors[0]!.minimum_clearance).toBe(0.5)
   expect(errors[0]!.actual_clearance).toBeCloseTo(0.4)
+  expect(evaluate(traces, { scope: "perTrace" }).errors).toEqual(errors)
+  expect(evaluate(traces, { scope: "board" }).errors).toEqual([])
+
+  const withPreload = createPipeline9AutoroutingDrcEvaluator({
+    inputSrj: { ...srj, traces: [protectedHv] },
+    srjWithPointPairs: srj,
+    drcOptions: { traceClearance: 0.15, includeTraceContinuity: false },
+  })
+  expect(withPreload(others).errors).toMatchObject([
+    { pcb_trace_ids: ["hv", "signal"], minimum_clearance: 0.5 },
+  ])
+
   expect(evaluate([hv, ...others]).errors).toEqual([])
   const zero = { ...hv, minTraceClearance: 0 }
-  expect(evaluate([zero, ...others], { traceRules: "include" }).errors).toEqual([])
+  expect(evaluate([zero, ...others]).errors).toEqual([])
   const close = wire("close", -0.3)
-  expect(evaluate([zero, close], { traceRules: "include" }).errors).toHaveLength(1)
+  expect(evaluate([zero, close]).errors).toHaveLength(1)
 
   // Both a pad and a via still violate the ordinary 0.15 mm board rule.
   const near = { ...wire("near", 0.3), minTraceClearance: 0.5 }
   const nearObstacles = [near, via]
-  const board = evaluate(nearObstacles, { traceRules: "include" })
+  const board = evaluate(nearObstacles)
   expect(board.errors.map((e) => e.type).sort()).toEqual([
     "pcb_pad_trace_clearance_error",
     "pcb_via_trace_clearance_error",
   ])
-  expect(evaluate(nearObstacles, { traceRules: "only" }).errors).toEqual([])
+  expect(evaluate(nearObstacles, { scope: "perTrace" }).errors).toEqual([])
 })

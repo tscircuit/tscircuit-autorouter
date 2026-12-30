@@ -289,10 +289,8 @@ export const pipeline9PostProcessingSteps = [
             }
           },
           isValid: (routes: HighDensityRoute[]): boolean =>
-            evaluateCleanupDrc(
-              pipeline.getNewTracesBeforePowerExpansion(routes),
-              { traceRules: pipeline.hasTraceClearance ? "include" : undefined },
-            ).errors.length === 0,
+            evaluateCleanupDrc(pipeline.getNewTracesBeforePowerExpansion(routes))
+              .errors.length === 0,
           refineTraceWidths: (routes: HighDensityRoute[]): HighDensityRoute[] =>
             pipeline.traceWidthSolver!.refineWidths({
               hdRoutes: routes,
@@ -394,7 +392,7 @@ export const pipeline9PostProcessingSteps = [
         },
       })
       const [violation] = evaluate(pipeline.getTracesAfterPowerExpansion(), {
-        traceRules: "only",
+        scope: "perTrace",
       }).errors
       if (violation) {
         pipeline.failed = true

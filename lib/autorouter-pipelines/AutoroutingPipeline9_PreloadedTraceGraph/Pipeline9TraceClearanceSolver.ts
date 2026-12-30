@@ -68,7 +68,7 @@ export class Pipeline9TraceClearanceSolver extends BaseSolver {
     }
     if (!this.activeSubSolver) {
       const { errors } = context.evaluateDrc(context.getTraces(this.routes), {
-        traceRules: "only",
+        scope: "perTrace",
       })
       this.stats.initialViolationCount = errors.length
       if (!errors.length) {
@@ -167,7 +167,7 @@ export class Pipeline9TraceClearanceSolver extends BaseSolver {
         traces.push(...this.getReplacements(context, routes))
         // All board errors count against a candidate, but only wire-rule
         // violations supply targets to this phase.
-        const { errors } = context.evaluateDrc(traces, { traceRules: "include" })
+        const { errors } = context.evaluateDrc(traces)
         return errors.map((error) => {
           if (typeof error.min_trace_clearance !== "number") return
           const center = getRepairCenter(error, context.srj)

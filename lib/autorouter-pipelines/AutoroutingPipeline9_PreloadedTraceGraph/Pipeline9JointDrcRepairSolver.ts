@@ -939,7 +939,9 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       srjWithPointPairs: params.srjWithPointPairs,
       drcOptions: { traceClearance, viaClearance: viaHoleClearance },
     })
-    const baselineDrc = evaluateInitialDrc([])
+    // Match the indexed solver's board-wide spacing. The local clearance
+    // phase handles larger gaps requested by individual wires.
+    const baselineDrc = evaluateInitialDrc([], { scope: "board" })
     const baselineEvaluatedTraceIds = new Set(
       (params.originalSrj.traces ?? []).map((trace) => trace.pcb_trace_id),
     )
@@ -957,6 +959,7 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
     })
     const currentDrcResult = evaluateInitialDrc(
       preparedCurrentOutput.routedTraces,
+      { scope: "board" },
     )
     const currentEvaluatedTraceIds = new Set(
       combinePreloadedAndRoutedTraces(
@@ -1514,7 +1517,7 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       const candidateDrcInput = prepareCandidateDrcInput(evaluatedRoutes)
       const evaluatedDrc = evaluateCandidateDrc(
         candidateDrcInput.routedTraces,
-        { includeTraceContinuity },
+        { includeTraceContinuity, scope: "board" },
       )
       const evaluatedTraceIds = new Set(
         candidateDrcInput.evaluatedTraces.map((trace) => trace.pcb_trace_id),
