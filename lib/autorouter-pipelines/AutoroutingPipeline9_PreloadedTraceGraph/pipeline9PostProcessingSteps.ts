@@ -12,7 +12,7 @@ import {
   GlobalDrcForceImproveSolver,
   type GlobalDrcForceImproveSolverParams,
 } from "high-density-repair03/lib"
-import type { SimplifiedPcbTrace, SimplifiedPcbTraces } from "lib/types"
+import type { SimplifiedPcbTraces } from "lib/types"
 import type { HighDensityRoute } from "lib/types/high-density-types"
 import { NetToPointPairsSolver } from "../../solvers/NetToPointPairsSolver/NetToPointPairsSolver"
 import { LengthMatchingPostProcessingSolver } from "../../solvers/length-matching-post-processing-solver"
@@ -20,9 +20,7 @@ import { assignUniquePcbTraceIdsToNewTraces } from "./assignUniquePcbTraceIdsToN
 import { getTerminalLayerIndicesByPcbPortId } from "./getTerminalLayerIndicesByPcbPortId"
 import { canonicalizePipeline9HdRoutes } from "./canonicalizePipeline9HdRoutes"
 import { convertPreloadedTraceToHdRoutes } from "./convertPreloadedTraceToHdRoutes"
-import { getTraceIdsFromDrcErrors, Pipeline9JointDrcRepairSolver } from "./Pipeline9JointDrcRepairSolver"
-import { convertSimplifiedPcbTraceToHighDensityRoute } from "../AutoroutingPipeline11_Simplification/convertSimplifiedPcbTraceToHighDensityRoute"
-import { convertHdRouteToSimplifiedRoute } from "lib/utils/convertHdRouteToSimplifiedRoute"
+import { Pipeline9JointDrcRepairSolver } from "./Pipeline9JointDrcRepairSolver"
 import { PowerTraceExpansionSolver } from "../AutoroutingPipeline7_MultiGraph/PowerTraceExpansionSolver"
 import { convertHdRoutesToSimplifiedPcbTraces } from "lib/utils/convertHdRoutesToSimplifiedPcbTraces"
 import { getPowerTraceExpansionConnectionNames } from "../AutoroutingPipeline7_MultiGraph/getPowerTraceExpansionConnectionNames"
@@ -64,11 +62,9 @@ function getPipeline9ExactRerouteParams(
   pipeline: AutoroutingPipelineSolver9_PreloadedTraceGraph,
   hdRoutes: HighDensityRoute[],
 ): Pipeline9ExactRerouteSolverParams {
+  const routes = canonicalizePipeline9HdRoutes(hdRoutes)
   if (!pipeline.hasImmutableCopper && !pipeline.hasTraceClearance) {
-    return {
-      isEnabled: false,
-      hdRoutes: canonicalizePipeline9HdRoutes(hdRoutes),
-    }
+    return { isEnabled: false, hdRoutes: routes }
   }
   const preloadedTraces = pipeline.getUpdatedPreloadedTraces()
   const traceClearance =
@@ -88,100 +84,39 @@ function getPipeline9ExactRerouteParams(
     pipeline.hasImmutableCopper &&
     !pipeline.highDensityRouteSolver?.completedBoardRoutes
   const local = pipeline.hasTraceClearance
-    ? evaluateDrc(getCleanupTraces(hdRoutes, pipeline), {
-        traceRules: "only",
-      })
+    ? evaluateDrc(getCleanupTraces(hdRoutes, pipeline), { traceRules: "only" })
     : undefined
   if (!repairImmovableCopper && !local?.errors.length) {
-    return {
-      isEnabled: false,
-      hdRoutes: canonicalizePipeline9HdRoutes(hdRoutes),
-    }
+    return { isEnabled: false, hdRoutes: routes }
   }
-  const clearanceByConnection = pipeline.hasTraceClearance
-    ? new Map<string, number>()
-    : undefined
-  if (clearanceByConnection) {
-    const pairs =
-      pipeline.preloadedTraceGraphSolver?.completedBoardPlan?.branchPairs ??
-      pipeline.srjWithPointPairs!.connections
-    for (const { name, minTraceClearance } of pairs) {
-      if (minTraceClearance !== undefined) {
-        clearanceByConnection.set(name, minTraceClearance)
-      }
-    }
-  }
-  const conflicts =
-    local?.errors.length && preloadedTraces.length
-      ? getTraceIdsFromDrcErrors(local)
-      : undefined
-  const movable: { trace: SimplifiedPcbTrace; route: HighDensityRoute }[] = []
-  const fixedHdRoutes = preloadedTraces.flatMap((trace, index) => {
-    // A preloaded wire needs both of its endpoints as anchors. Splitting it
-    // at every corner would prevent the detour. Leave existing vias alone.
-    if (
-      !trace.isFixed &&
-      conflicts?.has(trace.pcb_trace_id) &&
-      trace.connectsTo?.length === 2 &&
-      trace.route.every((p) => p.route_type === "wire")
-    ) {
-      const route = convertSimplifiedPcbTraceToHighDensityRoute(trace, {
-        layerCount: pipeline.srj.layerCount,
-        defaultTraceThickness: pipeline.minTraceWidth,
-        defaultViaDiameter: pipeline.viaDiameter,
-        rootConnectionName: trace.connection_name,
-      })
-      movable.push({ trace, route })
-      if (trace.minTraceClearance !== undefined) {
-        clearanceByConnection?.set(route.connectionName, trace.minTraceClearance)
-      }
-      return []
-    }
-    const routes = convertPreloadedTraceToHdRoutes(
-      trace,
-      index,
-      pipeline.srj.layerCount,
-      pipeline.viaDiameter,
-      pipeline.connMap,
-    )
-    if (trace.minTraceClearance !== undefined) {
-      for (const route of routes) {
-        clearanceByConnection?.set(route.connectionName, trace.minTraceClearance)
-      }
-    }
-    return routes
-  })
-  const movablePreloads = movable.length
+  const rerouteInput = local
     ? {
-        routes: movable.map(({ route }) => route),
-        getReplacements: (routes: HighDensityRoute[]): SimplifiedPcbTraces =>
-          routes.flatMap((route, i) => {
-            const original = movable[i]!
-            if (route === original.route) return []
-            return [
-              {
-                ...original.trace,
-                __replaces_pcb_trace_id: original.trace.pcb_trace_id,
-                route: convertHdRouteToSimplifiedRoute(
-                  route,
-                  pipeline.srj.layerCount,
-                  {
-                    defaultViaHoleDiameter: pipeline.viaHoleDiameter,
-                    obstacles: pipeline.srj.obstacles,
-                    connMap: pipeline.connMap,
-                  },
-                ),
-              },
-            ]
-          }),
+        traceRules: {
+          connections:
+            pipeline.preloadedTraceGraphSolver?.completedBoardPlan?.branchPairs ??
+            pipeline.srjWithPointPairs!.connections,
+          violations: local.errors,
+          preloadedTraces,
+          minTraceWidth: pipeline.minTraceWidth,
+          defaultViaDiameter: pipeline.viaDiameter,
+          defaultViaHoleDiameter: pipeline.viaHoleDiameter,
+        },
       }
-    : undefined
+    : {
+        fixedHdRoutes: preloadedTraces.flatMap((trace, index) =>
+          convertPreloadedTraceToHdRoutes(
+            trace,
+            index,
+            pipeline.srj.layerCount,
+            pipeline.viaDiameter,
+            pipeline.connMap,
+          ),
+        ),
+      }
   return {
     isEnabled: true,
-    movablePreloads,
-    hdRoutes: canonicalizePipeline9HdRoutes(hdRoutes),
-    fixedHdRoutes,
-    clearanceByConnection,
+    hdRoutes: routes,
+    ...rerouteInput,
     repairImmovableCopper,
     obstacles: pipeline.srj.obstacles,
     connMap: pipeline.connMap,
@@ -193,27 +128,18 @@ function getPipeline9ExactRerouteParams(
     viaToPadClearance:
       getViaToPadClearance(pipeline.originalSrj) ?? traceClearance,
     sameNetViaSpacing: pipeline.viaHoleDiameter + viaHoleClearance,
-    getDrcErrorCenters: (routes) => {
-      const traces = getCleanupTraces(
-        movablePreloads ? routes.slice(0, hdRoutes.length) : routes,
-        pipeline,
-      )
-      if (movablePreloads) {
-        traces.push(
-          ...movablePreloads.getReplacements(routes.slice(hdRoutes.length)),
-        )
-      }
+    getDrcErrorCenters: (candidateRoutes, replacements) => {
+      const traces = getCleanupTraces(candidateRoutes, pipeline)
+      traces.push(...replacements)
       return evaluateDrc(traces, {
         traceRules: pipeline.hasTraceClearance ? "include" : undefined,
-      }).errorsWithCenters.map(
-        (error) => {
-          const center = getRepairCenter(error, pipeline.srj)
-          if (!center || typeof error.min_trace_clearance !== "number") {
-            return center
-          }
-          return { ...center, minTraceClearance: error.min_trace_clearance }
-        },
-      )
+      }).errorsWithCenters.map((error) => {
+        const center = getRepairCenter(error, pipeline.srj)
+        if (!center || typeof error.min_trace_clearance !== "number") {
+          return center
+        }
+        return { ...center, minTraceClearance: error.min_trace_clearance }
+      })
     },
   }
 }
@@ -281,6 +207,7 @@ export const pipeline9PostProcessingSteps = [
   }),
   definePipeline9Step({
     solverName: "exactRerouteSolver",
+    runOnCompletedBoard: (pipeline) => pipeline.hasTraceClearance,
     solverClass: Pipeline9ExactRerouteSolver,
     getConstructorParams: (pipeline) => [
       getPipeline9ExactRerouteParams(
@@ -427,6 +354,7 @@ export const pipeline9PostProcessingSteps = [
   }),
   definePipeline9Step({
     solverName: "powerTraceExpansionSolver",
+    runOnCompletedBoard: () => true,
     solverClass: PowerTraceExpansionSolver,
     getConstructorParams: (pipeline) => {
       const configuredOptions = pipeline.opts.powerTraceExpansion ?? {}
@@ -448,6 +376,26 @@ export const pipeline9PostProcessingSteps = [
           onlyConnectionNames,
         },
       ]
+    },
+    onSolved: (pipeline) => {
+      // Length matching and power expansion can change the final wire gap.
+      if (!pipeline.hasTraceClearance) return
+      const evaluate = createPipeline9AutoroutingDrcEvaluator({
+        inputSrj: { ...pipeline.originalSrj, traces: [] },
+        srjWithPointPairs: pipeline.srjWithPointPairs!,
+        drcOptions: {
+          traceClearance:
+            pipeline.originalSrj.minTraceToPadEdgeClearance ??
+            pipeline.originalSrj.defaultObstacleMargin,
+        },
+      })
+      const [violation] = evaluate(pipeline.getTracesAfterPowerExpansion(), {
+        traceRules: "only",
+      }).errors
+      if (violation) {
+        pipeline.failed = true
+        pipeline.error = `Could not satisfy minimum trace clearance of ${violation.minimum_clearance}mm. ${violation.message}`
+      }
     },
   }),
 ]

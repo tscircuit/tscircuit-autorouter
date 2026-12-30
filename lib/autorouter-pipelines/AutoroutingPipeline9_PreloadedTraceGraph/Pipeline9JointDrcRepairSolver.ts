@@ -381,7 +381,7 @@ const getPreloadedTraceSectionGroups = ({
   return [...sectionGroups.values()]
 }
 
-export const getTraceIdsFromDrcErrors = ({
+const getTraceIdsFromDrcErrors = ({
   errors,
   circuitJson,
 }: {

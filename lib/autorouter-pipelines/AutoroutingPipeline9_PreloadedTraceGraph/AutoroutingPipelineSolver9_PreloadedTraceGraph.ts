@@ -1,5 +1,4 @@
 import { addViaInPadVias } from "./addViaInPadVias"
-import { createPipeline9AutoroutingDrcEvaluator } from "./createPipeline9AutoroutingDrcEvaluator"
 import { withPreloadedTraceClearances } from "./withPreloadedTraceClearances"
 import { hasImmutableCopper } from "./hasImmutableCopper"
 import { ViaInPadTerminalSolver } from "./ViaInPadTerminalSolver"
@@ -457,27 +456,6 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   _step() {
     const pipelineStepDef = this.pipelineDef[this.currentPipelineStepIndex]
     if (!pipelineStepDef) {
-      if (this.hasTraceClearance) {
-        // Width expansion and length matching can change the wire gap
-        // after the last repair. Check the actual output once.
-        const evaluate = createPipeline9AutoroutingDrcEvaluator({
-          inputSrj: { ...this.originalSrj, traces: [] },
-          srjWithPointPairs: this.srjWithPointPairs!,
-          drcOptions: {
-            traceClearance:
-              this.originalSrj.minTraceToPadEdgeClearance ??
-              this.originalSrj.defaultObstacleMargin,
-          },
-        })
-        const [violation] = evaluate(this.getFinalTraces(), {
-          traceRules: "only",
-        }).errors
-        if (violation) {
-          this.failed = true
-          this.error = `Could not satisfy minimum trace clearance of ${violation.minimum_clearance}mm. ${violation.message}`
-          return
-        }
-      }
       this.solved = true
       return
     }
@@ -497,24 +475,14 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
         ) {
           return
         }
-        if (
-          this.highDensityRouteSolver?.completedBoardRoutes &&
-          (pipelineStepDef.solverName === "highDensityRouteSolver" ||
-            pipelineStepDef.solverName === "exactRerouteSolver")
-        ) {
-          // Complete plans already satisfy the board rules. Keep the shortcut
-          // and repair only local clearance violations before expansion.
-          const next =
-            this.hasTraceClearance &&
-            pipelineStepDef.solverName === "highDensityRouteSolver"
-              ? "exactRerouteSolver"
-              : "powerTraceExpansionSolver"
-          this.currentPipelineStepIndex = this.pipelineDef.findIndex(
-            (step) => step.solverName === next,
-          )
-          return
-        }
         this.currentPipelineStepIndex++
+        if (this.highDensityRouteSolver?.completedBoardRoutes) {
+          while (this.currentPipelineStepIndex < this.pipelineDef.length) {
+            const next = this.pipelineDef[this.currentPipelineStepIndex]!
+            if (next.runOnCompletedBoard?.(this)) break
+            this.currentPipelineStepIndex++
+          }
+        }
       } else if (this.activeSubSolver.failed) {
         if (pipelineStepDef.solverName === "highDensityRouteSolver") {
           // Planning feedback with a hard bound, recorded in stats; not a
@@ -668,24 +636,19 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   }
 
   getUpdatedPreloadedTraces(): SimplifiedPcbTraces {
-    const traces =
+    return (
+      this.exactRerouteSolver?.updatedPreloadedTraces ??
       this.pipeline9JointDrcRepairSolver?.getUpdatedPreloadedTraces() ??
       getPreloadedTraceUpdatesAfterHighDensity(this).updatedPreloadedTraces
-    const changes = this.exactRerouteSolver?.getPreloadedReplacements()
-    if (!changes?.length) return traces
-    const byId = new Map(changes.map((t) => [t.pcb_trace_id, t]))
-    return traces.map((t) => byId.get(t.pcb_trace_id) ?? t)
+    )
   }
 
   getMutatedPreloadedTraces(): SimplifiedPcbTraces {
-    const traces =
+    return (
+      this.exactRerouteSolver?.mutatedPreloadedTraces ??
       this.pipeline9JointDrcRepairSolver?.getMutatedPreloadedTraces() ??
       getPreloadedTraceUpdatesAfterHighDensity(this).mutatedPreloadedTraces
-    const changes = this.exactRerouteSolver?.getPreloadedReplacements()
-    if (!changes?.length) return traces
-    const byId = new Map(traces.map((t) => [t.pcb_trace_id, t]))
-    for (const trace of changes) byId.set(trace.pcb_trace_id, trace)
-    return [...byId.values()]
+    )
   }
 
   getNewTracesBeforePowerExpansion(): SimplifiedPcbTraces {
@@ -747,10 +710,10 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     if (!this.solved) {
       throw new Error("Cannot get output before solving is complete")
     }
-    return { ...this.originalSrj, traces: this.getFinalTraces() }
+    return { ...this.originalSrj, traces: this.getTracesAfterPowerExpansion() }
   }
 
-  private getFinalTraces(): SimplifiedPcbTraces {
+  getTracesAfterPowerExpansion(): SimplifiedPcbTraces {
     if (!this.powerTraceExpansionSolver) {
       throw new Error(
         "Pipeline9 invariant violated: solved pipeline is missing the unconditional power-trace expansion solver",

@@ -74,6 +74,7 @@ test("only wires on other nets sharing a layer get the extra clearance", () => {
   expect(local.errors).toEqual(errors)
   expect(errors).toHaveLength(1)
   expect(errors[0]!.type).toBe("pcb_trace_error")
+  expect(errors[0]!.pcb_trace_ids).toEqual(["hv", "signal"])
   expect(errors[0]!.minimum_clearance).toBe(0.5)
   expect(errors[0]!.actual_clearance).toBeCloseTo(0.4)
   expect(evaluate([hv, ...others]).errors).toEqual([])

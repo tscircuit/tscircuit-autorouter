@@ -826,6 +826,7 @@ export const createTraceObstacleClearanceEvaluator = (
               : `PCB trace ${traceName} is too close to ${otherName} (gap: ${clearance.gap.toFixed(3)}mm)`,
           pcb_trace_id: trace.pcb_trace_id,
           ...(requested > 0 && {
+            pcb_trace_ids: [trace.pcb_trace_id, otherId],
             min_trace_clearance: requested,
             minimum_clearance: minimum,
             actual_clearance: clearance.gap,

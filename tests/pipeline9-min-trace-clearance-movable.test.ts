@@ -13,6 +13,12 @@ function route(input: SimpleRouteJson): Map<string, SimplifiedPcbTrace> {
   })
   solver.solve()
   expect(solver.error).toBeFalsy()
+  const repair = solver.exactRerouteSolver!
+  if (input.connections.some((connection) => connection.minTraceClearance)) {
+    expect(repair.stats.acceptedAttemptCount).toBeGreaterThan(0)
+  } else {
+    expect(repair.params.isEnabled).toBe(false)
+  }
   const traces = solver.getOutputSimpleRouteJson().traces!
   return new Map(traces.map((trace) => [trace.connection_name, trace]))
 }
