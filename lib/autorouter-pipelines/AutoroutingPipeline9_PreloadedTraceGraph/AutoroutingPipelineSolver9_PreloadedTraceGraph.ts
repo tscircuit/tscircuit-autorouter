@@ -73,6 +73,7 @@ import type { LengthMatchingPostProcessingSolver } from "../../solvers/length-ma
 import { assignUniquePcbTraceIdsToNewTraces } from "./assignUniquePcbTraceIdsToNewTraces"
 import { canonicalizePipeline9HdRoutes } from "./canonicalizePipeline9HdRoutes"
 import { Pipeline9HighDensitySolver } from "./Pipeline9HighDensitySolver"
+import type { Pipeline9TraceClearanceSolver } from "./Pipeline9TraceClearanceSolver"
 import type { Pipeline9ExactRerouteSolver } from "./Pipeline9ExactRerouteSolver"
 import type { Pipeline9JointDrcRepairSolver } from "./Pipeline9JointDrcRepairSolver"
 import type { PreloadedTraceGraphSolver } from "./PreloadedTraceGraphSolver"
@@ -138,6 +139,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   globalDrcForceImproveSolver?: GlobalDrcForceImproveSolver
   pipeline9JointDrcRepairSolver?: Pipeline9JointDrcRepairSolver
   exactRerouteSolver?: Pipeline9ExactRerouteSolver
+  traceClearanceSolver?: Pipeline9TraceClearanceSolver
   singleLayerNodeMerger?: SingleLayerNodeMergerSolver
   strawSolver?: StrawSolver
   deadEndSolver?: DeadEndSolver
@@ -611,7 +613,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     const completedBoardRoutes =
       this.highDensityRouteSolver?.completedBoardRoutes
     if (completedBoardRoutes) {
-      return this.exactRerouteSolver?.getOutput() ?? completedBoardRoutes
+      return this.traceClearanceSolver?.getOutput() ?? completedBoardRoutes
     }
     const hasLengthMatchPairs =
       (this.originalSrj.differentialPairs?.length ?? 0) > 0 ||
@@ -626,6 +628,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
       (this.effortCleanupSolver?.solved
         ? this.effortCleanupSolver.getOutput()
         : undefined) ??
+      this.traceClearanceSolver?.getOutput() ??
       this.exactRerouteSolver?.getOutput() ??
       this.pipeline9JointDrcRepairSolver?.getOutput() ??
       this.globalDrcForceImproveSolver?.getOutput() ??
@@ -637,7 +640,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
 
   getUpdatedPreloadedTraces(): SimplifiedPcbTraces {
     return (
-      this.exactRerouteSolver?.updatedPreloadedTraces ??
+      this.traceClearanceSolver?.updatedPreloadedTraces ??
       this.pipeline9JointDrcRepairSolver?.getUpdatedPreloadedTraces() ??
       getPreloadedTraceUpdatesAfterHighDensity(this).updatedPreloadedTraces
     )
@@ -645,13 +648,16 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
 
   getMutatedPreloadedTraces(): SimplifiedPcbTraces {
     return (
-      this.exactRerouteSolver?.mutatedPreloadedTraces ??
+      this.traceClearanceSolver?.mutatedPreloadedTraces ??
       this.pipeline9JointDrcRepairSolver?.getMutatedPreloadedTraces() ??
       getPreloadedTraceUpdatesAfterHighDensity(this).mutatedPreloadedTraces
     )
   }
 
-  getNewTracesBeforePowerExpansion(): SimplifiedPcbTraces {
+  /** Use the same trace IDs and branch pairs for repair candidates and output. */
+  getNewTracesBeforePowerExpansion(
+    routes?: HighDensityRoute[],
+  ): SimplifiedPcbTraces {
     if (!this.highDensityRouteSolver) {
       throw new Error("Cannot get new traces before high-density routing")
     }
@@ -662,7 +668,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
         this.netToPointPairsSolver?.newConnections ??
         [],
       originalConnections: this.originalSrj.connections,
-      hdRoutes: canonicalizePipeline9HdRoutes(this._getOutputHdRoutes()),
+      hdRoutes: canonicalizePipeline9HdRoutes(routes ?? this._getOutputHdRoutes()),
       layerCount: this.srj.layerCount,
       obstacles: this.srj.obstacles,
       defaultViaHoleDiameter: this.viaHoleDiameter,

@@ -4,15 +4,7 @@ import {
 } from "@tscircuit/math-utils"
 import type { ConnectivityMap } from "circuit-json-to-connectivity-map"
 import { BaseSolver } from "lib/solvers/BaseSolver"
-import type {
-  Obstacle,
-  SimpleRouteConnection,
-  SimplifiedPcbTrace,
-  SimplifiedPcbTraces,
-} from "lib/types"
-import { convertHdRouteToSimplifiedRoute } from "lib/utils/convertHdRouteToSimplifiedRoute"
-import { convertSimplifiedPcbTraceToHighDensityRoute } from "lib/utils/convertSimplifiedPcbTraceToHighDensityRoute"
-import { convertPreloadedTraceToHdRoutes } from "./convertPreloadedTraceToHdRoutes"
+import type { Obstacle } from "lib/types"
 import type { HighDensityRoute } from "lib/types/high-density-types"
 import { mapLayerNameToZ } from "lib/utils/mapLayerNameToZ"
 import {
@@ -31,22 +23,11 @@ import {
 } from "./routePipeline9ExactPath"
 
 type Point = { x: number; y: number }
-type ErrorCenter = Point & { minTraceClearance?: number }
+type ErrorCenter = Point & { searchMargin?: number }
 type RoutePoint = HighDensityRoute["route"][number]
 
-type TraceClearanceRules = {
-  connections: SimpleRouteConnection[]
-  violations: Record<string, unknown>[]
-  preloadedTraces: SimplifiedPcbTraces
-  minTraceWidth: number
-  defaultViaDiameter: number
-  defaultViaHoleDiameter: number
-}
-
-/** Everything an enabled stage needs to reroute exactly. */
-type Pipeline9ExactRerouteProblem = {
-  /** The routes the solver may change. */
-  hdRoutes: HighDensityRoute[]
+/** Board geometry and manufacturing limits shared by local repair stages. */
+export type Pipeline9RerouteBoard = {
   obstacles: Obstacle[]
   connMap: ConnectivityMap
   layerCount: number
@@ -55,19 +36,19 @@ type Pipeline9ExactRerouteProblem = {
   bounds: Pipeline9Bounds
   boardEdgeClearance: number
   traceClearance: number
-  repairImmovableCopper?: boolean
   viaToPadClearance: number
   /** Smallest centre distance (mm) of two separate vias of one net. */
   sameNetViaSpacing: number
-  /** One entry per design-rule error; undefined where it has no location. */
-  getDrcErrorCenters: (
-    hdRoutes: HighDensityRoute[],
-    replacements: SimplifiedPcbTraces,
-  ) => (ErrorCenter | undefined)[]
-} & (
-  | { fixedHdRoutes: HighDensityRoute[] }
-  | { traceRules: TraceClearanceRules }
-)
+}
+
+type Pipeline9ExactRerouteProblem = Pipeline9RerouteBoard & {
+  hdRoutes: HighDensityRoute[]
+  fixedHdRoutes: HighDensityRoute[]
+  /** Extra spacing only affects wire-to-wire keepouts. */
+  wireClearances?: ReadonlyMap<string, number>
+  /** One entry per error. Only entries with a center are repair targets. */
+  getDrcErrorCenters: (hdRoutes: HighDensityRoute[]) => (ErrorCenter | undefined)[]
+}
 
 export type Pipeline9ExactRerouteSolverParams =
   /** A disabled stage returns its routes unchanged. */
@@ -179,26 +160,15 @@ function interpolateRoutePoint({
 export class Pipeline9ExactRerouteSolver extends BaseSolver {
   routes: HighDensityRoute[]
   errorCenters: (ErrorCenter | undefined)[]
-  updatedPreloadedTraces?: SimplifiedPcbTraces
-  mutatedPreloadedTraces?: SimplifiedPcbTraces
-  private fixedHdRoutes: HighDensityRoute[] = []
-  private readonly movablePreloads: {
-    trace: SimplifiedPcbTrace
-    route: HighDensityRoute
-  }[] = []
-  private readonly clearanceByConnection = new Map<string, number>()
   private attempts: RerouteAttempt[] = []
   private readonly triedErrorKeys = new Set<string>()
 
   constructor(readonly params: Pipeline9ExactRerouteSolverParams) {
     super()
     this.routes = params.hdRoutes
-    this.errorCenters = []
-    if (params.isEnabled) {
-      if ("traceRules" in params) this.preparePreloadedRoutes(params.traceRules)
-      else this.fixedHdRoutes = params.fixedHdRoutes
-      this.errorCenters = params.getDrcErrorCenters(params.hdRoutes, [])
-    }
+    this.errorCenters = params.isEnabled
+      ? params.getDrcErrorCenters(this.routes)
+      : []
     this.MAX_ITERATIONS = 1e6
     this.stats = {
       initialErrorCount: this.errorCenters.length,
@@ -220,95 +190,8 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
     return this.params
   }
 
-  /** Only the wires involved in a clearance violation may leave the fixed set. */
-  private preparePreloadedRoutes(rules: TraceClearanceRules): void {
-    const { preloadedTraces, defaultViaDiameter } = rules
-    const affectedTraceIds = new Set<string>()
-    for (const { pcb_trace_ids } of rules.violations) {
-      if (!Array.isArray(pcb_trace_ids) || pcb_trace_ids.length !== 2) {
-        throw new Error("Trace clearance violation is missing the affected pair")
-      }
-      for (const id of pcb_trace_ids) affectedTraceIds.add(id)
-    }
-    const { layerCount, connMap } = this.problem
-    for (const { name, minTraceClearance } of rules.connections) {
-      if (minTraceClearance) {
-        this.clearanceByConnection.set(name, minTraceClearance)
-      }
-    }
-    for (const [index, trace] of preloadedTraces.entries()) {
-      if (
-        affectedTraceIds.has(trace.pcb_trace_id) &&
-        !trace.isFixed &&
-        trace.connectsTo?.length === 2 &&
-        trace.route.every((point) => point.route_type === "wire")
-      ) {
-        // Keep the whole wire so that its two terminals anchor the detour.
-        const route = convertSimplifiedPcbTraceToHighDensityRoute(trace, {
-          layerCount,
-          defaultViaDiameter,
-          defaultTraceThickness: rules.minTraceWidth,
-          rootConnectionName: trace.connection_name,
-        })
-        this.movablePreloads.push({ trace, route })
-        if (trace.minTraceClearance) {
-          this.clearanceByConnection.set(
-            route.connectionName,
-            trace.minTraceClearance,
-          )
-        }
-        continue
-      }
-      const fixed = convertPreloadedTraceToHdRoutes(
-        trace,
-        index,
-        layerCount,
-        defaultViaDiameter,
-        connMap,
-      )
-      this.fixedHdRoutes.push(...fixed)
-      if (trace.minTraceClearance) {
-        for (const route of fixed) {
-          this.clearanceByConnection.set(
-            route.connectionName,
-            trace.minTraceClearance,
-          )
-        }
-      }
-    }
-    if (this.movablePreloads.length) {
-      this.routes = [
-        ...this.routes,
-        ...this.movablePreloads.map(({ route }) => route),
-      ]
-    }
-  }
-
   getOutput(): HighDensityRoute[] {
-    return this.movablePreloads.length
-      ? this.routes.slice(0, this.params.hdRoutes.length)
-      : this.routes
-  }
-
-  private getReplacements(routes: HighDensityRoute[]): SimplifiedPcbTraces {
-    const params = this.problem
-    if (!("traceRules" in params)) return []
-    const { defaultViaHoleDiameter } = params.traceRules
-    return this.movablePreloads.flatMap(({ trace, route }, index) => {
-      const candidate = routes[params.hdRoutes.length + index]!
-      if (candidate === route) return []
-      return [
-        {
-          ...trace,
-          __replaces_pcb_trace_id: trace.pcb_trace_id,
-          route: convertHdRouteToSimplifiedRoute(candidate, params.layerCount, {
-            defaultViaHoleDiameter,
-            obstacles: params.obstacles,
-            connMap: params.connMap,
-          }),
-        },
-      ]
-    })
+    return this.routes
   }
 
   override _step(): void {
@@ -317,20 +200,6 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
       if (this.queueAttemptsForNextError()) return
       // Every remaining error has been tried: keep the best routes found.
       this.stats.remainingErrorCount = this.errorCenters.length
-      if ("traceRules" in this.params && this.movablePreloads.length) {
-        const replacements = new Map(
-          this.getReplacements(this.routes).map((trace) => [
-            trace.pcb_trace_id,
-            trace,
-          ]),
-        )
-        this.updatedPreloadedTraces = this.params.traceRules.preloadedTraces.map(
-          (trace) => replacements.get(trace.pcb_trace_id) ?? trace,
-        )
-        this.mutatedPreloadedTraces = this.updatedPreloadedTraces.filter(
-          (trace) => trace.__replaces_pcb_trace_id !== undefined,
-        )
-      }
       this.solved = true
       return
     }
@@ -338,12 +207,8 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
     const candidateRoutes = this.getRoutesWithReroute(attempt)
     if (!candidateRoutes) return
     this.stats.routedAttemptCount++
-    const candidateErrorCenters = this.problem.getDrcErrorCenters(
-      this.movablePreloads.length
-        ? candidateRoutes.slice(0, this.params.hdRoutes.length)
-        : candidateRoutes,
-      this.getReplacements(candidateRoutes),
-    )
+    const candidateErrorCenters =
+      this.problem.getDrcErrorCenters(candidateRoutes)
     if (candidateErrorCenters.length >= this.errorCenters.length) return
     this.stats.acceptedAttemptCount++
     this.routes = candidateRoutes
@@ -354,25 +219,21 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
   }
 
   private queueAttemptsForNextError(): boolean {
-    if (!this.params.isEnabled) return false
-    // Ordinary errors keep their original eligibility. A local rule only
-    // opens an extra search window at the violation that carries it.
-    const repairImmovable = this.params.repairImmovableCopper !== false
-    const junctionViaPoints = repairImmovable
-      ? getPipeline9JunctionViaPoints(this.routes)
-      : []
+    if (!this.errorCenters.length) return false
+    // A supplied search margin targets a specific region. Ordinary board
+    // errors still need to be near fixed copper or a junction via.
+    const junctionViaPoints = getPipeline9JunctionViaPoints(this.routes)
     const errorCenter = this.errorCenters.find(
       (center): center is ErrorCenter =>
         center !== undefined &&
         !this.triedErrorKeys.has(
           `${center.x.toFixed(3)},${center.y.toFixed(3)}`,
         ) &&
-        (center.minTraceClearance !== undefined ||
-          (repairImmovable &&
-            this.isNearImmovableCopper(center, junctionViaPoints))),
+        (center.searchMargin !== undefined ||
+          this.isNearImmovableCopper(center, junctionViaPoints)),
     )
     if (!errorCenter) return false
-    const extraReach = errorCenter.minTraceClearance ?? 0
+    const extraReach = errorCenter.searchMargin ?? 0
     this.triedErrorKeys.add(
       `${errorCenter.x.toFixed(3)},${errorCenter.y.toFixed(3)}`,
     )
@@ -399,7 +260,7 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
     }
     // Moving one route alone can be impossible while another net holds the
     // only free place: then move both.
-    for (const windowSize of windowSizes) {
+    for (const windowSize of WINDOW_SIZES_MM) {
       for (const routeIndex of routeIndexes) {
         const blockerIndexes = nearbyRoutes
           .map((nearbyRoute) => nearbyRoute.routeIndex)
@@ -440,7 +301,7 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
       (via) => Math.hypot(via.x - point.x, via.y - point.y) <= BLOCKER_REACH_MM,
     )
     if (isNearJunctionVia) return true
-    return this.fixedHdRoutes.some(
+    return this.problem.fixedHdRoutes.some(
       (route) => this.getDistanceToRoute(point, route) <= BLOCKER_REACH_MM,
     )
   }
@@ -564,9 +425,8 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
   > {
     const route = routes[routeIndex]!
     const { connMap, layerCount, allowBlindAndBuriedVias } = this.problem
-    const { traceClearance } = this.problem
-    const { clearanceByConnection } = this
-    const ownClearance = clearanceByConnection.get(route.connectionName) ?? 0
+    const { traceClearance, wireClearances } = this.problem
+    const ownClearance = wireClearances?.get(route.connectionName) ?? 0
     const nearWindow = getPipeline9GrownBounds({
       bounds: window,
       margin: OBSTACLE_REACH_MM,
@@ -583,7 +443,7 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
           { ...otherRoute, route: otherRoute.route.slice(lastIndex) },
         ]
       }),
-      ...this.fixedHdRoutes,
+      ...this.problem.fixedHdRoutes,
     ]
     for (const otherRoute of otherRoutes) {
       const isSameNet = arePipeline9RoutesOnSameNet(
@@ -605,7 +465,7 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
       const pairClearance = Math.max(
         traceClearance,
         ownClearance,
-        clearanceByConnection.get(otherRoute.connectionName) ?? 0,
+        wireClearances?.get(otherRoute.connectionName) ?? 0,
       )
       const extraClearance = pairClearance - traceClearance
       const wireWindow = extraClearance
