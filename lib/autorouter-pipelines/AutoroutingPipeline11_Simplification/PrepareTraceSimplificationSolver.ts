@@ -4,11 +4,11 @@ import { convertPreloadedTraceToHdRoutes } from "lib/autorouter-pipelines/Autoro
 import { getColorMap } from "lib/solvers/colors"
 import type { SimpleRouteJson, SimplifiedPcbTrace } from "lib/types"
 import type { HighDensityRoute } from "lib/types/high-density-types"
+import { convertSimplifiedPcbTraceToHighDensityRoute } from "lib/utils/convertSimplifiedPcbTraceToHighDensityRoute"
 import { createSrjWithBoardValidObstacleLayers } from "lib/utils/create-srj-with-board-valid-obstacle-layers"
 import { getConnectivityMapFromSimpleRouteJson } from "lib/utils/getConnectivityMapFromSimpleRouteJson"
 import { getViaDimensions } from "lib/utils/getViaDimensions"
 import type { AutoroutingPipelineSolver11SimplificationOptions } from "./AutoroutingPipelineSolver11_Simplification"
-import { convertSimplifiedPcbTraceToHighDensityRoute } from "./convertSimplifiedPcbTraceToHighDensityRoute"
 
 const WIDTH_TOLERANCE = 1e-9
 

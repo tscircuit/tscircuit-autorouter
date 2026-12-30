@@ -11,7 +11,7 @@ import type {
   SimplifiedPcbTraces,
 } from "lib/types"
 import { convertHdRouteToSimplifiedRoute } from "lib/utils/convertHdRouteToSimplifiedRoute"
-import { convertSimplifiedPcbTraceToHighDensityRoute } from "../AutoroutingPipeline11_Simplification/convertSimplifiedPcbTraceToHighDensityRoute"
+import { convertSimplifiedPcbTraceToHighDensityRoute } from "lib/utils/convertSimplifiedPcbTraceToHighDensityRoute"
 import { convertPreloadedTraceToHdRoutes } from "./convertPreloadedTraceToHdRoutes"
 import type { HighDensityRoute } from "lib/types/high-density-types"
 import { mapLayerNameToZ } from "lib/utils/mapLayerNameToZ"
@@ -383,12 +383,14 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
       }))
       .filter(({ distance }) => distance <= BLOCKER_REACH_MM + extraReach)
       .sort((left, right) => left.distance - right.distance)
+    const routeReach = ERROR_REACH_MM + extraReach
     const routeIndexes = nearbyRoutes
-      .filter(({ distance }) => distance <= ERROR_REACH_MM + extraReach)
+      .filter(({ distance }) => distance <= routeReach)
       .map(({ routeIndex }) => routeIndex)
-    // Only a clearance violation needs a larger last window for a parallel run.
+    // The window is centered on the gap. To give each eligible wire the
+    // full search radius, extend both sides by its maximum offset.
     const windowSizes = extraReach > 0
-      ? [...WINDOW_SIZES_MM, WINDOW_SIZES_MM.at(-1)! + 4 * extraReach]
+      ? [...WINDOW_SIZES_MM, Math.max(...WINDOW_SIZES_MM) + 2 * routeReach]
       : WINDOW_SIZES_MM
     for (const windowSize of windowSizes) {
       for (const routeIndex of routeIndexes) {

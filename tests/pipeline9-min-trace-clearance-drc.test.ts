@@ -37,6 +37,8 @@ test("only wires on other nets sharing a layer get the extra clearance", () => {
     connection_name: net,
     route: [
       { route_type: "wire", x: -3, y, width, layer },
+      // A shared vertex inside a continuous violation counts only once.
+      { route_type: "wire", x: 0, y, width, layer },
       { route_type: "wire", x: 3, y, width, layer },
     ],
   })

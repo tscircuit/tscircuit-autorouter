@@ -8,6 +8,7 @@ import {
   getConnectionPointLayers,
 } from "lib/types"
 import { seededRandom } from "lib/utils/cloneAndShuffleArray"
+import { getPointKey } from "lib/utils/getPointKey"
 import { BaseSolver } from "../BaseSolver"
 import { buildMinimumSpanningTree } from "./buildMinimumSpanningTree"
 import { getConnectionWithPreloadedViaAttachments } from "./getConnectionWithPreloadedViaAttachments"
@@ -94,7 +95,7 @@ export class NetToPointPairsSolver extends BaseSolver {
       }
     }
     const connectionsForMst = ogSrj.connections.map((connection) => {
-      const { name, path } = connection
+      const { name, pointsToConnect } = connection
       const busWidth = busTraceWidthsByConnectionName.get(name)
       const traceWidth = connection.nominalTraceWidth ?? connection.width
       const nominalTraceWidth =
@@ -120,6 +121,15 @@ export class NetToPointPairsSolver extends BaseSolver {
           minTraceClearance: undefined,
         }
       }
+      // A two-terminal clearance belongs to that hop even without a written
+      // path. Use the same point identity as mergeConnections.
+      const clearanceOnly =
+        !connection.path?.length &&
+        pointsToConnect.length === 2 &&
+        (connection.minTraceClearance ?? 0) > 0
+      const path = clearanceOnly
+        ? pointsToConnect.map(getPointKey)
+        : connection.path
       if (!path || path.length < 2) {
         if (nominalTraceWidth === connection.nominalTraceWidth)
           return connection
@@ -130,12 +140,15 @@ export class NetToPointPairsSolver extends BaseSolver {
         hops.push({
           fromPointId: path[i - 1]!,
           toPointId: path[i]!,
-          nominalTraceWidth,
+          nominalTraceWidth: clearanceOnly ? undefined : nominalTraceWidth,
           minTraceClearance: connection.minTraceClearance,
           source_trace_id: connection.source_trace_id,
         })
       }
       this.pathHopsByConnectionName.set(name, hops)
+      if (clearanceOnly) {
+        return { ...connection, nominalTraceWidth, minTraceClearance: undefined }
+      }
       // The bus width is the default for branches outside the written path.
       return {
         ...connection,
@@ -151,8 +164,9 @@ export class NetToPointPairsSolver extends BaseSolver {
 
   /** Zero-weight MST edges for the path pairs whose points are in `connection`. */
   getPathEdges(connection: SimpleRouteConnection): PathEdge[] {
+    if (!this.pathHopsByConnectionName.size) return []
     const pointsById = new Map(
-      connection.pointsToConnect.map((point) => [point.pointId, point]),
+      connection.pointsToConnect.map((point) => [getPointKey(point), point]),
     )
     const edges: PathEdge[] = []
     for (const hops of this.pathHopsByConnectionName.values()) {

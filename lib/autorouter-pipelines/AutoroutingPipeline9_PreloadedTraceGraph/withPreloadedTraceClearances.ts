@@ -1,9 +1,31 @@
 import type { SimpleRouteJson } from "lib/types"
 
 /**
- * Already connected pairs skip point-pair routing. Look up their copper by
- * terminal, since several branches can share the same connection name.
+ * Find the saved copper for one hop. A direct trace wins over a detour
+ * through other branches of a loop. Only the path back to the start counts.
  */
+function getSavedPath(
+  neighbors: Map<string, string[]>,
+  start: string,
+  end: string,
+): string[] {
+  const parent = new Map<string, string>([[start, start]])
+  const queue = [start]
+  for (const id of queue) {
+    if (id === end) break
+    for (const next of neighbors.get(id) ?? []) {
+      if (parent.has(next)) continue
+      parent.set(next, id)
+      queue.push(next)
+    }
+  }
+  if (!parent.has(end)) return []
+  const path: string[] = []
+  for (let id = end; id !== start; id = parent.get(id)!) path.push(id)
+  return path
+}
+
+/** Already connected pairs skip point-pair routing, including split traces. */
 export function withPreloadedTraceClearances(
   srj: SimpleRouteJson,
 ): SimpleRouteJson {
@@ -11,51 +33,53 @@ export function withPreloadedTraceClearances(
   const rules = srj.connections.filter((c) => (c.minTraceClearance ?? 0) > 0)
   if (!rules.length) return srj
 
-  const byPin = new Map<string, number>()
-  const byPair = new Map<string, Map<string, number>>()
-  const byOwner = new Map<string, number>()
-  const byNet = new Map<string, number>()
-  for (const rule of rules) {
-    const gap = rule.minTraceClearance!
-    for (const owner of [rule.name, rule.source_trace_id]) {
-      if (owner) byOwner.set(owner, Math.max(byOwner.get(owner) ?? 0, gap))
-    }
-    const ids: (string | undefined)[] = rule.path?.length
-      ? rule.path
-      : rule.pointsToConnect.map((p) => p.pointId ?? p.pcb_port_id)
-    if ((!rule.path && ids.length > 2) || !ids.length || ids.includes(undefined)) {
-      byNet.set(rule.name, Math.max(byNet.get(rule.name) ?? 0, gap))
-      continue
-    }
-    if (ids.length === 1) {
-      byPin.set(ids[0]!, Math.max(byPin.get(ids[0]!) ?? 0, gap))
-    }
-    for (let i = 1; i < ids.length; i++) {
-      const a = ids[i - 1]!
-      const b = ids[i]!
-      const targets = byPair.get(a) ?? new Map<string, number>()
-      targets.set(b, Math.max(targets.get(b) ?? 0, gap))
-      byPair.set(a, targets)
+  // Mirror the saved edges in getInitiallyConnectedMapFromSimpleRouteJson.
+  // Keep trace IDs as nodes so we can recover the copper between two pins.
+  const neighbors = new Map<string, string[]>()
+  for (const { pcb_trace_id, connectsTo } of srj.traces) {
+    for (const id of connectsTo ?? []) {
+      if (!neighbors.has(id)) neighbors.set(id, [])
+      if (!neighbors.has(pcb_trace_id)) neighbors.set(pcb_trace_id, [])
+      neighbors.get(id)!.push(pcb_trace_id)
+      neighbors.get(pcb_trace_id)!.push(id)
     }
   }
 
-  const traces = srj.traces.map((trace) => {
-    const [a, b] = trace.connectsTo ?? []
-    const gap = a && b
-      ? Math.max(
-          byPin.get(a) ?? 0,
-          byPin.get(b) ?? 0,
-          byPair.get(a)?.get(b) ?? 0,
-          byPair.get(b)?.get(a) ?? 0,
-          byNet.get(trace.connection_name) ?? 0,
-        )
-      : byOwner.get(trace.connection_name) ?? 0
-    const clearance = trace.source_trace_id
-      ? Math.max(gap, byOwner.get(trace.source_trace_id) ?? 0)
-      : gap
-    return clearance > (trace.minTraceClearance ?? 0)
-      ? { ...trace, minTraceClearance: clearance }
-      : trace
-  })
+  const traces = srj.traces.slice()
+  for (const rule of rules) {
+    const gap = rule.minTraceClearance!
+    const ids = rule.path?.length
+      ? rule.path
+      : rule.pointsToConnect.map((p) => p.pointId ?? p.pcb_port_id)
+    const netWide = !rule.path?.length && ids.length > 2
+    const matchByName = netWide || !ids.length || ids.includes(undefined)
+    const affected = new Set<string>()
+    if (ids.length === 1 && ids[0]) {
+      for (const id of neighbors.get(ids[0]) ?? []) affected.add(id)
+    } else if (!netWide) {
+      for (let i = 1; i < ids.length; i++) {
+        const from = ids[i - 1]
+        const to = ids[i]
+        if (!from || !to) continue
+        for (const id of getSavedPath(neighbors, from, to)) affected.add(id)
+      }
+    }
+
+    for (const [index, trace] of traces.entries()) {
+      if (gap <= (trace.minTraceClearance ?? 0)) continue
+      const bySource =
+        trace.source_trace_id &&
+        (trace.source_trace_id === rule.source_trace_id ||
+          trace.source_trace_id === rule.name)
+      const byName =
+        (matchByName && trace.connection_name === rule.name) ||
+        (!trace.connectsTo?.length &&
+          (trace.connection_name === rule.name ||
+            trace.connection_name === rule.source_trace_id))
+      if (bySource || byName || affected.has(trace.pcb_trace_id)) {
+        traces[index] = { ...trace, minTraceClearance: gap }
+      }
+    }
+  }
   return { ...srj, traces }
 }
