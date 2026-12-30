@@ -23,14 +23,11 @@ import {
 } from "./routePipeline9ExactPath"
 
 type Point = { x: number; y: number }
+type ErrorCenter = Point & { searchMargin?: number }
 type RoutePoint = HighDensityRoute["route"][number]
 
-/** Everything an enabled stage needs to reroute exactly. */
-type Pipeline9ExactRerouteProblem = {
-  /** The routes the solver may change. */
-  hdRoutes: HighDensityRoute[]
-  /** Copper that stays as it is, such as preloaded traces. */
-  fixedHdRoutes: HighDensityRoute[]
+/** Board geometry and manufacturing limits shared by local repair stages. */
+export type Pipeline9RerouteBoard = {
   obstacles: Obstacle[]
   connMap: ConnectivityMap
   layerCount: number
@@ -42,8 +39,15 @@ type Pipeline9ExactRerouteProblem = {
   viaToPadClearance: number
   /** Smallest centre distance (mm) of two separate vias of one net. */
   sameNetViaSpacing: number
-  /** One entry per design-rule error; undefined where it has no location. */
-  getDrcErrorCenters: (hdRoutes: HighDensityRoute[]) => (Point | undefined)[]
+}
+
+type Pipeline9ExactRerouteProblem = Pipeline9RerouteBoard & {
+  hdRoutes: HighDensityRoute[]
+  fixedHdRoutes: HighDensityRoute[]
+  /** Extra spacing only affects wire-to-wire keepouts. */
+  wireClearances?: ReadonlyMap<string, number>
+  /** One entry per error. Only entries with a center are repair targets. */
+  getDrcErrorCenters: (hdRoutes: HighDensityRoute[]) => (ErrorCenter | undefined)[]
 }
 
 export type Pipeline9ExactRerouteSolverParams =
@@ -155,7 +159,7 @@ function interpolateRoutePoint({
  */
 export class Pipeline9ExactRerouteSolver extends BaseSolver {
   routes: HighDensityRoute[]
-  errorCenters: (Point | undefined)[]
+  errorCenters: (ErrorCenter | undefined)[]
   private attempts: RerouteAttempt[] = []
   private readonly triedErrorKeys = new Set<string>()
 
@@ -215,18 +219,21 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
   }
 
   private queueAttemptsForNextError(): boolean {
-    // Errors away from copper that the other repair stages cannot move are
-    // left to them: only here does a route have to bend around such copper.
+    if (!this.errorCenters.length) return false
+    // A supplied search margin targets a specific region. Ordinary board
+    // errors still need to be near fixed copper or a junction via.
     const junctionViaPoints = getPipeline9JunctionViaPoints(this.routes)
     const errorCenter = this.errorCenters.find(
-      (center): center is Point =>
+      (center): center is ErrorCenter =>
         center !== undefined &&
         !this.triedErrorKeys.has(
           `${center.x.toFixed(3)},${center.y.toFixed(3)}`,
         ) &&
-        this.isNearImmovableCopper(center, junctionViaPoints),
+        (center.searchMargin !== undefined ||
+          this.isNearImmovableCopper(center, junctionViaPoints)),
     )
     if (!errorCenter) return false
+    const extraReach = errorCenter.searchMargin ?? 0
     this.triedErrorKeys.add(
       `${errorCenter.x.toFixed(3)},${errorCenter.y.toFixed(3)}`,
     )
@@ -235,12 +242,18 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
         routeIndex,
         distance: this.getDistanceToRoute(errorCenter, route),
       }))
-      .filter(({ distance }) => distance <= BLOCKER_REACH_MM)
+      .filter(({ distance }) => distance <= BLOCKER_REACH_MM + extraReach)
       .sort((left, right) => left.distance - right.distance)
+    const routeReach = ERROR_REACH_MM + extraReach
     const routeIndexes = nearbyRoutes
-      .filter(({ distance }) => distance <= ERROR_REACH_MM)
+      .filter(({ distance }) => distance <= routeReach)
       .map(({ routeIndex }) => routeIndex)
-    for (const windowSize of WINDOW_SIZES_MM) {
+    // The window is centered on the gap. To give each eligible wire the
+    // full search radius, extend both sides by its maximum offset.
+    const windowSizes = extraReach > 0
+      ? [...WINDOW_SIZES_MM, Math.max(...WINDOW_SIZES_MM) + 2 * routeReach]
+      : WINDOW_SIZES_MM
+    for (const windowSize of windowSizes) {
       for (const routeIndex of routeIndexes) {
         this.attempts.push({ errorCenter, routeIndex, windowSize })
       }
@@ -412,6 +425,8 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
   > {
     const route = routes[routeIndex]!
     const { connMap, layerCount, allowBlindAndBuriedVias } = this.problem
+    const { traceClearance, wireClearances } = this.problem
+    const ownClearance = wireClearances?.get(route.connectionName) ?? 0
     const nearWindow = getPipeline9GrownBounds({
       bounds: window,
       margin: OBSTACLE_REACH_MM,
@@ -445,9 +460,20 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
         }
       }
       if (isSameNet) continue
+      // The additional spacing belongs to this wire pair only. Vias and
+      // pads still use the board's own clearances.
+      const pairClearance = Math.max(
+        traceClearance,
+        ownClearance,
+        wireClearances?.get(otherRoute.connectionName) ?? 0,
+      )
+      const extraClearance = pairClearance - traceClearance
+      const wireWindow = extraClearance
+        ? getPipeline9GrownBounds({ bounds: nearWindow, margin: extraClearance })
+        : nearWindow
       for (const wire of copper.wireSegments) {
-        const clip = clipSegmentToBounds(wire, nearWindow)
-        if (clip) wires.push(wire)
+        if (!clipSegmentToBounds(wire, wireWindow)) continue
+        wires.push(extraClearance ? { ...wire, extraClearance } : wire)
       }
     }
     const routeName = route.rootConnectionName ?? route.connectionName

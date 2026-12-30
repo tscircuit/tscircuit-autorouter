@@ -128,6 +128,10 @@ export const createHdRoutesToSimplifiedPcbTracesConverter = ({
           type: "pcb_trace",
           pcb_trace_id: `${connection.name}_${index}`,
           connection_name: outputConnectionName,
+          ...(connection.minTraceClearance !== undefined && {
+            minTraceClearance: connection.minTraceClearance,
+            source_trace_id: connection.source_trace_id,
+          }),
           __desiredNominalTraceWidth: connection.nominalTraceWidth,
           connectsTo,
           route: convertHdRouteToSimplifiedRoute(hdRoute, layerCount, {

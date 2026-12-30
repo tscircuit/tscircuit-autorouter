@@ -53,9 +53,7 @@ test("Pipeline 9 routes a signal beside a fixed high-voltage trace", async () =>
   expect(traces).toHaveLength(2)
   expect(traces.find((t) => t.isFixed)!.route).toEqual(fixed.route)
   const gap = minimumWireGap(traces[0]!, traces[1]!)
-  // Reproduction. The board minimum passes while the HV requirement is missed.
-  expect(gap).toBeCloseTo(0.2, 6)
-  expect(gap).toBeLessThan(hv.minTraceClearance)
+  expect(gap).toBeGreaterThanOrEqual(hv.minTraceClearance - 1e-6)
 
   const { lines } = convertSrjToGraphicsObject(output)
   const svg = getSvgFromGraphicsObject(

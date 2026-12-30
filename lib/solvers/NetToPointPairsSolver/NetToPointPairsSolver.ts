@@ -8,6 +8,7 @@ import {
   getConnectionPointLayers,
 } from "lib/types"
 import { seededRandom } from "lib/utils/cloneAndShuffleArray"
+import { getPointKey } from "lib/utils/getPointKey"
 import { BaseSolver } from "../BaseSolver"
 import { buildMinimumSpanningTree } from "./buildMinimumSpanningTree"
 import { getConnectionWithPreloadedViaAttachments } from "./getConnectionWithPreloadedViaAttachments"
@@ -17,6 +18,7 @@ import { orderMstEdgesForStablePairNames } from "./orderMstEdgesForStablePairNam
 
 type ConnectionName = SimpleRouteConnection["name"]
 interface PathHop {
+  source: SimpleRouteConnection
   fromPointId: PointId
   toPointId: PointId
   nominalTraceWidth?: number
@@ -64,6 +66,8 @@ export class NetToPointPairsSolver extends BaseSolver {
   /** Generated pairs, before selecting attachment points on fixed copper. */
   readonly pointPairsBeforeViaAttachments: SimpleRouteConnection[] = []
   readonly initiallyConnectedMap: ConnectivityMap
+  private readonly terminalRules = new Map<string, SimpleRouteConnection>()
+  private readonly requiredHops: PathHop[] = []
   /** Each connection's `path` as hops, in written order. */
   readonly pathHopsByConnectionName = new Map<ConnectionName, PathHop[]>()
 
@@ -87,7 +91,7 @@ export class NetToPointPairsSolver extends BaseSolver {
       }
     }
     const connectionsForMst = ogSrj.connections.map((connection) => {
-      const { name, path } = connection
+      const { name, path, pointsToConnect, minTraceClearance } = connection
       const busWidth = busTraceWidthsByConnectionName.get(name)
       const traceWidth = connection.nominalTraceWidth ?? connection.width
       const nominalTraceWidth =
@@ -95,6 +99,26 @@ export class NetToPointPairsSolver extends BaseSolver {
           ? traceWidth
           : Math.max(busWidth, traceWidth ?? 0)
       if (!path || path.length < 2) {
+        if (minTraceClearance !== undefined && pointsToConnect.length === 1) {
+          const key = getPointKey(pointsToConnect[0]!)
+          const previous = this.terminalRules.get(key)
+          if (
+            previous?.minTraceClearance === undefined ||
+            minTraceClearance > previous.minTraceClearance
+          ) {
+            this.terminalRules.set(key, connection)
+          }
+        } else if (
+          (minTraceClearance ?? 0) > 0 &&
+          pointsToConnect.length === 2
+        ) {
+          // Keep the requested pair in the tree without declaring a fixed path.
+          this.requiredHops.push({
+            source: connection,
+            fromPointId: getPointKey(pointsToConnect[0]!),
+            toPointId: getPointKey(pointsToConnect[1]!),
+          })
+        }
         if (nominalTraceWidth === connection.nominalTraceWidth)
           return connection
         return { ...connection, nominalTraceWidth }
@@ -102,14 +126,21 @@ export class NetToPointPairsSolver extends BaseSolver {
       const hops: PathHop[] = []
       for (let i = 1; i < path.length; i++) {
         hops.push({
+          source: connection,
           fromPointId: path[i - 1]!,
           toPointId: path[i]!,
           nominalTraceWidth,
         })
       }
       this.pathHopsByConnectionName.set(name, hops)
+      this.requiredHops.push(...hops)
       // The bus width is the default for branches outside the written path.
-      return { ...connection, nominalTraceWidth: busWidth, width: undefined }
+      return {
+        ...connection,
+        nominalTraceWidth: busWidth,
+        width: undefined,
+        minTraceClearance: undefined,
+      }
     })
     this.unprocessedConnections = mergeConnections(connectionsForMst)
     this.newConnections = []
@@ -118,27 +149,50 @@ export class NetToPointPairsSolver extends BaseSolver {
 
   /** Zero-weight MST edges for the path pairs whose points are in `connection`. */
   getPathEdges(connection: SimpleRouteConnection): PathEdge[] {
+    if (!this.requiredHops.length) return []
     const pointsById = new Map(
-      connection.pointsToConnect.map((point) => [point.pointId, point]),
+      connection.pointsToConnect.map((point) => [getPointKey(point), point]),
     )
     const edges: PathEdge[] = []
-    for (const hops of this.pathHopsByConnectionName.values()) {
-      for (const hop of hops) {
-        const from = pointsById.get(hop.fromPointId)
-        const to = pointsById.get(hop.toPointId)
-        if (!from || !to) continue
-        const sharedEdge = edges.find(
-          (edge) =>
-            (isSamePadLocation(edge.from, from) &&
-              isSamePadLocation(edge.to, to)) ||
-            (isSamePadLocation(edge.from, to) &&
-              isSamePadLocation(edge.to, from)),
-        )
-        if (sharedEdge) sharedEdge.hops.push(hop)
-        else edges.push({ from, to, weight: 0, hops: [hop] })
-      }
+    for (const hop of this.requiredHops) {
+      const from = pointsById.get(hop.fromPointId)
+      const to = pointsById.get(hop.toPointId)
+      if (!from || !to) continue
+      const sharedEdge = edges.find(
+        (edge) =>
+          (isSamePadLocation(edge.from, from) &&
+            isSamePadLocation(edge.to, to)) ||
+          (isSamePadLocation(edge.from, to) &&
+            isSamePadLocation(edge.to, from)),
+      )
+      if (sharedEdge) sharedEdge.hops.push(hop)
+      else edges.push({ from, to, weight: 0, hops: [hop] })
     }
     return edges
+  }
+
+  /** Resolve the branch before a via or off-board pin replaces an endpoint. */
+  private emitPair(connection: SimpleRouteConnection, edge?: PathEdge): void {
+    const applyRule = (source: SimpleRouteConnection): void => {
+      if (
+        source.minTraceClearance !== undefined &&
+        source.minTraceClearance >= (connection.minTraceClearance ?? 0)
+      ) {
+        connection.minTraceClearance = source.minTraceClearance
+        connection.source_trace_id = source.source_trace_id
+      }
+    }
+    if (this.terminalRules.size) {
+      for (const point of connection.pointsToConnect) {
+        const rule = this.terminalRules.get(getPointKey(point))
+        if (rule) applyRule(rule)
+      }
+    }
+    for (const hop of edge?.hops ?? []) applyRule(hop.source)
+    const hasWrittenPath = edge?.hops.some(
+      (hop) => (hop.source.path?.length ?? 0) >= 2,
+    )
+    this.emitConnection(connection, hasWrittenPath ? edge : undefined)
   }
 
   protected emitConnection(
@@ -199,7 +253,7 @@ export class NetToPointPairsSolver extends BaseSolver {
       ) {
         return
       }
-      this.emitConnection(
+      this.emitPair(
         {
           ...connection,
           __rootConnectionNames: connection.__rootConnectionNames ?? [
@@ -233,10 +287,14 @@ export class NetToPointPairsSolver extends BaseSolver {
       originalEdges,
       optimizedEdges,
     })
-    // Kruskal drops the last edge of a cycle. A requested width still needs
-    // that physical pair even when the other requested pairs already span it.
-    for (const pathEdge of fixedWidthEdges) {
+    // A constrained hop must survive even when it closes a cycle.
+    for (const pathEdge of pathEdges) {
       if (
+        pathEdge.hops.some(
+          (hop) =>
+            hop.nominalTraceWidth !== undefined ||
+            (hop.source.minTraceClearance ?? 0) > 0,
+        ) &&
         !edges.includes(pathEdge) &&
         !isSamePadLocation(pathEdge.from, pathEdge.to)
       ) {
@@ -249,7 +307,7 @@ export class NetToPointPairsSolver extends BaseSolver {
       if (arePointsConnected(edge.from, edge.to)) {
         continue
       }
-      this.emitConnection(
+      this.emitPair(
         {
           ...connection,
           pointsToConnect: [edge.from, edge.to],

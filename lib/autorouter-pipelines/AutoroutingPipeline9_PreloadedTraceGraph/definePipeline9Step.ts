@@ -9,6 +9,10 @@ export type Pipeline9Step<T extends SolverClass> = {
   getConstructorParams: (
     pipeline: AutoroutingPipelineSolver9_PreloadedTraceGraph,
   ) => ConstructorParameters<T>
+  /** A complete plan already has continuous routes and skips fragment processing. */
+  runOnCompletedBoard?: (
+    pipeline: AutoroutingPipelineSolver9_PreloadedTraceGraph,
+  ) => boolean
   onSolved?: (pipeline: AutoroutingPipelineSolver9_PreloadedTraceGraph) => void
 }
 
@@ -20,6 +24,7 @@ export function definePipeline9Step<
   solverName,
   solverClass,
   getConstructorParams,
+  runOnCompletedBoard,
   onSolved,
 }: {
   solverName: keyof AutoroutingPipelineSolver9_PreloadedTraceGraph
@@ -27,7 +32,14 @@ export function definePipeline9Step<
   getConstructorParams: (
     pipeline: AutoroutingPipelineSolver9_PreloadedTraceGraph,
   ) => Args
+  runOnCompletedBoard?: Pipeline9Step<T>["runOnCompletedBoard"]
   onSolved?: Pipeline9Step<T>["onSolved"]
 }): Pipeline9Step<T> {
-  return { solverName, solverClass, getConstructorParams, onSolved }
+  return {
+    solverName,
+    solverClass,
+    getConstructorParams,
+    runOnCompletedBoard,
+    onSolved,
+  }
 }

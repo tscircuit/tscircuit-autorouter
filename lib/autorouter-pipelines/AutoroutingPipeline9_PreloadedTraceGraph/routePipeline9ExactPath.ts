@@ -10,6 +10,8 @@ export type Pipeline9ExactPathPoint = { x: number; y: number; z: number }
 
 /** A wire of another net; the path keeps the trace clearance from it. */
 export type Pipeline9ExactPathWire = {
+  /** Additional distance for a wire passing this wire, in mm. */
+  extraClearance?: number
   start: Point
   end: Point
   z: number
@@ -204,7 +206,7 @@ export function createPipeline9ExactPathKeepouts(
     const shape = { start: wire.start, end: wire.end, allowsCoincidence: false }
     traceKeepoutsByZ[wire.z]!.add({
       ...shape,
-      distance: wire.width / 2 + traceReach,
+      distance: wire.width / 2 + traceReach + (wire.extraClearance ?? 0),
     })
     viaKeepouts.add({ ...shape, distance: wire.width / 2 + viaReach })
   }
@@ -310,7 +312,7 @@ function getGridLines(
   for (const wire of problem.wires) {
     if (Math.abs(wire.start[axis] - wire.end[axis]) > 1e-6) continue
     const center = wire.start[axis]
-    const traceLineReach = wire.width / 2 + traceReach
+    const traceLineReach = wire.width / 2 + traceReach + (wire.extraClearance ?? 0)
     const viaLineReach = wire.width / 2 + viaReach
     lines.push(
       center - traceLineReach,

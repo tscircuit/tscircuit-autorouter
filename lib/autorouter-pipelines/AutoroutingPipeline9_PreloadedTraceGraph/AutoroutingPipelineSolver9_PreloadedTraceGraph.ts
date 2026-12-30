@@ -1,4 +1,5 @@
 import { addViaInPadVias } from "./addViaInPadVias"
+import { withPreloadedTraceClearances } from "./withPreloadedTraceClearances"
 import { hasImmutableCopper } from "./hasImmutableCopper"
 import { ViaInPadTerminalSolver } from "./ViaInPadTerminalSolver"
 import type { SolverRuntimeExecutor } from "@tscircuit/solver-utils"
@@ -72,6 +73,7 @@ import type { LengthMatchingPostProcessingSolver } from "../../solvers/length-ma
 import { assignUniquePcbTraceIdsToNewTraces } from "./assignUniquePcbTraceIdsToNewTraces"
 import { canonicalizePipeline9HdRoutes } from "./canonicalizePipeline9HdRoutes"
 import { Pipeline9HighDensitySolver } from "./Pipeline9HighDensitySolver"
+import type { Pipeline9TraceClearanceSolver } from "./Pipeline9TraceClearanceSolver"
 import type { Pipeline9ExactRerouteSolver } from "./Pipeline9ExactRerouteSolver"
 import type { Pipeline9JointDrcRepairSolver } from "./Pipeline9JointDrcRepairSolver"
 import type { PreloadedTraceGraphSolver } from "./PreloadedTraceGraphSolver"
@@ -137,6 +139,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   globalDrcForceImproveSolver?: GlobalDrcForceImproveSolver
   pipeline9JointDrcRepairSolver?: Pipeline9JointDrcRepairSolver
   exactRerouteSolver?: Pipeline9ExactRerouteSolver
+  traceClearanceSolver?: Pipeline9TraceClearanceSolver
   singleLayerNodeMerger?: SingleLayerNodeMergerSolver
   strawSolver?: StrawSolver
   deadEndSolver?: DeadEndSolver
@@ -191,6 +194,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
    * exactly around them; boards without such copper skip those stages.
    */
   readonly hasImmutableCopper: boolean
+  readonly hasTraceClearance: boolean
   cacheProvider: CacheProvider | null = null
   /** Each instance owns its stage definitions so networked routing can replace a stage. */
   pipelineDef = [
@@ -253,10 +257,13 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     public readonly opts: CapacityMeshSolverOptions = {},
   ) {
     super()
-    const srjWithBoardValidObstacleLayers =
-      createSrjWithBoardValidObstacleLayers(srj)
-    this.originalSrj = srjWithBoardValidObstacleLayers
+    this.originalSrj = withPreloadedTraceClearances(
+      createSrjWithBoardValidObstacleLayers(srj),
+    )
     this.hasImmutableCopper = hasImmutableCopper(srj)
+    this.hasTraceClearance = [srj.connections, srj.traces].some(
+      (items) => items?.some((item) => (item.minTraceClearance ?? 0) > 0),
+    )
     this.opts = { ...opts }
     const mutableOpts = this.opts
     this.effort = mutableOpts.effort ?? 1
@@ -267,7 +274,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     this.minNodeArea = mutableOpts.minNodeArea ?? 0.1 ** 2
     this.visualizationTraceColorMode =
       mutableOpts.visualizationTraceColorMode ?? "layer"
-    this.setSimpleRouteJson(srjWithBoardValidObstacleLayers)
+    this.setSimpleRouteJson(this.originalSrj)
 
     if (mutableOpts.capacityDepth === undefined) {
       const boundsWidth = this.srj.bounds.maxX - this.srj.bounds.minX
@@ -470,18 +477,14 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
         ) {
           return
         }
-        if (
-          pipelineStepDef.solverName === "highDensityRouteSolver" &&
-          this.highDensityRouteSolver?.completedBoardRoutes
-        ) {
-          // A validated board plan contains continuous paths. Only node
-          // fragments require stitching and geometric repair.
-          this.currentPipelineStepIndex = this.pipelineDef.findIndex(
-            (step) => step.solverName === "powerTraceExpansionSolver",
-          )
-          return
-        }
         this.currentPipelineStepIndex++
+        if (this.highDensityRouteSolver?.completedBoardRoutes) {
+          while (this.currentPipelineStepIndex < this.pipelineDef.length) {
+            const next = this.pipelineDef[this.currentPipelineStepIndex]!
+            if (next.runOnCompletedBoard?.(this)) break
+            this.currentPipelineStepIndex++
+          }
+        }
       } else if (this.activeSubSolver.failed) {
         if (pipelineStepDef.solverName === "highDensityRouteSolver") {
           // Planning feedback with a hard bound, recorded in stats; not a
@@ -609,7 +612,9 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   _getOutputHdRoutes(): HighDensityRoute[] {
     const completedBoardRoutes =
       this.highDensityRouteSolver?.completedBoardRoutes
-    if (completedBoardRoutes) return completedBoardRoutes
+    if (completedBoardRoutes) {
+      return this.traceClearanceSolver?.getOutput() ?? completedBoardRoutes
+    }
     const hasLengthMatchPairs =
       (this.originalSrj.differentialPairs?.length ?? 0) > 0 ||
       (this.originalSrj.buses ?? []).some(
@@ -623,6 +628,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
       (this.effortCleanupSolver?.solved
         ? this.effortCleanupSolver.getOutput()
         : undefined) ??
+      this.traceClearanceSolver?.getOutput() ??
       this.exactRerouteSolver?.getOutput() ??
       this.pipeline9JointDrcRepairSolver?.getOutput() ??
       this.globalDrcForceImproveSolver?.getOutput() ??
@@ -634,6 +640,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
 
   getUpdatedPreloadedTraces(): SimplifiedPcbTraces {
     return (
+      this.traceClearanceSolver?.updatedPreloadedTraces ??
       this.pipeline9JointDrcRepairSolver?.getUpdatedPreloadedTraces() ??
       getPreloadedTraceUpdatesAfterHighDensity(this).updatedPreloadedTraces
     )
@@ -641,12 +648,16 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
 
   getMutatedPreloadedTraces(): SimplifiedPcbTraces {
     return (
+      this.traceClearanceSolver?.mutatedPreloadedTraces ??
       this.pipeline9JointDrcRepairSolver?.getMutatedPreloadedTraces() ??
       getPreloadedTraceUpdatesAfterHighDensity(this).mutatedPreloadedTraces
     )
   }
 
-  getNewTracesBeforePowerExpansion(): SimplifiedPcbTraces {
+  /** Use the same trace IDs and branch pairs for repair candidates and output. */
+  getNewTracesBeforePowerExpansion(
+    routes?: HighDensityRoute[],
+  ): SimplifiedPcbTraces {
     if (!this.highDensityRouteSolver) {
       throw new Error("Cannot get new traces before high-density routing")
     }
@@ -657,7 +668,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
         this.netToPointPairsSolver?.newConnections ??
         [],
       originalConnections: this.originalSrj.connections,
-      hdRoutes: canonicalizePipeline9HdRoutes(this._getOutputHdRoutes()),
+      hdRoutes: canonicalizePipeline9HdRoutes(routes ?? this._getOutputHdRoutes()),
       layerCount: this.srj.layerCount,
       obstacles: this.srj.obstacles,
       defaultViaHoleDiameter: this.viaHoleDiameter,
@@ -705,21 +716,21 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
     if (!this.solved) {
       throw new Error("Cannot get output before solving is complete")
     }
+    return { ...this.originalSrj, traces: this.getTracesAfterPowerExpansion() }
+  }
+
+  getTracesAfterPowerExpansion(): SimplifiedPcbTraces {
     if (!this.powerTraceExpansionSolver) {
       throw new Error(
         "Pipeline9 invariant violated: solved pipeline is missing the unconditional power-trace expansion solver",
       )
     }
-    const traces = addViaInPadVias(
+    return addViaInPadVias(
       [
         ...this.getPowerTraceExpansionFixedTraces(),
         ...this.powerTraceExpansionSolver.getOutput(),
       ],
       this.viaInPadTerminalSolver!.viaInPadTerminals,
     )
-    return {
-      ...this.originalSrj,
-      traces,
-    }
   }
 }

@@ -79,6 +79,8 @@ export class TraceWidthSolver extends BaseSolver {
   hdRoutes: HighDensityRoute[]
   hdRoutesWithWidths: HighDensityRoute[] = []
   private refiningWidths = false
+  private wireClearances?: ReadonlyMap<string, number>
+  private extraWireReach = 0
 
   nominalTraceWidth: number
   minTraceWidth: number
@@ -157,14 +159,26 @@ export class TraceWidthSolver extends BaseSolver {
   refineWidths({
     hdRoutes,
     otherHdRoutes = [],
+    wireClearances,
   }: {
     hdRoutes: HighDensityRoute[]
     otherHdRoutes?: HighDensityRoute[]
+    wireClearances?: ReadonlyMap<string, number>
   }): HighDensityRoute[] {
     if (!this.solved) {
       throw new Error("Width refinement requires completed width selection")
     }
     this.refiningWidths = true
+    this.wireClearances = wireClearances
+    this.extraWireReach = 0
+    if (wireClearances) {
+      for (const gap of wireClearances.values()) {
+        this.extraWireReach = Math.max(
+          this.extraWireReach,
+          gap - this.obstacleMargin,
+        )
+      }
+    }
     this.hdRoutes = hdRoutes
     this.processedRoutes = []
     let indexReady = false
@@ -499,13 +513,26 @@ export class TraceWidthSolver extends BaseSolver {
     const nearbyRoutes = this.hdRouteSHI.getConflictingRoutesForSegment(
       start,
       end,
-      requiredClearance,
+      // Include neighbors whose own wire rule can reach this segment.
+      requiredClearance + this.extraWireReach,
     )
     for (const { conflictingRoute } of nearbyRoutes) {
       const route = conflictingRoute as HighDensityRoute
       const otherRoot = route.rootConnectionName ?? route.connectionName
       if (otherRoot === rootConnectionName) continue
       if (this.connMap?.areIdsConnected(rootConnectionName, otherRoot)) continue
+      let extraGap = 0
+      if (
+        this.wireClearances &&
+        !("isThroughObstacle" in route && route.isThroughObstacle)
+      ) {
+        const gap = Math.max(
+          this.obstacleMargin,
+          this.wireClearances.get(this.currentTrace.connectionName) ?? 0,
+          this.wireClearances.get(route.connectionName) ?? 0,
+        )
+        extraGap = gap - this.obstacleMargin
+      }
       let clearance = Infinity
       for (let index = 0; index < route.route.length - 1; index++) {
         const a = route.route[index]!
@@ -516,7 +543,8 @@ export class TraceWidthSolver extends BaseSolver {
         clearance = Math.min(
           clearance,
           segmentToSegmentMinDistance(start, end, a, b) -
-            (a.traceThickness ?? route.traceThickness) / 2,
+            (a.traceThickness ?? route.traceThickness) / 2 -
+            extraGap,
         )
       }
       // The spatial index returns owning routes for both traces and vias.

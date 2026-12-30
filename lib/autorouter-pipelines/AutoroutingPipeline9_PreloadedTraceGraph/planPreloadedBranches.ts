@@ -210,10 +210,11 @@ function* completeBranches(
   const routes: CompletedBoardPlan["routes"] = []
   const { padDiameter } = getViaDimensions(inputSrj)
   const fixed = inputSrj.traces!
-  const roots = new Set(inputSrj.connections.map((c) => c.name))
+  const roots = new Map(inputSrj.connections.map((c) => [c.name, c]))
   for (const trace of copper.slice(fixed.length)) {
     const root = trace.connection_name
-    if (!root || !roots.has(root))
+    const connection = root && roots.get(root)
+    if (!root || !connection)
       throw new Error("Routed branch does not belong to an open connection")
     const name = root + "_" + trace.pcb_trace_id
     const wires = trace.route.filter((p): p is Wire => p.route_type === "wire")
@@ -225,6 +226,8 @@ function* completeBranches(
     branchPairs.push({
       name,
       __rootConnectionNames: [root],
+      minTraceClearance: connection.minTraceClearance,
+      source_trace_id: connection.source_trace_id,
       pointsToConnect: [first, last],
     })
     routes.push({

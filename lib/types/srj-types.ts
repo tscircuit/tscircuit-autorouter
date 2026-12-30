@@ -170,6 +170,8 @@ export interface Obstacle {
 }
 
 export interface SimpleRouteConnection {
+  /** Minimum wire-to-wire edge gap in mm across nets on a shared layer. */
+  minTraceClearance?: number
   name: string
   routingPcbGroupId?: string
   source_trace_id?: string
@@ -194,6 +196,8 @@ export interface SimpleRouteConnection {
 }
 
 export interface SimplifiedPcbTrace {
+  /** Minimum wire-to-wire edge gap in mm across nets on a shared layer. */
+  minTraceClearance?: number
   /** Internal: width the power trace expander should widen this trace to. */
   __desiredNominalTraceWidth?: number
   type: "pcb_trace"

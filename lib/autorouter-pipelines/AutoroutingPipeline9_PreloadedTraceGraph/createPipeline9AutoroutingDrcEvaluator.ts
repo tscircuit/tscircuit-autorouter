@@ -22,6 +22,11 @@ import { getViaToPadClearance } from "lib/utils/getViaToPadClearance"
 import { createPipeline9FixedCopperDrcEvaluator } from "./createPipeline9FixedCopperDrcEvaluator"
 
 type DrcError = Record<string, unknown>
+type EvaluationOptions = {
+  includeTraceContinuity?: boolean
+  /** Full DRC includes both sets of rules. Repair passes can target one set. */
+  scope?: "board" | "perTrace"
+}
 
 export type Pipeline9AutoroutingDrcResult = {
   circuitJson: AnyCircuitElement[]
@@ -32,7 +37,7 @@ export type Pipeline9AutoroutingDrcResult = {
 
 export type Pipeline9AutoroutingDrcEvaluator = ((
   routedTraces: SimplifiedPcbTrace[],
-  options?: { includeTraceContinuity?: boolean },
+  options?: EvaluationOptions,
 ) => Pipeline9AutoroutingDrcResult) & {
   readonly evaluateFixedCopper: (traces: SimplifiedPcbTrace[]) => DrcError[]
 }
@@ -101,7 +106,7 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
   })
   const evaluate = (
     routedTraces: SimplifiedPcbTrace[],
-    options: { includeTraceContinuity?: boolean } = {},
+    options: EvaluationOptions = {},
   ): Pipeline9AutoroutingDrcResult => {
     const traces = combinePreloadedAndRoutedTraces(
       inputSrj.traces ?? [],
@@ -115,7 +120,31 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
     if (board) circuitJson.push(board)
     const connMap = createDrcConnectivityMap(circuitJson)
     annotateTraceEndpointPorts(circuitJson)
-    const obstacleErrors = evaluateTraceObstacles(circuitJson, connMap)
+    const traceRules = options.scope === "board" ? undefined : {
+      byTraceId: new Map<string, number>(),
+      only: options.scope === "perTrace",
+    }
+    if (traceRules) {
+      for (const { pcb_trace_id, minTraceClearance } of traces) {
+        if (minTraceClearance !== undefined && minTraceClearance > 0) {
+          traceRules.byTraceId.set(pcb_trace_id, minTraceClearance)
+        }
+      }
+    }
+    const obstacleErrors = evaluateTraceObstacles(
+      circuitJson,
+      connMap,
+      traceRules?.only || traceRules?.byTraceId.size ? traceRules : undefined,
+    )
+    if (traceRules?.only) {
+      const errors = obstacleErrors.traceErrors
+      return {
+        circuitJson,
+        errors,
+        errorsWithCenters: errors,
+        locationAwareErrors: errors.filter((error) => Boolean(error.center)),
+      }
+    }
     const errors = [
       ...obstacleErrors.traceErrors,
       ...evaluateFixedCopper(traces),

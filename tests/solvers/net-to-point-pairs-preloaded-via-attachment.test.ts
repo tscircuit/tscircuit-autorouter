@@ -47,6 +47,13 @@ test("automatic branches reuse connected vias without changing fixed copper", ()
     {
       input: {
         ...input,
+        connections: [{ ...input.connections[0]!, minTraceClearance: 0.5 }],
+      },
+      attached: true,
+    },
+    {
+      input: {
+        ...input,
         connections: [
           {
             ...input.connections[0]!,
@@ -110,6 +117,10 @@ test("automatic branches reuse connected vias without changing fixed copper", ()
     const output = solver.getNewSimpleRouteJson()
     expect(output.connections).toHaveLength(1)
     if (item.attached) {
+      expect(output.connections[0]!.minTraceClearance).toBe(
+        original.connections[0]!.minTraceClearance,
+      )
+      expect(solver.pathHopsByConnectionName.size).toBe(0)
       expect(output.connections[0]!.pointsToConnect[0]).toEqual({
         x: 2,
         y: 0,
