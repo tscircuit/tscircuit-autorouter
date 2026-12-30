@@ -213,6 +213,17 @@ export const pipeline9PostProcessingSteps = [
           rootConnectionName: trace.connection_name,
         })),
       )
+      const wireClearances = pipeline.hasTraceClearance
+        ? new Map(pipeline.traceClearanceSolver!.wireClearances)
+        : undefined
+      if (wireClearances) {
+        for (const route of otherHdRoutes) {
+          const trace = preloadedTraces[route.preloadedTraceIndex]!
+          if (trace.minTraceClearance && !route.isThroughObstacle) {
+            wireClearances.set(route.connectionName, trace.minTraceClearance)
+          }
+        }
+      }
       const inputSrj = { ...pipeline.originalSrj, traces: preloadedTraces }
       const hdRoutes = canonicalizePipeline9HdRoutes(
         pipeline.traceClearanceSolver!.getOutput(),
@@ -286,6 +297,7 @@ export const pipeline9PostProcessingSteps = [
             pipeline.traceWidthSolver!.refineWidths({
               hdRoutes: routes,
               otherHdRoutes,
+              wireClearances,
             }),
         },
       ]
@@ -303,19 +315,14 @@ export const pipeline9PostProcessingSteps = [
           "Pipeline9: length-matching post-processing requires NetToPointPairsSolver output",
         )
       let hdRoutes = pipeline.effortCleanupSolver!.getOutput()
+      const gaps = pipeline.traceClearanceSolver!.wireClearances
       if (
-        pipeline.hasTraceClearance &&
+        gaps.size &&
         (pipeline.srj.differentialPairs?.length ||
           pipeline.srj.buses?.some((bus) => bus.maxLengthSkew !== undefined))
       ) {
         // The matcher sees individual routes. Looking up the logical net here
         // would apply a single branch's clearance to its siblings.
-        const gaps = new Map(
-          netToPointPairsSolver.newConnections.map((pair) => [
-            pair.name,
-            pair.minTraceClearance,
-          ]),
-        )
         hdRoutes = hdRoutes.map((route) => {
           const minTraceClearance = gaps.get(route.connectionName)
           return minTraceClearance ? { ...route, minTraceClearance } : route

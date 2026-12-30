@@ -32,6 +32,8 @@ export class Pipeline9TraceClearanceSolver extends BaseSolver {
   declare activeSubSolver?: Pipeline9ExactRerouteSolver
   updatedPreloadedTraces?: SimplifiedPcbTraces
   mutatedPreloadedTraces?: SimplifiedPcbTraces
+  /** Rules on emitted pairs, before attaching any saved copper for repair. */
+  readonly wireClearances = new Map<string, number>()
   private readonly movable: {
     trace: SimplifiedPcbTrace
     route: HighDensityRoute
@@ -43,6 +45,11 @@ export class Pipeline9TraceClearanceSolver extends BaseSolver {
   ) {
     super()
     this.stats = { initialViolationCount: 0, acceptedAttemptCount: 0 }
+    if (context) {
+      for (const { name, minTraceClearance } of context.connections) {
+        if (minTraceClearance) this.wireClearances.set(name, minTraceClearance)
+      }
+    }
   }
 
   override getSolverName(): string {
@@ -112,10 +119,7 @@ export class Pipeline9TraceClearanceSolver extends BaseSolver {
       for (const id of pcb_trace_ids) affected.add(id)
     }
 
-    const wireClearances = new Map<string, number>()
-    for (const { name, minTraceClearance } of context.connections) {
-      if (minTraceClearance) wireClearances.set(name, minTraceClearance)
-    }
+    const wireClearances = new Map(this.wireClearances)
     const fixedHdRoutes: HighDensityRoute[] = []
     for (const [index, trace] of preloadedTraces.entries()) {
       // Only an affected, movable wire with two anchored ends can be rerouted.
