@@ -5,7 +5,7 @@ import {
   type Pipeline9ExactRerouteSolverParams,
   type Pipeline9RerouteBoard,
 } from "./Pipeline9ExactRerouteSolver"
-import { Pipeline9TraceClearanceSolver } from "./Pipeline9TraceClearanceSolver"
+import { Pipeline9RerouteTraces } from "./Pipeline9RerouteTraces"
 import { getRepairCenter } from "./applyPipeline9RegionalB01Repairs"
 import { getViaToPadClearance } from "lib/utils/getViaToPadClearance"
 import { RELAXED_DRC_OPTIONS } from "lib/utils/drcPresets"
@@ -78,9 +78,22 @@ function getRerouteContext(
 function getPipeline9ExactRerouteParams(
   pipeline: AutoroutingPipelineSolver9_PreloadedTraceGraph,
 ): Pipeline9ExactRerouteSolverParams {
+  const completed = pipeline.highDensityRouteSolver?.completedBoardRoutes
   const hdRoutes = canonicalizePipeline9HdRoutes(
-    pipeline.pipeline9JointDrcRepairSolver!.getOutput(),
+    completed ?? pipeline.pipeline9JointDrcRepairSolver!.getOutput(),
   )
+  if (pipeline.hasTraceClearance) {
+    return new Pipeline9RerouteTraces(hdRoutes, {
+      ...getRerouteContext(pipeline),
+      srj: pipeline.srj,
+      connections:
+        pipeline.preloadedTraceGraphSolver?.completedBoardPlan?.branchPairs ??
+        pipeline.srjWithPointPairs!.connections,
+      defaultViaDiameter: pipeline.viaDiameter,
+      defaultViaHoleDiameter: pipeline.viaHoleDiameter,
+      getTraces: pipeline.getNewTracesBeforePowerExpansion.bind(pipeline),
+    }).createParams(!completed && pipeline.hasImmutableCopper)
+  }
   if (!pipeline.hasImmutableCopper) return { isEnabled: false, hdRoutes }
 
   const { board, preloadedTraces, evaluateDrc } = getRerouteContext(pipeline)
@@ -168,32 +181,8 @@ export const pipeline9PostProcessingSteps = [
   definePipeline9Step({
     solverName: "exactRerouteSolver",
     solverClass: Pipeline9ExactRerouteSolver,
-    getConstructorParams: (pipeline) => [getPipeline9ExactRerouteParams(pipeline)],
-  }),
-  definePipeline9Step({
-    solverName: "traceClearanceSolver",
-    solverClass: Pipeline9TraceClearanceSolver,
     runOnCompletedBoard: (pipeline) => pipeline.hasTraceClearance,
-    getConstructorParams: (pipeline) => {
-      const completed = pipeline.highDensityRouteSolver?.completedBoardRoutes
-      const routes = completed
-        ? canonicalizePipeline9HdRoutes(completed)
-        : pipeline.exactRerouteSolver!.getOutput()
-      if (!pipeline.hasTraceClearance) return [routes]
-      return [
-        routes,
-        {
-          ...getRerouteContext(pipeline),
-          srj: pipeline.srj,
-          connections:
-            pipeline.preloadedTraceGraphSolver?.completedBoardPlan?.branchPairs ??
-            pipeline.srjWithPointPairs!.connections,
-          defaultViaDiameter: pipeline.viaDiameter,
-          defaultViaHoleDiameter: pipeline.viaHoleDiameter,
-          getTraces: pipeline.getNewTracesBeforePowerExpansion.bind(pipeline),
-        },
-      ]
-    },
+    getConstructorParams: (pipeline) => [getPipeline9ExactRerouteParams(pipeline)],
   }),
   definePipeline9Step({
     solverName: "effortCleanupSolver",
@@ -214,7 +203,7 @@ export const pipeline9PostProcessingSteps = [
         })),
       )
       const wireClearances = pipeline.hasTraceClearance
-        ? new Map(pipeline.traceClearanceSolver!.wireClearances)
+        ? new Map(pipeline.exactRerouteSolver!.rerouteTraces?.wireClearances)
         : undefined
       if (wireClearances) {
         for (const route of otherHdRoutes) {
@@ -226,7 +215,7 @@ export const pipeline9PostProcessingSteps = [
       }
       const inputSrj = { ...pipeline.originalSrj, traces: preloadedTraces }
       const hdRoutes = canonicalizePipeline9HdRoutes(
-        pipeline.traceClearanceSolver!.getOutput(),
+        pipeline.exactRerouteSolver!.getOutput(),
       )
       const evaluateCleanupDrc = createPipeline9AutoroutingDrcEvaluator({
         inputSrj,
@@ -313,9 +302,9 @@ export const pipeline9PostProcessingSteps = [
           "Pipeline9: length-matching post-processing requires NetToPointPairsSolver output",
         )
       let hdRoutes = pipeline.effortCleanupSolver!.getOutput()
-      const gaps = pipeline.traceClearanceSolver!.wireClearances
+      const gaps = pipeline.exactRerouteSolver!.rerouteTraces?.wireClearances
       if (
-        gaps.size &&
+        gaps?.size &&
         (pipeline.srj.differentialPairs?.length ||
           pipeline.srj.buses?.some((bus) => bus.maxLengthSkew !== undefined))
       ) {

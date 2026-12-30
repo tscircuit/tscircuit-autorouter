@@ -1,4 +1,3 @@
-import { BaseSolver } from "lib/solvers/BaseSolver"
 import type {
   SimpleRouteConnection,
   SimpleRouteJson,
@@ -11,9 +10,9 @@ import { convertSimplifiedPcbTraceToHighDensityRoute } from "lib/utils/convertSi
 import { getRepairCenter } from "./applyPipeline9RegionalB01Repairs"
 import { convertPreloadedTraceToHdRoutes } from "./convertPreloadedTraceToHdRoutes"
 import type { Pipeline9AutoroutingDrcEvaluator } from "./createPipeline9AutoroutingDrcEvaluator"
-import {
-  Pipeline9ExactRerouteSolver,
-  type Pipeline9RerouteBoard,
+import type {
+  Pipeline9ExactRerouteSolverParams,
+  Pipeline9RerouteBoard,
 } from "./Pipeline9ExactRerouteSolver"
 
 type TraceClearanceContext = {
@@ -27,9 +26,8 @@ type TraceClearanceContext = {
   evaluateDrc: Pipeline9AutoroutingDrcEvaluator
 }
 
-/** Repair only regions where two wires violate a per-trace clearance. */
-export class Pipeline9TraceClearanceSolver extends BaseSolver {
-  declare activeSubSolver?: Pipeline9ExactRerouteSolver
+/** Keep movable saved copper separate from newly routed traces at the pipeline boundary. */
+export class Pipeline9RerouteTraces {
   updatedPreloadedTraces?: SimplifiedPcbTraces
   mutatedPreloadedTraces?: SimplifiedPcbTraces
   /** Rules on emitted pairs, before attaching any saved copper for repair. */
@@ -40,56 +38,16 @@ export class Pipeline9TraceClearanceSolver extends BaseSolver {
   }[] = []
 
   constructor(
-    private routes: HighDensityRoute[],
-    private readonly context?: TraceClearanceContext,
+    readonly routes: HighDensityRoute[],
+    private readonly context: TraceClearanceContext,
   ) {
-    super()
-    this.stats = { initialViolationCount: 0, acceptedAttemptCount: 0 }
-    if (context) {
-      for (const { name, minTraceClearance } of context.connections) {
-        if (minTraceClearance) this.wireClearances.set(name, minTraceClearance)
-      }
+    for (const { name, minTraceClearance } of context.connections) {
+      if (minTraceClearance) this.wireClearances.set(name, minTraceClearance)
     }
   }
 
-  override getSolverName(): string {
-    return "Pipeline9TraceClearanceSolver"
-  }
-
-  getOutput(): HighDensityRoute[] {
-    return this.routes
-  }
-
-  override _step(): void {
+  finish(result: HighDensityRoute[]): void {
     const context = this.context
-    if (!context) {
-      this.solved = true
-      return
-    }
-    if (!this.activeSubSolver) {
-      const { errors } = context.evaluateDrc(context.getTraces(this.routes), {
-        scope: "perTrace",
-      })
-      this.stats.initialViolationCount = errors.length
-      if (!errors.length) {
-        this.solved = true
-        return
-      }
-      this.activeSubSolver = this.createRepair(context, errors)
-      this.MAX_ITERATIONS = this.activeSubSolver.MAX_ITERATIONS + 1
-      return
-    }
-
-    const repair = this.activeSubSolver
-    repair.step()
-    if (repair.failed) {
-      this.failed = true
-      this.error = repair.error
-      return
-    }
-    if (!repair.solved) return
-    Object.assign(this.stats, repair.stats)
-    const result = repair.getOutput()
     const replacements = this.getReplacements(context, result)
     if (replacements.length) {
       const byId = new Map(
@@ -102,14 +60,14 @@ export class Pipeline9TraceClearanceSolver extends BaseSolver {
         (trace) => trace.__replaces_pcb_trace_id !== undefined,
       )
     }
-    this.routes = result.slice(0, this.routes.length)
-    this.solved = true
   }
 
-  private createRepair(
-    context: TraceClearanceContext,
-    violations: Record<string, unknown>[],
-  ): Pipeline9ExactRerouteSolver {
+  createParams(repairBoardErrors: boolean): Pipeline9ExactRerouteSolverParams {
+    const context = this.context
+    const initial = context.evaluateDrc(context.getTraces(this.routes))
+    const violations = initial.errors.filter(
+      (error) => typeof error.min_trace_clearance === "number",
+    )
     const { board, preloadedTraces, defaultViaDiameter } = context
     const affected = new Set<string>()
     for (const { pcb_trace_ids } of violations) {
@@ -156,25 +114,30 @@ export class Pipeline9TraceClearanceSolver extends BaseSolver {
       }
     }
 
-    return new Pipeline9ExactRerouteSolver({
+    const hdRoutes = [...this.routes, ...this.movable.map(({ route }) => route)]
+    return {
+      rerouteTraces: this,
       ...board,
       isEnabled: true,
-      hdRoutes: [...this.routes, ...this.movable.map(({ route }) => route)],
+      hdRoutes,
       fixedHdRoutes,
       wireClearances,
       getDrcErrorCenters: (routes) => {
-        const traces = context.getTraces(routes.slice(0, this.routes.length))
-        traces.push(...this.getReplacements(context, routes))
-        // All board errors count against a candidate, but only wire-rule
-        // violations supply targets to this phase.
-        const { errors } = context.evaluateDrc(traces)
-        return errors.map((error) => {
-          if (typeof error.min_trace_clearance !== "number") return
+        const { errorsWithCenters } = routes === hdRoutes
+          ? initial
+          : context.evaluateDrc([
+              ...context.getTraces(routes.slice(0, this.routes.length)),
+              ...this.getReplacements(context, routes),
+            ])
+        return errorsWithCenters.map((error) => {
+          if (typeof error.min_trace_clearance !== "number") {
+            return repairBoardErrors ? getRepairCenter(error, context.srj) : undefined
+          }
           const center = getRepairCenter(error, context.srj)
           if (center) return { ...center, searchMargin: error.min_trace_clearance }
         })
       },
-    })
+    }
   }
 
   private getReplacements(

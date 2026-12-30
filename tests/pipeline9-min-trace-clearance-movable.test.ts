@@ -18,12 +18,12 @@ function route(
   })
   solver.solve()
   expect(solver.error).toBeFalsy()
-  const repair = solver.traceClearanceSolver!
+  const repair = solver.exactRerouteSolver!
   expect(repair.solved).toBe(true)
   expect(repair.stats.acceptedAttemptCount).toBe(expectedRepairs)
   if (expectedRepairs === 0) {
     expect(repair.activeSubSolver).toBeUndefined()
-    expect(repair.getOutput()).toBe(solver.exactRerouteSolver!.getOutput())
+    expect(repair.getOutput()).toBe(repair.params.hdRoutes)
   }
   return solver.getOutputSimpleRouteJson().traces!
 }
