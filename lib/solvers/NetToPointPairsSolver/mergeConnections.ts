@@ -126,8 +126,12 @@ export function mergeConnections(
         mergedNetConnectionNames.add(simpleRouteConnection.__netConnectionName)
       }
 
-      // Path and terminal rules were separated before merging net defaults.
-      if (simpleRouteConnection.minTraceClearance !== undefined) {
+      // Only an unordered multi-point net supplies a default for every branch.
+      if (
+        simpleRouteConnection.pointsToConnect.length > 2 &&
+        !simpleRouteConnection.path?.length &&
+        simpleRouteConnection.minTraceClearance !== undefined
+      ) {
         minTraceClearance = Math.max(
           minTraceClearance ?? 0,
           simpleRouteConnection.minTraceClearance,

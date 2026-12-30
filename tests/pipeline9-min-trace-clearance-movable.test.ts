@@ -134,6 +134,28 @@ test("Pipeline 9 repairs only the affected regions of fresh and saved branches",
     }
   }
 
+  // Widening a repaired power trace must preserve the gap to fixed copper.
+  const locked = {
+    ...savedHv("hv_a", "hv_b", [
+      [-1, 0],
+      [1, 0],
+    ]),
+    minTraceClearance: 0.5,
+  }
+  const expanded = route(
+    {
+      ...board,
+      connections: [{ ...signal, nominalTraceWidth: 0.4 }],
+      traces: [locked, baseline.get("signal")!],
+    },
+    1,
+  )
+  const power = expanded.find((t) => t.connection_name === "signal")!
+  expect(
+    power.route.some((p) => p.route_type === "wire" && p.width === 0.4),
+  ).toBe(true)
+  expect(minimumWireGap(locked, power)).toBeGreaterThanOrEqual(0.5 - 1e-6)
+
   // A single saved wire approaches the signal twice. A window centered at
   // either end cannot reach the other, so both local repairs must be kept.
   const bent = savedHv("hv_a", "hv_b", [

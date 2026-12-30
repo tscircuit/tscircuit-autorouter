@@ -302,7 +302,25 @@ export const pipeline9PostProcessingSteps = [
         throw new Error(
           "Pipeline9: length-matching post-processing requires NetToPointPairsSolver output",
         )
-      const hdRoutes = pipeline.effortCleanupSolver!.getOutput()
+      let hdRoutes = pipeline.effortCleanupSolver!.getOutput()
+      if (
+        pipeline.hasTraceClearance &&
+        (pipeline.srj.differentialPairs?.length ||
+          pipeline.srj.buses?.some((bus) => bus.maxLengthSkew !== undefined))
+      ) {
+        // The matcher sees individual routes. Looking up the logical net here
+        // would apply a single branch's clearance to its siblings.
+        const gaps = new Map(
+          netToPointPairsSolver.newConnections.map((pair) => [
+            pair.name,
+            pair.minTraceClearance,
+          ]),
+        )
+        hdRoutes = hdRoutes.map((route) => {
+          const minTraceClearance = gaps.get(route.connectionName)
+          return minTraceClearance ? { ...route, minTraceClearance } : route
+        })
+      }
       const { differentialPairs, differentialPairLanes } =
         getDifferentialPairsForPostProcessing({
           pipelineName: "Pipeline9",
