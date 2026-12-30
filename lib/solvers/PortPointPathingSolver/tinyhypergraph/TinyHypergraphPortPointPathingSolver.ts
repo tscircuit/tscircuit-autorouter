@@ -3,6 +3,7 @@ import type { SerializedHyperGraph } from "@tscircuit/hypergraph"
 import type { GraphicsObject } from "graphics-debug"
 import type { SolverRuntimeExecutor } from "@tscircuit/solver-utils"
 import { PreparedPortPointRoutingSolver } from "tiny-hypergraph/lib/prepared/PreparedPortPointRoutingSolver"
+import { BusLayerPortPointRoutingSolver } from "./BusLayerPortPointRoutingSolver"
 import { BaseSolver } from "lib/solvers/BaseSolver"
 import type { PreloadedTracePortAssignment } from "lib/solvers/AvailableSegmentPointSolver/AvailableSegmentPointSolver"
 import type {
@@ -1003,6 +1004,7 @@ const applyMetadataPortPenalties = (loaded: LoadedTinyGraph) => {
 }
 
 type TinySectionPipelineRoutingOptions = {
+  allowedZByConnectionName?: HgPortPointPathingSolverParams["allowedZByConnectionName"]
   useSelectiveReripRouting: boolean
   usePreparedPortPointRouting: boolean
   solveGraphImprovementIterations: number
@@ -1026,6 +1028,7 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
       useSelectiveReripRouting,
       usePreparedPortPointRouting,
       solveGraphImprovementIterations,
+      allowedZByConnectionName,
     }: TinySectionPipelineRoutingOptions,
   ) {
     super(inputProblem)
@@ -1037,7 +1040,7 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
     )
     this.preloadedPortCount = preloadedStats.preloadedPortCount
     this.preloadedFixedSegmentCount = preloadedStats.preloadedAssignmentCount
-    if (useSelectiveReripRouting) {
+    if (useSelectiveReripRouting || allowedZByConnectionName?.size) {
       const solveGraphStep = this.pipelineDef.find(
         (pipelineStep) => pipelineStep.solverName === "solveGraph",
       )
@@ -1049,6 +1052,14 @@ class TinyHyperGraphSectionPipelineWithTerminalNetIds extends TinyHyperGraphSect
       solveGraphStep.solverClass = usePreparedPortPointRouting
         ? PreparedPortPointRoutingSolver
         : SelectiveReripTinyHyperGraphSolverWithStableInitialAssignments
+      if (allowedZByConnectionName?.size) {
+        const getConstructorParams = solveGraphStep.getConstructorParams
+        solveGraphStep.solverClass = BusLayerPortPointRoutingSolver
+        solveGraphStep.getConstructorParams = (pipeline): unknown[] => [
+          ...getConstructorParams(pipeline),
+          allowedZByConnectionName,
+        ]
+      }
     }
     this.MAX_ITERATIONS = getTinyHyperGraphPipelineMaxIterations(inputProblem)
   }
@@ -1351,6 +1362,7 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
         usePreparedPortPointRouting:
           params.flags.USE_PREPARED_PORT_POINT_ROUTING === true,
         solveGraphImprovementIterations: this.solveGraphImprovementIterations,
+        allowedZByConnectionName: params.allowedZByConnectionName,
       })
     this.primaryTinyPipelineSolver = this.tinyPipelineSolver
     if (
@@ -1705,6 +1717,7 @@ export class TinyHypergraphPortPointPathingSolver extends BaseSolver {
                 this.params.flags.USE_SELECTIVE_RERIP_ROUTING === true,
               usePreparedPortPointRouting:
                 this.params.flags.USE_PREPARED_PORT_POINT_ROUTING === true,
+              allowedZByConnectionName: this.params.allowedZByConnectionName,
               solveGraphImprovementIterations:
                 this.solveGraphImprovementIterations,
             },
