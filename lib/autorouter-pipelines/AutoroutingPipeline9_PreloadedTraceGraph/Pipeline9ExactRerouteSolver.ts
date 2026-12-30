@@ -1,3 +1,4 @@
+import type { Pipeline9RerouteTraces } from "./Pipeline9RerouteTraces"
 import {
   isPointInsideBounds,
   pointToSegmentDistance,
@@ -43,6 +44,7 @@ export type Pipeline9RerouteBoard = {
 
 type Pipeline9ExactRerouteProblem = Pipeline9RerouteBoard & {
   hdRoutes: HighDensityRoute[]
+  rerouteTraces?: Pipeline9RerouteTraces
   fixedHdRoutes: HighDensityRoute[]
   /** Extra spacing only affects wire-to-wire keepouts. */
   wireClearances?: ReadonlyMap<string, number>
@@ -158,6 +160,7 @@ function interpolateRoutePoint({
  * how many attempts it accepted.
  */
 export class Pipeline9ExactRerouteSolver extends BaseSolver {
+  readonly rerouteTraces?: Pipeline9RerouteTraces
   routes: HighDensityRoute[]
   errorCenters: (ErrorCenter | undefined)[]
   private attempts: RerouteAttempt[] = []
@@ -165,6 +168,7 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
 
   constructor(readonly params: Pipeline9ExactRerouteSolverParams) {
     super()
+    if (params.isEnabled) this.rerouteTraces = params.rerouteTraces
     this.routes = params.hdRoutes
     this.errorCenters = params.isEnabled
       ? params.getDrcErrorCenters(this.routes)
@@ -191,7 +195,9 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
   }
 
   getOutput(): HighDensityRoute[] {
-    return this.routes
+    const count = this.rerouteTraces?.routes.length
+    if (count === undefined || count === this.routes.length) return this.routes
+    return this.routes.slice(0, count)
   }
 
   override _step(): void {
@@ -200,6 +206,7 @@ export class Pipeline9ExactRerouteSolver extends BaseSolver {
       if (this.queueAttemptsForNextError()) return
       // Every remaining error has been tried: keep the best routes found.
       this.stats.remainingErrorCount = this.errorCenters.length
+      this.rerouteTraces?.finish(this.routes)
       this.solved = true
       return
     }
