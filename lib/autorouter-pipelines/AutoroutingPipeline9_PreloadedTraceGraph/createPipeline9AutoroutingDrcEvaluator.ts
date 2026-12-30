@@ -24,8 +24,7 @@ import { createPipeline9FixedCopperDrcEvaluator } from "./createPipeline9FixedCo
 type DrcError = Record<string, unknown>
 type EvaluationOptions = {
   includeTraceContinuity?: boolean
-  /** Full DRC includes both sets of rules. Repair passes can target one set. */
-  scope?: "board" | "perTrace"
+  scope?: "perTrace"
 }
 
 export type Pipeline9AutoroutingDrcResult = {
@@ -46,6 +45,7 @@ export type Pipeline9AutoroutingDrcEvaluator = ((
 export const createPipeline9AutoroutingDrcEvaluator = ({
   inputSrj,
   srjWithPointPairs,
+  defaultScope = "full",
   drcOptions = {},
   includeBoardClearance = false,
   includeBoardClearanceMeasurements = false,
@@ -54,6 +54,7 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
   connectivityMaps,
 }: {
   inputSrj: SimpleRouteJson
+  defaultScope?: "full" | "board"
   srjWithPointPairs: SimpleRouteJson
   drcOptions?: GetDrcErrorsOptions
   includeBoardClearance?: boolean
@@ -120,9 +121,10 @@ export const createPipeline9AutoroutingDrcEvaluator = ({
     if (board) circuitJson.push(board)
     const connMap = createDrcConnectivityMap(circuitJson)
     annotateTraceEndpointPorts(circuitJson)
-    const traceRules = options.scope === "board" ? undefined : {
+    const scope = options.scope ?? defaultScope
+    const traceRules = scope === "board" ? undefined : {
       byTraceId: new Map<string, number>(),
-      only: options.scope === "perTrace",
+      only: scope === "perTrace",
     }
     if (traceRules) {
       for (const { pcb_trace_id, minTraceClearance } of traces) {

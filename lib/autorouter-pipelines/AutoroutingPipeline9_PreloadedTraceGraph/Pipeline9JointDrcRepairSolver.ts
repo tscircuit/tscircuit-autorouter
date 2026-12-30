@@ -932,16 +932,18 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       (trace) => trace.isFixed === true,
     )
     const clearanceTolerance = hasFixedPreloadedTraces ? 1e-8 : undefined
-    const evaluateInitialDrc = createPipeline9AutoroutingDrcEvaluator({
+    // Score baseline and candidate routes using the indexed solver's single
+    // board-wide gap. Local repair handles larger per-wire clearances.
+    const jointDrcOptions = {
+      defaultScope: "board" as const,
       clearanceTolerance,
       includeBoardClearance: true,
       inputSrj: params.originalSrj,
       srjWithPointPairs: params.srjWithPointPairs,
       drcOptions: { traceClearance, viaClearance: viaHoleClearance },
-    })
-    // Match the indexed solver's board-wide spacing. The local clearance
-    // phase handles larger gaps requested by individual wires.
-    const baselineDrc = evaluateInitialDrc([], { scope: "board" })
+    }
+    const evaluateInitialDrc = createPipeline9AutoroutingDrcEvaluator(jointDrcOptions)
+    const baselineDrc = evaluateInitialDrc([])
     const baselineEvaluatedTraceIds = new Set(
       (params.originalSrj.traces ?? []).map((trace) => trace.pcb_trace_id),
     )
@@ -957,10 +959,7 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       circuitJson: baselineDrc.circuitJson,
       evaluatedTraceIds: baselineEvaluatedTraceIds,
     })
-    const currentDrcResult = evaluateInitialDrc(
-      preparedCurrentOutput.routedTraces,
-      { scope: "board" },
-    )
+    const currentDrcResult = evaluateInitialDrc(preparedCurrentOutput.routedTraces)
     const currentEvaluatedTraceIds = new Set(
       combinePreloadedAndRoutedTraces(
         params.originalSrj.traces ?? [],
@@ -1497,14 +1496,10 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       route: getConnectivityMapFromSimpleRouteJson(params.srjWithPointPairs),
     }
     const evaluateCandidateDrc = createPipeline9AutoroutingDrcEvaluator({
-      clearanceTolerance,
-      includeBoardClearance: true,
+      ...jointDrcOptions,
       includeBoardClearanceMeasurements: true,
       includeMissingConnectionPorts: true,
       connectivityMaps,
-      inputSrj: params.originalSrj,
-      srjWithPointPairs: params.srjWithPointPairs,
-      drcOptions: { traceClearance, viaClearance: viaHoleClearance },
     })
     const referenceDrcEvaluator = (
       { routes, hdRoutes }: Parameters<DrcEvaluator>[0],
@@ -1517,7 +1512,7 @@ export class Pipeline9JointDrcRepairSolver extends BaseSolver {
       const candidateDrcInput = prepareCandidateDrcInput(evaluatedRoutes)
       const evaluatedDrc = evaluateCandidateDrc(
         candidateDrcInput.routedTraces,
-        { includeTraceContinuity, scope: "board" },
+        { includeTraceContinuity },
       )
       const evaluatedTraceIds = new Set(
         candidateDrcInput.evaluatedTraces.map((trace) => trace.pcb_trace_id),

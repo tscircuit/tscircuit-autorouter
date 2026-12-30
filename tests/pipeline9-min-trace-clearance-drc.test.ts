@@ -20,10 +20,15 @@ test("only wires on other nets sharing a layer get the extra clearance", () => {
       },
     ],
   }
-  const evaluate = createPipeline9AutoroutingDrcEvaluator({
+  const options = {
     inputSrj: srj,
     srjWithPointPairs: srj,
     drcOptions: { traceClearance: 0.15, includeTraceContinuity: false },
+  }
+  const evaluate = createPipeline9AutoroutingDrcEvaluator(options)
+  const evaluateBoard = createPipeline9AutoroutingDrcEvaluator({
+    ...options,
+    defaultScope: "board",
   })
   const wire = (
     name: string,
@@ -79,12 +84,11 @@ test("only wires on other nets sharing a layer get the extra clearance", () => {
   expect(errors[0]!.minimum_clearance).toBe(0.5)
   expect(errors[0]!.actual_clearance).toBeCloseTo(0.4)
   expect(evaluate(traces, { scope: "perTrace" }).errors).toEqual(errors)
-  expect(evaluate(traces, { scope: "board" }).errors).toEqual([])
+  expect(evaluateBoard(traces).errors).toEqual([])
 
   const withPreload = createPipeline9AutoroutingDrcEvaluator({
+    ...options,
     inputSrj: { ...srj, traces: [protectedHv] },
-    srjWithPointPairs: srj,
-    drcOptions: { traceClearance: 0.15, includeTraceContinuity: false },
   })
   expect(withPreload(others).errors).toMatchObject([
     { pcb_trace_ids: ["hv", "signal"], minimum_clearance: 0.5 },
@@ -104,5 +108,6 @@ test("only wires on other nets sharing a layer get the extra clearance", () => {
     "pcb_pad_trace_clearance_error",
     "pcb_via_trace_clearance_error",
   ])
+  expect(evaluateBoard(nearObstacles).errors).toEqual(board.errors)
   expect(evaluate(nearObstacles, { scope: "perTrace" }).errors).toEqual([])
 })
