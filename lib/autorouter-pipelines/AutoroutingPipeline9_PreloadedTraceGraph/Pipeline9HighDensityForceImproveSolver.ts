@@ -31,7 +31,6 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
   private asyncRunning = false
   private completedSample?: Pipeline9HighDensityForceImproveSampleOutput
   private readonly inputSrj: SimpleRouteJson
-  /** Only a board with fixed traces checks its junction vias' pads. */
   private readonly hasImmutableCopper: boolean
   private readonly connMap: ConnectivityMap
   private readonly fixedViaObstacleIndexes: ReadonlySet<number>
@@ -92,31 +91,108 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
 
   /**
    * Later repair moves one route at a time, so it cannot move a via where
-   * several routes of a net change layer together. True when the candidate
-   * pushes such a via into the clearance of a pad it was clear of.
+   * several routes of a net change layer together. On boards with fixed
+   * copper, reject when any moved copy of a clear junction via enters pad
+   * clearance; on other boards, reject when force improvement splits a clear
+   * junction via apart and pushes every split copy into foreign-pad clearance,
+   * leaving no clear placement in the pocket for per-route repair to recover.
    */
   private worsensJunctionViaPadClearance(
     originalRoutes: HighDensityRoute[],
     candidateRoutes: HighDensityRoute[],
   ): boolean {
-    if (!this.hasImmutableCopper) return false
     // The move can pull the routes of a shared via apart, so which vias are
     // shared is read from the routes before the move.
     const junctionPoints = getPipeline9JunctionViaPoints(originalRoutes)
-    const originalDeficits = this.getJunctionViaPadDeficits(
-      originalRoutes,
-      originalRoutes,
-      junctionPoints,
-    )
-    const candidateDeficits = this.getJunctionViaPadDeficits(
-      originalRoutes,
-      candidateRoutes,
-      junctionPoints,
-    )
-    return candidateDeficits.some(
-      (deficit, index) =>
-        deficit > 1e-9 && (originalDeficits[index] ?? 0) <= 1e-9,
-    )
+    if (junctionPoints.length === 0) return false
+    if (this.hasImmutableCopper) {
+      const originalDeficits = this.getJunctionViaPadDeficits(
+        originalRoutes,
+        originalRoutes,
+        junctionPoints,
+      )
+      const candidateDeficits = this.getJunctionViaPadDeficits(
+        originalRoutes,
+        candidateRoutes,
+        junctionPoints,
+      )
+      return candidateDeficits.some(
+        (deficit, index) =>
+          deficit > 1e-9 && (originalDeficits[index] ?? 0) <= 1e-9,
+      )
+    }
+
+    return junctionPoints.some((junctionPoint) => {
+      const distinctConnectionNames = new Set<string>()
+      let copyCount = 0
+      let firstMovedCopy: { x: number; y: number } | undefined
+      let wasSplitApart = false
+      let allOriginallyClear = true
+      let allCandidatesViolating = true
+      for (
+        let routeIndex = 0;
+        routeIndex < originalRoutes.length;
+        routeIndex++
+      ) {
+        const originalRoute = originalRoutes[routeIndex]!
+        const candidateRoute = candidateRoutes[routeIndex]
+        for (
+          let pointIndex = 0;
+          pointIndex < originalRoute.route.length - 1;
+          pointIndex++
+        ) {
+          const originalStart = originalRoute.route[pointIndex]!
+          const originalEnd = originalRoute.route[pointIndex + 1]!
+          if (originalStart.z === originalEnd.z) continue
+          if (
+            Math.abs(junctionPoint.x - originalStart.x) >= 1e-6 ||
+            Math.abs(junctionPoint.y - originalStart.y) >= 1e-6
+          ) {
+            continue
+          }
+          distinctConnectionNames.add(originalRoute.connectionName)
+          copyCount += 1
+          const originalDeficit = this.getPadClearanceDeficit({
+            ...originalRoute,
+            route: [originalStart, originalEnd],
+          })
+          if (originalDeficit > 1e-9) {
+            allOriginallyClear = false
+            break
+          }
+          const start = candidateRoute?.route[pointIndex]
+          const end = candidateRoute?.route[pointIndex + 1]
+          if (start && end && start.z !== end.z) {
+            if (!firstMovedCopy) {
+              firstMovedCopy = { x: start.x, y: start.y }
+            } else if (
+              Math.abs(start.x - firstMovedCopy.x) > 1e-6 ||
+              Math.abs(start.y - firstMovedCopy.y) > 1e-6
+            ) {
+              wasSplitApart = true
+            }
+          }
+          const candidateDeficit =
+            candidateRoute && start && end && start.z !== end.z
+              ? this.getPadClearanceDeficit({
+                  ...candidateRoute,
+                  route: [start, end],
+                })
+              : 0
+          if (candidateDeficit <= 1e-9) {
+            allCandidatesViolating = false
+          }
+        }
+        if (!allOriginallyClear) break
+      }
+      return (
+        copyCount >= 2 &&
+        distinctConnectionNames.size >= 2 &&
+        wasSplitApart &&
+        allOriginallyClear &&
+        allCandidatesViolating
+      )
+    })
   }
 
   /**
@@ -156,27 +232,42 @@ export class Pipeline9HighDensityForceImproveSolver extends HighDensityForceImpr
       this.inputSrj.minTraceToPadEdgeClearance ??
       this.inputSrj.defaultObstacleMargin ??
       RELAXED_DRC_OPTIONS.traceClearance
+    const viaToPadClearance =
+      getViaToPadClearance(this.inputSrj) ??
+      (this.hasImmutableCopper
+        ? traceClearance
+        : (this.inputSrj.minTraceToPadEdgeClearance ??
+          RELAXED_DRC_OPTIONS.traceClearance))
     const routeBounds = getPipeline9RouteBounds({
       route,
-      margin: route.viaDiameter + traceClearance,
+      margin: route.viaDiameter + Math.max(traceClearance, viaToPadClearance),
     })
     return getPipeline9PadClearanceDeficit({
       route,
       // A pad of any rotation stays inside this square around its centre.
-      obstacles: this.inputSrj.obstacles.filter((obstacle) =>
-        doBoundsOverlap(
-          {
-            minX: obstacle.center.x - obstacle.width / 2 - obstacle.height / 2,
-            maxX: obstacle.center.x + obstacle.width / 2 + obstacle.height / 2,
-            minY: obstacle.center.y - obstacle.width / 2 - obstacle.height / 2,
-            maxY: obstacle.center.y + obstacle.width / 2 + obstacle.height / 2,
-          },
-          routeBounds,
-        ),
+      obstacles: this.inputSrj.obstacles.filter(
+        (obstacle) =>
+          (this.hasImmutableCopper ||
+            (obstacle.connectedTo.length > 0 &&
+              !obstacle.isCopperPour &&
+              !obstacle.isNonPlatedHole)) &&
+          doBoundsOverlap(
+            {
+              minX:
+                obstacle.center.x - obstacle.width / 2 - obstacle.height / 2,
+              maxX:
+                obstacle.center.x + obstacle.width / 2 + obstacle.height / 2,
+              minY:
+                obstacle.center.y - obstacle.width / 2 - obstacle.height / 2,
+              maxY:
+                obstacle.center.y + obstacle.width / 2 + obstacle.height / 2,
+            },
+            routeBounds,
+          ),
       ),
       connMap: this.connMap,
       traceClearance,
-      viaToPadClearance: getViaToPadClearance(this.inputSrj) ?? traceClearance,
+      viaToPadClearance,
       layerCount: this.inputSrj.layerCount,
       allowBlindAndBuriedVias: this.inputSrj.allowBlindAndBuriedVias === true,
     })
