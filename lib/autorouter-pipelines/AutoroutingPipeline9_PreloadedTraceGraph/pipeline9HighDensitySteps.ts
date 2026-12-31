@@ -105,6 +105,7 @@ export const pipeline9HighDensitySteps = [
           includeBoardObstacles: true,
           nodePfById: portPointPathingSolver.computeNodePfMap(),
           preserveTerminalPcbPortIds: true,
+          captureSearchDebug: pipeline.opts.captureSearchDebug ?? false,
         },
       ]
     },
