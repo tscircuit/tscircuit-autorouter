@@ -3,7 +3,10 @@ import { ConnectivityMap } from "connectivity-map"
 import { GraphicsObject } from "graphics-debug"
 import type { NetId, SimpleRouteConnection } from "lib/types"
 import { HighDensityIntraNodeRoute } from "lib/types/high-density-types"
-import { getConnectionPointLayer } from "lib/types/srj-types"
+import {
+  getConnectionPointLayer,
+  getConnectionPointLayers,
+} from "lib/types/srj-types"
 import { getConnectivityMapFromSimpleRouteJson } from "lib/utils/getConnectivityMapFromSimpleRouteJson"
 import { getJumpersGraphics } from "lib/utils/getJumperGraphics"
 import { mapLayerNameToZ } from "lib/utils/mapLayerNameToZ"
@@ -49,9 +52,50 @@ export class MultipleHighDensityRouteStitchSolver3 extends BaseSolver {
     ConnectionName,
     Set<string>
   >()
+  private readonly connectionByName = new Map<
+    ConnectionName,
+    SimpleRouteConnection
+  >()
+  private readonly layerCount: number
   private readonly preferSameLayerTerminalEndpoints: boolean
   private endpointIndex: EndpointClusterIndex
   private clearanceValidator: RouteStitchClearanceValidator
+
+  private isCompleteTerminalRoute(route: HighDensityIntraNodeRoute): boolean {
+    if (route.startPcbPortId && route.endPcbPortId) return true
+    if (!this.preserveTerminalPcbPortIds || route.route.length < 2) return false
+    const connection = this.connectionByName.get(route.connectionName)
+    if (!connection || connection.pointsToConnect.length !== 2) return false
+    const [terminalA, terminalB] = connection.pointsToConnect
+    if (!terminalA || !terminalB) return false
+    if (terminalA.pcb_port_id && terminalB.pcb_port_id) return false
+
+    const firstPoint = route.route[0]!
+    const lastPoint = route.route[route.route.length - 1]!
+    const matchesTerminal = (
+      point: Point3,
+      pcbPortId: string | undefined,
+      terminal: (typeof connection.pointsToConnect)[number],
+    ): boolean => {
+      if (terminal.pcb_port_id) {
+        return pcbPortId === terminal.pcb_port_id
+      }
+      const onTerminalLayer = getConnectionPointLayers(terminal).some(
+        (layer) => mapLayerNameToZ(layer, this.layerCount) === point.z,
+      )
+      return (
+        onTerminalLayer &&
+        Math.hypot(point.x - terminal.x, point.y - terminal.y) <= 1e-3
+      )
+    }
+
+    return (
+      (matchesTerminal(firstPoint, route.startPcbPortId, terminalA) &&
+        matchesTerminal(lastPoint, route.endPcbPortId, terminalB)) ||
+      (matchesTerminal(firstPoint, route.startPcbPortId, terminalB) &&
+        matchesTerminal(lastPoint, route.endPcbPortId, terminalA))
+    )
+  }
 
   private canStitchBetweenTerminals(params: {
     connectionName: string
@@ -160,6 +204,7 @@ export class MultipleHighDensityRouteStitchSolver3 extends BaseSolver {
     preferSameLayerTerminalEndpoints?: boolean
   }) {
     super()
+    this.layerCount = params.layerCount
     this.preferSameLayerTerminalEndpoints =
       params.preferSameLayerTerminalEndpoints ?? false
     this.endpointIndex = new EndpointClusterIndex(
@@ -177,6 +222,7 @@ export class MultipleHighDensityRouteStitchSolver3 extends BaseSolver {
     })
     const terminalPcbPortIdsByNet = new Map<NetId, Set<string>>()
     for (const connection of params.connections) {
+      this.connectionByName.set(connection.name, connection)
       const netId =
         connMap.getNetConnectedToId(connection.name) ?? connection.name
       let terminalIds = terminalPcbPortIdsByNet.get(netId)
@@ -464,7 +510,7 @@ export class MultipleHighDensityRouteStitchSolver3 extends BaseSolver {
       const connectionNamesWithCompleteTerminalRoutes =
         new Set<ConnectionName>()
       for (const route of this.mergedHdRoutes) {
-        if (route.startPcbPortId && route.endPcbPortId) {
+        if (this.isCompleteTerminalRoute(route)) {
           connectionNamesWithCompleteTerminalRoutes.add(route.connectionName)
         }
       }
@@ -472,7 +518,7 @@ export class MultipleHighDensityRouteStitchSolver3 extends BaseSolver {
         (route) =>
           !connectionNamesWithCompleteTerminalRoutes.has(
             route.connectionName,
-          ) || Boolean(route.startPcbPortId && route.endPcbPortId),
+          ) || this.isCompleteTerminalRoute(route),
       )
       this.solved = true
       return
