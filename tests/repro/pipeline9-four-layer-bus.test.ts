@@ -23,13 +23,14 @@ test("four crossed bus traces use only the board's outer layers", (): void => {
       if (
         point.layer !== next.layer ||
         Math.hypot(point.x - next.x, point.y - next.y) <= 1e-6
-      ) return []
+      )
+        return []
       return [point.layer]
     })
     expect(wireLayers.length).toBeGreaterThan(0)
-    expect(wireLayers.every((layer) => bus.allowedLayers!.includes(layer))).toBe(
-      true,
-    )
+    expect(
+      wireLayers.every((layer) => bus.allowedLayers!.includes(layer)),
+    ).toBe(true)
   }
   expect(
     evaluateRelaxedDrc({

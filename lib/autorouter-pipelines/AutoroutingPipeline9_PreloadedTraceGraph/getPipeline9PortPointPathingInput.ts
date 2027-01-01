@@ -25,14 +25,15 @@ export function getPipeline9PortPointPathingInput(
       )
     : undefined
   const { graph, connections } = buildHyperGraph({
-    capacityMeshNodes: sharedLayers?.size === 1
-      ? pipeline.capacityNodes!.map((node) => {
-          const availableZ = node.availableZ.filter((z) =>
-            sharedLayers.has(z),
-          )
-          return availableZ.length ? { ...node, availableZ } : node
-        })
-      : pipeline.capacityNodes!,
+    capacityMeshNodes:
+      sharedLayers?.size === 1
+        ? pipeline.capacityNodes!.map((node) => {
+            const availableZ = node.availableZ.filter((z) =>
+              sharedLayers.has(z),
+            )
+            return availableZ.length ? { ...node, availableZ } : node
+          })
+        : pipeline.capacityNodes!,
     layerCount: pipeline.srj.layerCount,
     connectivityMap: pipeline.connMap,
     segmentPortPoints: sharedLayers

@@ -65,7 +65,8 @@ export function assertBusWireLayers(
       if (
         from.layer !== to.layer ||
         Math.hypot(to.x - from.x, to.y - from.y) <= 1e-6
-      ) continue
+      )
+        continue
       if (!allowed.has(mapLayerNameToZ(from.layer, layerCount))) {
         throw new Error(
           `Connection "${trace.connection_name}" routed a wire on forbidden bus layer "${from.layer}"`,

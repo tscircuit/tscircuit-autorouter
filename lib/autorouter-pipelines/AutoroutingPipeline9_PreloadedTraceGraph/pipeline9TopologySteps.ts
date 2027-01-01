@@ -287,14 +287,16 @@ export const pipeline9TopologySteps = [
           pipeline.sharedEdgeSegmentsWithNecessaryCrampedPortPoints!,
         srj: pipeline.srjWithPointPairs!,
         // Board-level shortcuts do not receive per-connection layer constraints.
-        bgaEscapeBoard: pipeline.busLayersByConnection.size === 0
-          ? {
-              inputSrj: pipeline.originalSrj,
-              pointPairs:
-                pipeline.netToPointPairsSolver?.pointPairsBeforeViaAttachments,
-              components: pipeline.componentDetectionSolver?.getOutput(),
-            }
-          : undefined,
+        bgaEscapeBoard:
+          pipeline.busLayersByConnection.size === 0
+            ? {
+                inputSrj: pipeline.originalSrj,
+                pointPairs:
+                  pipeline.netToPointPairsSolver
+                    ?.pointPairsBeforeViaAttachments,
+                components: pipeline.componentDetectionSolver?.getOutput(),
+              }
+            : undefined,
       },
     ],
   }),
