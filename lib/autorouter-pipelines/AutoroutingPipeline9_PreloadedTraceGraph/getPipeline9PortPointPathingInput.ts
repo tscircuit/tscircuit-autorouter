@@ -12,15 +12,40 @@ export function getPipeline9PortPointPathingInput(
   pipeline: AutoroutingPipelineSolver9_PreloadedTraceGraph,
 ): HgPortPointPathingSolverParams & { captureSearchDebug: boolean } {
   // A validated board plan already covers its original point pairs.
+  const pointPairs = pipeline.srjWithPointPairs!.connections
+  const restrictions = pipeline.busLayersByConnection
+  const allConnectionsRestricted =
+    pointPairs.length > 0 &&
+    pointPairs.every((connection) => restrictions.has(connection.name))
+  const sharedLayers = allConnectionsRestricted
+    ? new Set(
+        pointPairs.flatMap((connection) => [
+          ...restrictions.get(connection.name)!,
+        ]),
+      )
+    : undefined
   const { graph, connections } = buildHyperGraph({
-    capacityMeshNodes: pipeline.capacityNodes!,
+    capacityMeshNodes:
+      sharedLayers?.size === 1
+        ? pipeline.capacityNodes!.map((node) => {
+            const availableZ = node.availableZ.filter((z) =>
+              sharedLayers.has(z),
+            )
+            return availableZ.length ? { ...node, availableZ } : node
+          })
+        : pipeline.capacityNodes!,
     layerCount: pipeline.srj.layerCount,
     connectivityMap: pipeline.connMap,
-    segmentPortPoints,
+    segmentPortPoints: sharedLayers
+      ? segmentPortPoints.flatMap((point) => {
+          const availableZ = point.availableZ.filter((z) => sharedLayers.has(z))
+          return availableZ.length ? [{ ...point, availableZ }] : []
+        })
+      : segmentPortPoints,
     simpleRouteJsonConnections: pipeline.preloadedTraceGraphSolver!
       .completedBoardPlan
       ? []
-      : pipeline.srjWithPointPairs!.connections,
+      : pointPairs,
     existingViaInPadByPcbPortId: getExistingViaInPadByPcbPortId(
       pipeline.srjWithPointPairs!,
     ),
@@ -45,6 +70,7 @@ export function getPipeline9PortPointPathingInput(
   return {
     graph,
     connections,
+    allowedZByConnectionName: restrictions,
     layerCount: pipeline.srj.layerCount,
     effort: Math.min(1, pipeline.effort),
     preserveTerminalPcbPortIds: true,

@@ -16,6 +16,7 @@ import { CapacityMeshEdgeSolver2_NodeTreeOptimization } from "../../solvers/Capa
 import { EscapeViaLocationSolver } from "../../solvers/EscapeViaLocationSolver/EscapeViaLocationSolver"
 import { NetToPointPairsSolver2_OffBoardConnection } from "../../solvers/NetToPointPairsSolver2_OffBoardConnection/NetToPointPairsSolver2_OffBoardConnection"
 import { PreloadedTraceGraphSolver } from "./PreloadedTraceGraphSolver"
+import { getBusLayersByConnection } from "./getBusLayersByConnection"
 import { MergedComponentTopologyView } from "../AutoroutingPipeline7_MultiGraph/MergedComponentTopologyView"
 import { definePipeline9Step } from "./definePipeline9Step"
 import { cutNodesAlongFixedCopper } from "./cutNodesAlongFixedCopper"
@@ -98,6 +99,10 @@ export const pipeline9TopologySteps = [
     onSolved: (pipeline) => {
       pipeline.srjWithPointPairs =
         pipeline.netToPointPairsSolver?.getNewSimpleRouteJson()
+      pipeline.busLayersByConnection = getBusLayersByConnection(
+        pipeline.originalSrj,
+        pipeline.srjWithPointPairs!.connections,
+      )
       pipeline.colorMap = getColorMap(
         pipeline.srjWithPointPairs!,
         pipeline.connMap,
@@ -281,12 +286,17 @@ export const pipeline9TopologySteps = [
         sharedEdgeSegments:
           pipeline.sharedEdgeSegmentsWithNecessaryCrampedPortPoints!,
         srj: pipeline.srjWithPointPairs!,
-        bgaEscapeBoard: {
-          inputSrj: pipeline.originalSrj,
-          pointPairs:
-            pipeline.netToPointPairsSolver?.pointPairsBeforeViaAttachments,
-          components: pipeline.componentDetectionSolver?.getOutput(),
-        },
+        // Board-level shortcuts do not receive per-connection layer constraints.
+        bgaEscapeBoard:
+          pipeline.busLayersByConnection.size === 0
+            ? {
+                inputSrj: pipeline.originalSrj,
+                pointPairs:
+                  pipeline.netToPointPairsSolver
+                    ?.pointPairsBeforeViaAttachments,
+                components: pipeline.componentDetectionSolver?.getOutput(),
+              }
+            : undefined,
       },
     ],
   }),

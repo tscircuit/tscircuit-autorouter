@@ -79,6 +79,7 @@ export const pipeline9HighDensitySteps = [
       return [
         {
           nodePortPoints: nodePortPointsSource,
+          busLayersByConnection: pipeline.busLayersByConnection,
           completedBoardPlan:
             pipeline.preloadedTraceGraphSolver?.completedBoardPlan,
           boardGeometry: {

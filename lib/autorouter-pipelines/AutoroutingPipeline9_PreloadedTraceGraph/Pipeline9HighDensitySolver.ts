@@ -1,4 +1,5 @@
 import type { CompletedBoardPlan } from "./getBgaEscapeHdRoutes"
+import type { BusLayersByConnection } from "./getBusLayersByConnection"
 import { getPipeline9DirectNodeRoutes } from "./getPipeline9DirectNodeRoutes"
 import { doesObstacleOverlapPipeline9Bounds } from "./doesObstacleOverlapPipeline9Bounds"
 import { doesPipeline9RouteJoinItsPorts } from "./doesPipeline9RouteJoinItsPorts"
@@ -46,6 +47,7 @@ import {
 
 export type Pipeline9HighDensitySolverParams = {
   nodePortPoints: NodeWithPortPoints[]
+  busLayersByConnection?: BusLayersByConnection
   completedBoardPlan?: CompletedBoardPlan
   fixedHdRoutes: PreloadedHighDensityRoute[]
   connMap: ConnectivityMap
@@ -431,7 +433,9 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     this.includeBoardObstacles = params.includeBoardObstacles ?? false
     this.enableRegionalFallback = params.enableRegionalFallback ?? true
     this.maxB01Rips = params.maxB01Rips
-    this.unsolvedNodePortPoints = [...params.nodePortPoints]
+    this.unsolvedNodePortPoints = params.busLayersByConnection?.size
+      ? params.nodePortPoints.map((node) => this.constrainNodeLayers(node))
+      : [...params.nodePortPoints]
     this.MAX_ITERATIONS = 100e6 * this.effort
     this.stats = {
       nodeCount: params.nodePortPoints.length,
@@ -727,6 +731,25 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
     return true
   }
 
+  private constrainNodeLayers(node: NodeWithPortPoints): NodeWithPortPoints {
+    const { busLayersByConnection } = this.params
+    if (!busLayersByConnection?.size || !node.availableZ) return node
+    const restrictions = node.portPoints.flatMap((port) => {
+      const allowed = busLayersByConnection.get(port.connectionName)
+      return allowed ? [allowed] : []
+    })
+    if (restrictions.length === 0) return node
+
+    // Node solvers share a layer list across their routes. Keep each port
+    // reachable while narrowing the layers available for new transitions.
+    const availableZ = node.availableZ.filter(
+      (z) =>
+        restrictions.every((allowed) => allowed.has(z)) ||
+        node.portPoints.some((port) => port.z === z),
+    )
+    return { ...node, availableZ }
+  }
+
   private startRegionalFallback(
     promotedFixedRouteConnectionNames: ReadonlySet<string> = new Set(),
   ): void {
@@ -740,14 +763,14 @@ export class Pipeline9HighDensitySolver extends BaseSolver {
       this.activeNode,
       this.connMap,
     )
-    const regionalNode = {
+    const regionalNode = this.constrainNodeLayers({
       ...normalizedNode,
       // The capacity path fixes each ordinary node to its assigned layers.
       // Once B01 has proved that assignment unroutable, the regional repair
       // must be able to add a legal layer transition; board obstacles still
       // constrain which of these layers it can actually use.
       availableZ: Array.from({ length: this.layerCount }, (_, z) => z),
-    }
+    })
     const fixedHdRoutes = this.getUpdatedFixedHdRoutes()
     const hasImmutablePreload = this.fixedHdRoutes.some(
       (route) => route.isFixed === true,

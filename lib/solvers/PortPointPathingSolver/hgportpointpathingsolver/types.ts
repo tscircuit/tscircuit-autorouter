@@ -95,6 +95,7 @@ export type RegionRipCountMap = Map<RegionId, number>
 export interface HgPortPointPathingSolverParams {
   graph: HyperGraphHg
   connections: ConnectionHgWithNetId[]
+  allowedZByConnectionName?: ReadonlyMap<string, ReadonlySet<number>>
   colorMap?: Record<string, string>
   inputSolvedRoutes?: SolvedRoutesHg[]
   layerCount: number

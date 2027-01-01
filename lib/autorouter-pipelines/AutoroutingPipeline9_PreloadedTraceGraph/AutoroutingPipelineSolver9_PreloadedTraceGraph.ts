@@ -1,4 +1,8 @@
 import { addViaInPadVias } from "./addViaInPadVias"
+import {
+  assertBusWireLayers,
+  type BusLayersByConnection,
+} from "./getBusLayersByConnection"
 import { hasImmutableCopper } from "./hasImmutableCopper"
 import { ViaInPadTerminalSolver } from "./ViaInPadTerminalSolver"
 import type { SolverRuntimeExecutor } from "@tscircuit/solver-utils"
@@ -170,6 +174,7 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   connMap!: ConnectivityMap
   srjWithEscapeViaLocations?: SimpleRouteJson
   srjWithPointPairs?: SimpleRouteJson
+  busLayersByConnection: BusLayersByConnection = new Map()
   originalSrj: SimpleRouteJson
   private readonly excludedGaps = new ClearanceGapIndex()
   /** Single-layer nodes that immutable copper closes to every other net. */
@@ -451,6 +456,13 @@ export class AutoroutingPipelineSolver9_PreloadedTraceGraph extends BaseSolver {
   _step() {
     const pipelineStepDef = this.pipelineDef[this.currentPipelineStepIndex]
     if (!pipelineStepDef) {
+      if (this.busLayersByConnection.size > 0) {
+        assertBusWireLayers(
+          this.powerTraceExpansionSolver!.getOutput(),
+          this.busLayersByConnection,
+          this.srj.layerCount,
+        )
+      }
       this.solved = true
       return
     }
